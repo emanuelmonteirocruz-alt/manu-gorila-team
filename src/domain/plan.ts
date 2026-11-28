@@ -39,11 +39,11 @@ export function nextChangeAfter(period: PlanPeriod, wk: string): string {
 
 /**
  * Semana do próximo treino a colar: a seguinte à última colada (conforme o plano),
- * nunca antes da semana atual (domingo já conta como a semana que vem).
+ * nunca antes da semana atual (sábado e domingo já contam como a semana que vem: o treino mandado no fim de semana é o da próxima).
  */
 export function nextWeekToPaste(period: PlanPeriod | null | undefined, lastWk: string | null, today = toISODate(new Date())): string {
   const t = parseISODate(today)
-  const current = t.getDay() === 0 ? addDays(today, 1) : mondayOf(today)
+  const current = t.getDay() === 0 || t.getDay() === 6 ? addDays(mondayOf(today), 7) : mondayOf(today)
   if (!lastWk) return current
   const next = addDays(mondayOf(lastWk), 7 * PERIOD_WEEKS[period ?? 'semanal'])
   return next > current ? next : current

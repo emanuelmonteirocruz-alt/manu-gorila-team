@@ -145,10 +145,10 @@ export async function buildWeeksCompare(student: Student, wkBefore: string, wkAf
   return { before: b.side, after: a.side, perTraining }
 }
 
-/** Semana que um treino colado representa: mandado no domingo = treino da semana seguinte. */
+/** Semana que um treino colado representa: mandado no sábado ou domingo = treino da semana seguinte. */
 export function suggestWeekFor(date: string): string {
   const d = new Date(date + 'T12:00:00')
-  return d.getDay() === 0 ? addDays(date, 1) : weekStart(date)
+  return d.getDay() === 0 || d.getDay() === 6 ? addDays(weekStart(date), 7) : weekStart(date)
 }
 
 // ---------------- Progressão de carga (presencial) ----------------

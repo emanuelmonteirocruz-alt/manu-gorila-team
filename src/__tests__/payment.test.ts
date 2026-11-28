@@ -20,3 +20,11 @@ test('último pagamento ↔ vencimento', () => {
   expect(prevMonthSameDay('2026-12-04')).toBe('2026-11-04')
   expect(prevMonthSameDay('2027-01-10')).toBe('2026-12-10')
 })
+import { nextWeekToPaste } from '../domain/plan'
+import { suggestWeekFor } from '../data/reportData'
+test('treino colado no fim de semana é o da semana seguinte', () => {
+  expect(nextWeekToPaste('semanal', null, '2026-11-28')).toBe('2026-11-30') // sábado
+  expect(nextWeekToPaste('semanal', null, '2026-11-29')).toBe('2026-11-30') // domingo
+  expect(nextWeekToPaste('semanal', null, '2026-11-27')).toBe('2026-11-23') // sexta
+  expect(suggestWeekFor('2026-11-28')).toBe('2026-11-30')
+})
