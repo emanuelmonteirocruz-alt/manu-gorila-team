@@ -1,6 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { waLink, waNumber } from '../../domain/whatsapp'
-import { Check, ClipboardCopy, MessageSquare, Send, Sparkles } from 'lucide-react'
+import { Check, ClipboardCopy, Eye, EyeOff, MessageSquare, Send, Sparkles } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { anamneseTemplateText, getAnamnese, upsertWeekContext, latestNutrition, profileLookup, studentSessions } from '../../data/repo'
@@ -222,6 +222,7 @@ export function SendByTraining({ text, phone }: { text: string; phone: string })
   const msgs = useMemo(() => splitForWhatsApp(text), [text])
   const [sent, setSent] = useState<Record<string, boolean>>({})
   const [copied, setCopied] = useState('')
+  const [open, setOpen] = useState<string | null>(null) // treino aberto para conferir antes de mandar
   useEffect(() => setSent({}), [msgs.length])
   if (!msgs.length) return null
   const digits = waNumber(phone)
@@ -242,6 +243,7 @@ export function SendByTraining({ text, phone }: { text: string; phone: string })
             <span className="muted" style={{ fontWeight: 400 }}> · {m.text.split(/\n\s*\n/).length} exercícios</span>
           </span>
           <span className="row" style={{ gap: 6 }}>
+            <button className={`btn ${open === m.label ? 'on' : ''}`} onClick={() => setOpen(open === m.label ? null : m.label)}>{open === m.label ? <EyeOff size={16} strokeWidth={1.8} /> : <Eye size={16} strokeWidth={1.8} />} {open === m.label ? 'Fechar' : 'Ver'}</button>
             <a className={`btn ${next?.label === m.label ? 'primary' : ''}`} href={waOf(m.text)} target="_blank" rel="noreferrer" onClick={() => mark(m.label)}>
               <Send size={16} strokeWidth={1.8} /> Enviar {m.label.replace('Treino ', '')}
             </a>
@@ -249,6 +251,7 @@ export function SendByTraining({ text, phone }: { text: string; phone: string })
               try { await navigator.clipboard.writeText(m.text); setCopied(m.label); mark(m.label); setTimeout(() => setCopied(''), 2500) } catch { /* sem permissão */ }
             }}><ClipboardCopy size={16} strokeWidth={1.8} /> {copied === m.label ? 'Copiado!' : 'Copiar'}</button>
           </span>
+          {open === m.label && <pre className="msg-preview">{m.text}</pre>}
         </div>
       ))}
       {!next && <div className="muted">Todos os treinos enviados.</div>}
