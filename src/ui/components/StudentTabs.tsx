@@ -1,8 +1,8 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { Check, ChevronDown, ChevronRight, Copy, FileText, MessageSquare, Play, RefreshCw, Send, TrendingUp, X } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, Copy, FileText, MessageSquare, Play, RefreshCw, Send, Trash2, TrendingUp, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { anamneseTemplateText, getAnamnese, lastLoads, latestNutrition, studentSessions } from '../../data/repo'
+import { anamneseTemplateText, deleteSession, getAnamnese, lastLoads, latestNutrition, studentSessions } from '../../data/repo'
 import { listWeeks, weekLabel } from '../../data/reportData'
 import { usePastedWeeks, consultState } from './ConsultancyBar'
 import { parseTemplate } from '../../consultoria/anamneseTemplate'
@@ -13,6 +13,7 @@ import { changeStatus } from '../../domain/plan'
 import type { Student } from '../../domain/types'
 import { addDays, fmtBR, fmtNum, toISODate } from '../../engine/metrics'
 import { SessionList } from './SessionList'
+import { ConfirmButton } from './common'
 import { SendByTraining } from './NextCycle'
 import { CopyWeek } from './CopyWeek'
 
@@ -92,6 +93,9 @@ export function WeeksPanel({ student }: { student: Student }) {
                   <button className={`btn sm ${panel === 'copy' ? 'primary' : ''}`} onClick={() => setPanel(panel === 'copy' ? null : 'copy')}><Copy size={15} strokeWidth={1.8} /> Copiar para outros alunos</button>
                   <Link className="btn sm" to={`/relatorios?aluno=${student.id}&tpl=E&semana=${w.wk}`}><FileText size={15} strokeWidth={1.8} /> PDF da semana</Link>
                   <Link className="btn sm" to={`/consultoria?aluno=${student.id}&semana=${w.wk}`} title="Cole o treino atualizado: substitui os treinos desta semana"><RefreshCw size={15} strokeWidth={1.8} /> Substituir semana</Link>
+                  <ConfirmButton className="btn sm danger" label={<><Trash2 size={15} strokeWidth={1.8} /> Excluir semana</>} confirmLabel={`Excluir os treinos da semana de ${fmtBR(w.wk).slice(0, 5)}? Toque de novo`} onConfirm={async () => {
+                    for (const x of await studentSessions(student, w.wk, addDays(w.wk, 6))) await deleteSession(x.id)
+                  }} />
                 </div>
                 {panel === 'send' && <WeekSend student={student} week={w.wk} />}
                 {panel === 'copy' && <CopyWeek student={student} fixedWeek={w.wk} embedded />}
