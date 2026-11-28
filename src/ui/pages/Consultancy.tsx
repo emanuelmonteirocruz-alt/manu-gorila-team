@@ -1,4 +1,4 @@
-import { Bell, ChartLine, MessageSquare, Sparkles, Trash2, UserRound } from 'lucide-react'
+import { Bell, ChartLine, MessageSquare, Search, Sparkles, Trash2, UserRound, X } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { changeStatus, PERIOD_LABEL } from '../../domain/plan'
@@ -19,7 +19,9 @@ export default function Consultancy() {
   const rank = (r: (typeof rows)[number]) => r.st?.days ?? (r.c.covered ? 99 : 50)
   const sorted = rows.sort((a, b) => rank(a) - rank(b) || a.s.full_name.localeCompare(b.s.full_name))
   const pending = rows.filter((r) => r.st || !r.c.covered)
-  const shown = onlyDue ? pending : sorted
+  const [q, setQ] = useState('')
+  const norm = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  const shown = (onlyDue ? pending : sorted).filter((r) => !q.trim() || norm(r.s.full_name).includes(norm(q.trim())))
 
   return (
     <>
@@ -30,6 +32,11 @@ export default function Consultancy() {
           <Link className="btn" to="/alunos?novo=online">+ Novo aluno</Link>
         </div>
       </div>
+      <label className="search-box" style={{ marginBottom: 12 }}>
+        <Search size={16} strokeWidth={1.8} />
+        <input type="text" placeholder="Buscar aluno" value={q} onChange={(e) => setQ(e.target.value)} autoCapitalize="none" />
+        {q && <button type="button" className="btn icon" aria-label="Limpar busca" onClick={() => setQ('')}><X size={15} /></button>}
+      </label>
       <div className="consult-grid">
         {shown.map(({ s, st, c }) => (
           <div key={s.id} className={`card grid consult-tile ${st ? `alert-${st.level}` : ''}`}>
@@ -61,7 +68,7 @@ export default function Consultancy() {
             </div>
           </div>
         ))}
-        {!shown.length && <div className="card muted">{onlyDue ? 'Tudo em dia: nenhum treino para enviar.' : 'Nenhum aluno de consultoria ainda.'}</div>}
+        {!shown.length && <div className="card muted">{q.trim() ? 'Nenhum aluno com esse nome.' : onlyDue ? 'Tudo em dia: nenhum treino para enviar.' : 'Nenhum aluno de consultoria ainda.'}</div>}
       </div>
     </>
   )
