@@ -7,7 +7,7 @@ import { answersFromPasted, parseTemplate } from '../../consultoria/anamneseTemp
 import { TRAINER_NOTES_KEY, buildTriage } from '../../consultoria/triage'
 import { NutritionUpload } from './NutritionPanel'
 import type { NutritionData } from '../../nutrition/extract'
-import { anamneseTemplateText, copyWeekTo, getAnamnese, saveNutrition, clearCheckin, deleteStudent, getCheckin, getWeekContext, saveAnamnese, saveCheckin, saveStudent, upsertWeekContext } from '../../data/repo'
+import { anamneseTemplateText, getAnamnese, saveNutrition, clearCheckin, deleteStudent, getCheckin, getWeekContext, saveAnamnese, saveCheckin, saveStudent, upsertWeekContext } from '../../data/repo'
 import { changeStatus } from '../../domain/plan'
 import { titleCase } from '../format'
 import {
@@ -45,7 +45,7 @@ export function StudentSelect({ value, onChange, modality, placeholder = 'Seleci
   )
 }
 
-export function StudentForm({ initial, onSaved, onDeleted, withAnamnese }: { initial: Student; onSaved?: (s: Student, anamnese?: boolean) => void; onDeleted?: () => void; withAnamnese?: boolean }) {
+export function StudentForm({ initial, onSaved, onDeleted, withAnamnese }: { initial: Student; onSaved?: (s: Student, anamnese?: boolean, pasteWeek?: string) => void; onDeleted?: () => void; withAnamnese?: boolean }) {
   const [anamText, setAnamText] = useState('') // cadastro novo de consultoria: já cola a anamnese
   const [notes, setNotes] = useState('') // cadastro novo: observações do treinador (casos específicos)
   const [weekText, setWeekText] = useState('') // cadastro novo de consultoria: já cola o 1º treino do WhatsApp
@@ -89,10 +89,15 @@ export function StudentForm({ initial, onSaved, onDeleted, withAnamnese }: { ini
             const cur2 = await getAnamnese(saved.id)
             await saveAnamnese(saved.id, { ...(cur2?.answers ?? {}), [TRAINER_NOTES_KEY]: notes.trim() })
           }
-          if (withAnamnese && cur.modality === 'online' && weekText.trim()) await copyWeekTo(saved, weekText, nextWeekToPaste(saved.plan_period, null))
+          // 1º treino: vai para a tela Colar já lido, para conferir e confirmar (mesmo leitor do Colar WhatsApp)
+          let pasteWeek: string | undefined
+          if (withAnamnese && cur.modality === 'online' && weekText.trim()) {
+            pasteWeek = nextWeekToPaste(saved.plan_period, null)
+            try { sessionStorage.setItem('mgt_paste_prefill', weekText); sessionStorage.setItem('mgt_paste_autoread', '1') } catch { /* sem armazenamento */ }
+          }
           if (withAnamnese && nutri.file) await saveNutrition({ student_id: saved.id, date: toISODate(new Date()), ...nutri.data, raw_text: nutri.raw.slice(0, 20000) || null, notes: null }, nutri.file, nutri.file.name)
           setStatus('Alterações salvas com sucesso!')
-          onSaved?.(saved, anam)
+          onSaved?.(saved, anam, pasteWeek)
         } catch (err) {
           setStatus(`Não foi possível salvar: ${(err as Error).message}`)
         }

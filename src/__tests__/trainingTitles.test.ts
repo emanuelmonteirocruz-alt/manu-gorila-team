@@ -15,3 +15,7 @@ test.each(Object.entries(cases))('título "%s" separa os 4 treinos', (_k, title)
 test('linha de exercício não vira título', () => {
   expect(parsePlainTrainings('Treino A\n- Abdutora\n4x15\n\nTreinou bem? Elevação pélvica\n4x10', '2026-11-30').length).toBe(1)
 })
+test('emoji depois do título não entra no exercício', () => {
+  const t = parsePlainTrainings('*Treino A* 🔥\nAgachamento livre\n4x10', '2026-11-30')
+  expect(t[0].exercises[0].names[0]).toBe('Agachamento livre')
+})

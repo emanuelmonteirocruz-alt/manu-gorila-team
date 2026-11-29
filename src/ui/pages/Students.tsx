@@ -34,7 +34,7 @@ export default function Students() {
         <div><h1>Alunos</h1><div className="muted">Cadastro nominal, financeiro e modalidade</div></div>
         <button className="btn primary big" onClick={() => setCreating((c) => !c)}>{creating ? 'Fechar' : '+ Novo aluno'}</button>
       </div>
-      {creating && <div className="card" style={{ marginBottom: 14 }}><StudentForm initial={newStudent(params0.get('novo') === 'online' ? { modality: 'online' } : params0.get('novo') === 'presencial' ? { modality: 'presencial' } : {})} withAnamnese onSaved={(s, anam) => nav(`/alunos/${s.id}${anam ? '?aba=anamnese' : ''}`)} /></div>}
+      {creating && <div className="card" style={{ marginBottom: 14 }}><StudentForm initial={newStudent(params0.get('novo') === 'online' ? { modality: 'online' } : params0.get('novo') === 'presencial' ? { modality: 'presencial' } : {})} withAnamnese onSaved={(s, anam, pasteWeek) => nav(pasteWeek ? `/consultoria?aluno=${s.id}&semana=${pasteWeek}` : `/alunos/${s.id}${anam ? '?aba=anamnese' : ''}`)} /></div>}
       <label className="search-box" style={{ marginBottom: 10 }}>
         <Search size={16} strokeWidth={1.8} />
         <input type="text" placeholder="Buscar aluno pelo nome ou telefone" value={q} onChange={(e) => setQ(e.target.value)} autoCapitalize="none" />

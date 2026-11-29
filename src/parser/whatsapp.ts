@@ -115,7 +115,9 @@ export function splitTrainingBlocks(raw: string, blankLineSplits: boolean): stri
     blankRun = line.trim() ? 0 : blankRun + 1
     if (t && !/\d+\s*x\s*\d+/i.test(t[0])) {
       if (cur.lines.some((l) => l.trim())) blocks.push(cur)
-      cur = { title: t[1].trim(), lines: [line.slice(t[0].length)] }
+      // o que sobra na linha do título só com emoji/símbolos (ex.: "🔥") não vira exercício
+      const rest = line.slice(t[0].length)
+      cur = { title: t[1].trim(), lines: /[\p{L}\p{N}]/u.test(rest) ? [rest] : [] }
     } else if (blankRun >= 2 && blankLineSplits && !hasTitles && cur.lines.some((l) => l.trim())) {
       // texto livre sem títulos: 2 linhas em branco separam treinos (1 linha em branco separa exercícios)
       blocks.push(cur)
