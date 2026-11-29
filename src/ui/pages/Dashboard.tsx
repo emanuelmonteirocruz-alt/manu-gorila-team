@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { AlertCircle, Bell, CircleCheck, Dumbbell, MessageSquare, UserPlus, Wallet } from 'lucide-react'
+import { AlertCircle, Bell, CircleCheck, UserPlus, Wallet } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { getKV } from '../../data/db'
 import { fmtBR } from '../../engine/metrics'
@@ -37,9 +37,7 @@ export default function Dashboard() {
       <div className="page-head">
         <div><h1>{hello}, {trainer.split(' ')[0]}!</h1><div className="muted" style={{ textTransform: 'capitalize' }}>{dateTxt}</div></div>
         <div className="row">
-          <Link className="btn primary" to="/presencial"><Dumbbell size={16} strokeWidth={1.8} /> Iniciar treino presencial</Link>
-          <Link className="btn" to="/consultoria"><MessageSquare size={16} strokeWidth={1.8} /> Colar treinos do WhatsApp</Link>
-          <Link className="btn" to="/alunos?novo=1"><UserPlus size={16} strokeWidth={1.8} /> Novo aluno</Link>
+          <Link className="btn primary" to="/alunos?novo=1"><UserPlus size={16} strokeWidth={1.8} /> Novo aluno</Link>
         </div>
       </div>
 
