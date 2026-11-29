@@ -1,6 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Check, ChevronDown, ChevronRight, Copy, FileText, MessageSquare, Play, RefreshCw, Send, Trash2, TrendingUp, X } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { anamneseTemplateText, deleteSession, getAnamnese, lastLoads, latestNutrition, setWeekSkipped, studentSessions } from '../../data/repo'
 import { listWeeks, weekLabel } from '../../data/reportData'
@@ -9,10 +9,11 @@ import { parseTemplate } from '../../consultoria/anamneseTemplate'
 import { TRAINER_NOTES_KEY, buildTriage } from '../../consultoria/triage'
 import { levelFor } from '../../consultoria/levels'
 import { sessionsToWhatsApp } from '../../consultoria/generator'
-import { changeStatus } from '../../domain/plan'
+import { changeStatus, PERIOD_WEEKS } from '../../domain/plan'
 import type { Student } from '../../domain/types'
 import { addDays, fmtBR, fmtNum, toISODate } from '../../engine/metrics'
 import { SessionList } from './SessionList'
+import { db, save } from '../../data/db'
 import { ConfirmButton } from './common'
 import { SendByTraining } from './NextCycle'
 import { CopyWeek } from './CopyWeek'
@@ -80,8 +81,14 @@ export function WeeksPanel({ student }: { student: Student }) {
       <div className="row stack-sm"><PasteWeekButton student={student} /></div>
       {weeks.map((w, i) => {
         const isOpen = open === w.wk || (open == null && i === 0)
+        // semanas vazias entre esta e a anterior (aluno ficou mais tempo no mesmo treino): linha discreta "repetiu"
+        const older = weeks[i + 1]
+        const span = PERIOD_WEEKS[student.plan_period ?? 'semanal']
+        const gaps: string[] = []
+        if (older) for (let g = addDays(older.wk, 7 * span); g < w.wk; g = addDays(g, 7)) gaps.push(g)
         return (
-          <div key={w.wk} className={`card grid week-card${w.skipped ? ' skipped' : ''}`}>
+          <Fragment key={w.wk}>
+          <div className={`card grid week-card${w.skipped ? ' skipped' : ''}`}>
             <button type="button" className="cardio-head" onClick={() => { setOpen(isOpen ? '' : w.wk); setPanel(null) }} aria-expanded={isOpen}>
               {isOpen ? <ChevronDown size={18} /> : <ChevronRight size={18} />}
               <b>{weekLabel(w)}</b>
@@ -107,10 +114,26 @@ export function WeeksPanel({ student }: { student: Student }) {
               </>
             )}
           </div>
+          {[...gaps].reverse().map((g) => (
+            <div key={g} className="week-gap">
+              <span>{fmtBR(g).slice(0, 5)} · sem treino colado</span>
+              <button className="link-btn" onClick={() => repeatWeek(student, older!.wk, g)}>repetiu o de {fmtBR(older!.wk).slice(0, 5)}?</button>
+            </div>
+          ))}
+          </Fragment>
         )
       })}
     </div>
   )
+}
+
+/** O aluno ficou mais uma semana no mesmo treino: copia os treinos da semana `from` para a semana `to` (conta no volume e nos PDFs). */
+async function repeatWeek(student: Student, from: string, to: string) {
+  const shift = Math.round((new Date(to + 'T12:00:00').getTime() - new Date(from + 'T12:00:00').getTime()) / 86400000)
+  for (const x of await studentSessions(student, from, addDays(from, 6))) {
+    const now = new Date().toISOString()
+    await save(db.sessions, { ...x, id: crypto.randomUUID(), date: addDays(x.date, shift), created_at: now, updated_at: now, _deleted: 0, exercises: x.exercises.map((e) => ({ ...e, id: crypto.randomUUID() })) })
+  }
 }
 
 function WeekSend({ student, week }: { student: Student; week: string }) {
