@@ -3,7 +3,7 @@ import { Bell, Check, ChevronRight, MessageSquare } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { db } from '../../data/db'
 import { saveStudent } from '../../data/repo'
-import { PERIOD_LABEL, PERIOD_WEEKS, changeStatus, nextChangeAfter, nextWeekToPaste, recentWeeks, suggestNextChange, type PlanPeriod } from '../../domain/plan'
+import { PERIOD_LABEL, PERIOD_WEEKS, changeStatus, nextWeekToPaste, recentWeeks, suggestNextChange, type PlanPeriod } from '../../domain/plan'
 import type { Student } from '../../domain/types'
 import { addDays, fmtBR, toISODate, weekStart } from '../../engine/metrics'
 
@@ -102,11 +102,6 @@ export function ConsultancyBar({ student, showPaste = true, hideName = false }: 
           <input id="consult-change" type="date" value={student.next_change_date ?? ''} onChange={(e) => upd({ next_change_date: e.target.value || null })} />
         </label>
       </div>
-      {student.plan_period && (
-        <button type="button" className="btn sm link-btn" onClick={() => upd({ next_change_date: nextChangeAfter(student.plan_period!, next) })}>
-          Enviei por fora do app · próxima troca {fmtBR(nextChangeAfter(student.plan_period, next)).slice(0, 5)}
-        </button>
-      )}
       {!student.plan_period && <div className="alert warn">Defina a periodicidade (Mensal, Quinzenal ou Semanal) para o app calcular a próxima semana e avisar a troca de treino.</div>}
     </div>
   )

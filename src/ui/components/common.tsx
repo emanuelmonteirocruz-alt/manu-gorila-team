@@ -170,7 +170,7 @@ export function StudentForm({ initial, onSaved, onDeleted, withAnamnese }: { ini
         {s.modality === 'online' && (
           <label className="f">Data de troca de treino
             <input id="st-change" type="date" value={s.next_change_date ?? ''} onChange={(e) => set('next_change_date', e.target.value || null)} />
-            <span className="muted">{s.plan_period ? `Sugestão (${PERIOD_LABEL[s.plan_period]}): ${fmtBR(suggestNextChange(s.plan_period))} — ajuste se quiser` : 'Escolha a frequência para sugerir a data'}</span>
+            <span className="muted">{s.plan_period ? 'Atualiza sozinha pelo último treino colado (para estender, cole ou repita a semana seguinte).' : 'Escolha a frequência para o app calcular a troca'}</span>
           </label>
         )}
         <label className="f">Status de pagamento

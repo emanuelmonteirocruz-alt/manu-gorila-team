@@ -48,6 +48,9 @@ export default function App() {
   const [storeWarn] = useState(storageWarning)
   const loc = useLocation()
   const brand = useLiveQuery(getBrand, [])
+  // data de troca da consultoria sempre igual ao último treino colado (vale para o Painel, avisos e cartões)
+  const sessStamp = useLiveQuery(async () => `${await db.sessions.count()}:${(await db.students.toArray()).map((x) => x.plan_period ?? '').join('')}:${(await db.sessions.orderBy('date').last())?.date ?? ''}`, [])
+  useEffect(() => { void import('./data/repo').then((m) => m.syncChangeDates()) }, [sessStamp])
   const changeCount = useLiveQuery(async () => (await db.students.toArray()).filter((s) => !s._deleted && !s.archived && changeStatus(s)).length, []) ?? 0
   // cores da marca nos destaques do painel (o restante da estética fica igual)
   useEffect(() => {

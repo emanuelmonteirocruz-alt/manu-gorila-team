@@ -401,3 +401,27 @@ export async function saveNutrition(entry: Omit<NutritionEntry, 'id' | 'created_
   }
   return saved
 }
+
+/**
+ * Data de troca da consultoria = fim do período do ÚLTIMO treino colado (semanal: domingo da semana colada;
+ * quinzenal/mensal: o fim das 2/4 semanas). Mantém a ficha igual ao "Colar semana de dd/mm" do cartão:
+ * se a semana seguinte ainda não foi colada, a troca é no domingo antes dela. Para estender um treino,
+ * cole (ou repita) a semana seguinte.
+ */
+export async function syncChangeDates(): Promise<number> {
+  const { nextChangeAfter } = await import('../domain/plan')
+  const last: Record<string, string> = {}
+  for (const s of await db.sessions.toArray()) {
+    if (s._deleted || s.source !== 'whatsapp') continue
+    const wk = weekStart(s.date)
+    if (wk > (last[s.student_id] ?? '')) last[s.student_id] = wk
+  }
+  let n = 0
+  for (const st of await db.students.toArray()) {
+    if (st._deleted || st.modality !== 'online' || !st.plan_period || !last[st.id]) continue
+    if (st.timeline_reset_at && last[st.id] < st.timeline_reset_at.slice(0, 10)) continue
+    const due = nextChangeAfter(st.plan_period, last[st.id])
+    if (st.next_change_date !== due) { await save(db.students, { ...st, next_change_date: due }); n++ }
+  }
+  return n
+}
