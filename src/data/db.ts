@@ -124,3 +124,11 @@ export async function ensureExerciseLibrary(): Promise<number> {
   await setKV('seed_version', SEED_VERSION)
   return missing.length
 }
+
+/** UUID determinístico (SHA-1 do texto, formato de uuid v5). */
+export async function stableId(text: string): Promise<string> {
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-1', new TextEncoder().encode('manu-followup:' + text))).slice(0, 16)
+  h[6] = (h[6] & 0x0f) | 0x50; h[8] = (h[8] & 0x3f) | 0x80
+  const x = [...h].map((b) => b.toString(16).padStart(2, '0')).join('')
+  return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20)}`
+}

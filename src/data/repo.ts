@@ -1,7 +1,7 @@
 /**
  * Repositório de alto nível — junta banco local + motor de cálculo.
  */
-import { db, getKV, LOCAL_TRAINER_ID, nowISO, save, softDelete, uid } from './db'
+import { db, getKV, LOCAL_TRAINER_ID, nowISO, save, softDelete, stableId, uid } from './db'
 import type { Anamnese, CardioEntry, NutritionEntry, ExerciseProfile, Session, SessionExercise, SleepQuality, Student, WeekContext } from '../domain/types'
 import { aggregateSessions, setSessionDuration, setStudentWeight, addDays, toISODate, computeHourlyRate, weekStart, weekVerdict } from '../engine/metrics'
 import { resolveProfiles } from '../engine/classifier'
@@ -54,10 +54,32 @@ export async function profileLookup(): Promise<(key: string) => ExerciseProfile 
   return (k: string) => byKey.get(k) ?? byKey.get(normalizeKey(k)) ?? byAlias.get(normalizeKey(k))
 }
 
-/** Sessões ativas do aluno, respeitando "Novo Aluno (Zerar Base)". */
-export async function studentSessions(student: Student, from?: string, to?: string): Promise<Session[]> {
+/** Semanas (segundas) marcadas como "não executou": ficam fora de comparações, volume e PDFs. */
+export async function skippedWeeks(studentId: string): Promise<Set<string>> {
+  const rows = await db.followups.where('student_id').equals(studentId).toArray()
+  return new Set(rows.filter((f) => !f._deleted && f.key.startsWith('skip:')).map((f) => f.key.slice(5)))
+}
+
+/** Marca/desmarca "não executou" na semana (sincroniza entre aparelhos). */
+export async function setWeekSkipped(studentId: string, week: string, on: boolean) {
+  const key = `skip:${week}`
+  const id = await stableId(`${studentId}:${key}`)
+  const has = await db.followups.get(id)
+  if (on) return save(db.followups, { id, student_id: studentId, key, created_at: has?.created_at ?? nowISO(), updated_at: nowISO(), _deleted: 0 })
+  if (has && !has._deleted) await softDelete(db.followups, id)
+}
+
+/**
+ * Sessões ativas do aluno, respeitando "Novo Aluno (Zerar Base)".
+ * Semanas marcadas "não executou" ficam de fora (menos com `withSkipped`, para a lista de treinos).
+ */
+export async function studentSessions(student: Student, from?: string, to?: string, opts: { withSkipped?: boolean } = {}): Promise<Session[]> {
   let list = await db.sessions.where('student_id').equals(student.id).toArray()
   list = list.filter((s) => !s._deleted)
+  if (!opts.withSkipped) {
+    const skip = await skippedWeeks(student.id)
+    if (skip.size) list = list.filter((s) => !skip.has(weekStart(s.date)))
+  }
   if (student.timeline_reset_at) list = list.filter((s) => s.created_at >= student.timeline_reset_at!)
   if (from) list = list.filter((s) => s.date >= from)
   if (to) list = list.filter((s) => s.date <= to)
@@ -164,7 +186,7 @@ export async function linesToExercises(lines: ParsedExerciseLine[], activeGroups
 /** Treinos colados do WhatsApp já salvos nessas semanas (serão substituídos ao salvar de novo). */
 export async function whatsappInWeeks(student: Student, weeks: string[]): Promise<Session[]> {
   const out: Session[] = []
-  for (const wk of weeks) out.push(...(await studentSessions(student, wk, addDays(wk, 6))).filter((s) => s.source === 'whatsapp'))
+  for (const wk of weeks) out.push(...(await studentSessions(student, wk, addDays(wk, 6), { withSkipped: true })).filter((s) => s.source === 'whatsapp'))
   return out
 }
 

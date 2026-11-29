@@ -3,7 +3,7 @@ import { waLink, waProblem } from '../../domain/whatsapp'
 import { Check, MessageCircle, UserX } from 'lucide-react'
 import { useEffect } from 'react'
 import { Link } from 'react-router-dom'
-import { db, nowISO, save } from '../../data/db'
+import { db, nowISO, save, stableId } from '../../data/db'
 import { PERIOD_WEEKS } from '../../domain/plan'
 import type { Student } from '../../domain/types'
 import { addDays, fmtBR, toISODate, weekStart } from '../../engine/metrics'
@@ -40,13 +40,6 @@ async function doImport() {
   } catch { /* sem armazenamento: segue só com a nuvem */ }
 }
 
-/** UUID determinístico (SHA-1 do texto, formato de uuid v5). */
-async function stableId(text: string): Promise<string> {
-  const h = new Uint8Array(await crypto.subtle.digest('SHA-1', new TextEncoder().encode('manu-followup:' + text))).slice(0, 16)
-  h[6] = (h[6] & 0x0f) | 0x50; h[8] = (h[8] & 0x3f) | 0x80
-  const x = [...h].map((b) => b.toString(16).padStart(2, '0')).join('')
-  return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20)}`
-}
 
 /** Grava "feito" (chave "aluno:tipo:data") como registro que sincroniza entre aparelhos. */
 async function markDone(k: string) {

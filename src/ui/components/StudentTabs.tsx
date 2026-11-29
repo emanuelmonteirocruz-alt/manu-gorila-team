@@ -2,7 +2,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { Check, ChevronDown, ChevronRight, Copy, FileText, MessageSquare, Play, RefreshCw, Send, Trash2, TrendingUp, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { anamneseTemplateText, deleteSession, getAnamnese, lastLoads, latestNutrition, studentSessions } from '../../data/repo'
+import { anamneseTemplateText, deleteSession, getAnamnese, lastLoads, latestNutrition, setWeekSkipped, studentSessions } from '../../data/repo'
 import { listWeeks, weekLabel } from '../../data/reportData'
 import { usePastedWeeks, consultState } from './ConsultancyBar'
 import { parseTemplate } from '../../consultoria/anamneseTemplate'
@@ -71,7 +71,7 @@ export function PasteWeekButton({ student, big = true }: { student: Student; big
 
 /** TREINOS da consultoria: uma linha por semana, com enviar por mensagem, copiar para outros alunos e PDF. */
 export function WeeksPanel({ student }: { student: Student }) {
-  const weeks = useLiveQuery(() => listWeeks(student), [student.id]) ?? []
+  const weeks = useLiveQuery(() => listWeeks(student, true), [student.id]) ?? []
   const [open, setOpen] = useState<string | null>(null)
   const [panel, setPanel] = useState<'send' | 'copy' | null>(null)
   if (!weeks.length) return <div className="grid"><div className="row stack-sm"><PasteWeekButton student={student} /></div><div className="card muted">Nenhum treino cadastrado ainda. Cole o treino do WhatsApp acima ou gere em Montar.</div></div>
@@ -81,10 +81,11 @@ export function WeeksPanel({ student }: { student: Student }) {
       {weeks.map((w, i) => {
         const isOpen = open === w.wk || (open == null && i === 0)
         return (
-          <div key={w.wk} className="card grid week-card">
+          <div key={w.wk} className={`card grid week-card${w.skipped ? ' skipped' : ''}`}>
             <button type="button" className="cardio-head" onClick={() => { setOpen(isOpen ? '' : w.wk); setPanel(null) }} aria-expanded={isOpen}>
               {isOpen ? <ChevronDown size={18} /> : <ChevronRight size={18} />}
               <b>{weekLabel(w)}</b>
+              {w.skipped && <span className="skip-tag">não executou</span>}
             </button>
             {isOpen && (
               <>
@@ -94,12 +95,15 @@ export function WeeksPanel({ student }: { student: Student }) {
                   <Link className="btn sm" to={`/relatorios?aluno=${student.id}&tpl=E&semana=${w.wk}`}><FileText size={15} strokeWidth={1.8} /> PDF da semana</Link>
                   <Link className="btn sm" to={`/consultoria?aluno=${student.id}&semana=${w.wk}`} title="Cole o treino atualizado: substitui os treinos desta semana"><RefreshCw size={15} strokeWidth={1.8} /> Substituir semana</Link>
                   <ConfirmButton className="btn sm danger" label={<><Trash2 size={15} strokeWidth={1.8} /> Excluir semana</>} confirmLabel={`Excluir os treinos da semana de ${fmtBR(w.wk).slice(0, 5)}? Toque de novo`} onConfirm={async () => {
-                    for (const x of await studentSessions(student, w.wk, addDays(w.wk, 6))) await deleteSession(x.id)
+                    for (const x of await studentSessions(student, w.wk, addDays(w.wk, 6), { withSkipped: true })) await deleteSession(x.id)
                   }} />
+                  <label className="skip-toggle" title="Fica fora das comparações, do volume e dos PDFs">
+                    <input type="checkbox" checked={!!w.skipped} onChange={(e) => setWeekSkipped(student.id, w.wk, e.target.checked)} /> não executou
+                  </label>
                 </div>
                 {panel === 'send' && <WeekSend student={student} week={w.wk} />}
                 {panel === 'copy' && <CopyWeek student={student} fixedWeek={w.wk} embedded />}
-                <SessionList student={student} from={w.wk} to={addDays(w.wk, 6)} bare limit={20} />
+                <SessionList student={student} from={w.wk} to={addDays(w.wk, 6)} bare limit={20} withSkipped />
               </>
             )}
           </div>

@@ -2,7 +2,7 @@
  * Dados dos relatórios (preparo único para a tela de Relatórios e para o gráfico pós-importação).
  */
 import { db } from './db'
-import { profileLookup, studentSessions } from './repo'
+import { profileLookup, skippedWeeks, studentSessions } from './repo'
 import type { Session, Student } from '../domain/types'
 import { addDays, aggregateSessions, toISODate, weekStart, type Aggregate } from '../engine/metrics'
 import type { MonthSide, PerTraining, WeekSession } from '../pdf/templates'
@@ -70,7 +70,9 @@ export async function buildWeek(student: Student, anyDay: string, executed?: num
       prevSame: prevSame ? aggregateSessions([prevSame], lookup, ratings) : undefined,
     }
   })
-  const prevList = expandWeek(all.filter((s) => s.date >= addDays(wk, -7) && s.date < wk), days)
+  // semana anterior (se ficou de fora — "não executou" ou sem treino — a última com treino nas 4 anteriores)
+  let prevList: Session[] = []
+  for (let k = 1; k <= 4 && !prevList.length; k++) prevList = expandWeek(all.filter((s) => s.date >= addDays(wk, -7 * k) && s.date < addDays(wk, -7 * (k - 1))), days)
   return {
     wk,
     items,
@@ -83,18 +85,20 @@ export interface SavedWeek {
   wk: string // segunda-feira
   count: number
   labels: string[] // ["A", "B", "C", "D"]
+  skipped?: boolean // marcada "não executou"
 }
 
-/** Semanas que têm treinos salvos para o aluno (mais recente primeiro). */
-export async function listWeeks(student: Student): Promise<SavedWeek[]> {
+/** Semanas que têm treinos salvos para o aluno (mais recente primeiro). "Não executou" só com `withSkipped`. */
+export async function listWeeks(student: Student, withSkipped = false): Promise<SavedWeek[]> {
   const map = new Map<string, Session[]>()
-  for (const s of await studentSessions(student)) {
+  const skip = withSkipped ? await skippedWeeks(student.id) : new Set<string>()
+  for (const s of await studentSessions(student, undefined, undefined, { withSkipped })) {
     const wk = weekStart(s.date)
     map.set(wk, [...(map.get(wk) ?? []), s])
   }
   return [...map.entries()]
     .sort(([a], [b]) => b.localeCompare(a))
-    .map(([wk, list]) => ({ wk, count: list.length, labels: list.map((s) => s.label.replace('Treino ', '')) }))
+    .map(([wk, list]) => ({ wk, count: list.length, labels: list.map((s) => s.label.replace('Treino ', '')), skipped: skip.has(wk) || undefined }))
 }
 
 export function weekLabel(w: SavedWeek): string {
