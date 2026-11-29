@@ -498,3 +498,7 @@ a.cardio-row { color: inherit; text-decoration: none; }
 .alert-line.danger { background: #fef2f2; color: #991b1b; }
 .alert-line.warn { background: #fffbeb; color: #92400e; }
 .checkin-card > summary::-webkit-details-marker { display: none; }
+
+.agenda-link { display: grid; gap: 6px; font-size: 13px; }
+.agenda-link-row { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.agenda-link-row select { max-width: 60%; }

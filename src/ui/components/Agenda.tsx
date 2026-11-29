@@ -12,10 +12,11 @@ import { useStudents } from './common'
 interface AgSlot { itemId: string; studentId: string; date: string; time: string; minutes: number; title: string }
 
 const normTitle = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim()
+const KEY_ALIAS = 'gcal_aliases'
 const KEY_URL = 'gcal_ics_url', KEY_CACHE = 'gcal_ics_cache'
 
 /** Eventos do Google Agenda (link iCal secreto) entre duas datas — com cópia guardada para abrir sem internet. */
-function useGoogleEvents(from: string, to: string, students: { id: string; full_name: string }[]) {
+function useGoogleEvents(from: string, to: string, presencial: { id: string; full_name: string }[], everyone: { id: string; full_name: string }[], aliases: Record<string, string>) {
   const url = useLiveQuery(() => getKV<string>(KEY_URL, ''), []) ?? ''
   const [ics, setIcs] = useState<{ text: string; at: string } | null>(null)
   const [state, setState] = useState<'off' | 'loading' | 'ok' | 'error'>('off')
@@ -42,34 +43,42 @@ function useGoogleEvents(from: string, to: string, students: { id: string; full_
     const t = setInterval(() => setTick((x) => x + 1), 10 * 60 * 1000) // atualiza a cada 10 min
     return () => { alive = false; clearInterval(t) }
   }, [url, tick])
-  const [events, setEvents] = useState<CalEvent[]>([])
+  const [events, setEvents] = useState<(CalEvent & { key: string; routine: boolean })[]>([])
   useEffect(() => {
     if (!ics) { setEvents([]); return }
     let alive = true
-    void import('../../domain/gcal').then(({ eventsBetween, matchStudent }) => {
+    void import('../../domain/gcal').then(({ eventsBetween, matchStudent, isRoutine, titleKey }) => {
       try {
-        const ev = eventsBetween(ics.text, from, to).map((e) => ({ ...e, studentId: matchStudent(e.title, students) }))
+        // aluno do presencial primeiro (a agenda é de atendimentos); vínculo salvo vale para qualquer aluno
+        const ev = eventsBetween(ics.text, from, to).map((e) => ({
+          ...e, key: titleKey(e.title), routine: isRoutine(e.title) || aliases[titleKey(e.title)] === 'none',
+          studentId: matchStudent(e.title, presencial, aliases) ?? matchStudent(e.title, everyone, aliases),
+        }))
         if (alive) setEvents(ev)
       } catch { if (alive) { setEvents([]); setState('error'); setErr('não consegui ler o calendário') } }
     })
     return () => { alive = false }
-  }, [ics, from, to, students.map((s) => s.id).join(',')])
+  }, [ics, from, to, everyone.map((s) => s.id).join(','), JSON.stringify(aliases)])
   return { url, events, state, err, at: ics?.at, refresh: () => setTick((x) => x + 1) }
 }
 
 /** AGENDA (Painel): atendimentos de hoje ou da semana lidos do Google Agenda, com Iniciar treino para o aluno reconhecido. */
 export function AgendaCard() {
   const everyone = useStudents() ?? []
+  const presencial = everyone.filter((s) => s.modality === 'presencial')
+  const aliases = useLiveQuery(() => getKV<Record<string, string>>(KEY_ALIAS, {}), []) ?? {}
+  const [showAll, setShowAll] = useState(false)
+  const [linkOpen, setLinkOpen] = useState(false)
   const today = toISODate(new Date())
   const weekEnd = addDays(today, 6)
   const doneToday = useLiveQuery(async () => new Set((await db.sessions.where('date').equals(today).toArray()).filter((s) => !s._deleted).map((s) => s.student_id)), [today]) ?? new Set<string>()
   const [view, setView] = useState<'hoje' | 'semana'>('hoje')
   const [gOpen, setGOpen] = useState(false)
-  const g = useGoogleEvents(today, weekEnd, everyone)
+  const g = useGoogleEvents(today, weekEnd, presencial, everyone, aliases)
   const nameOf = (id: string) => everyone.find((s) => s.id === id)?.full_name
 
   /** Aulas de um dia: só o que está no Google Agenda (o app é só leitor). */
-  const dayList = (date: string): AgSlot[] => g.events.filter((e) => e.date === date)
+  const dayList = (date: string): AgSlot[] => g.events.filter((e) => e.date === date && (showAll || !!e.studentId))
     .map((e) => ({ itemId: e.uid, studentId: e.studentId ?? '', date, time: e.time, minutes: e.minutes, title: e.title }))
   const todaySlots = dayList(today)
 
@@ -97,9 +106,28 @@ export function AgendaCard() {
         <span className="chips">
           <button className={`chip sm ${view === 'hoje' ? 'on' : ''}`} onClick={() => setView('hoje')}>Hoje</button>
           <button className={`chip sm ${view === 'semana' ? 'on' : ''}`} onClick={() => setView('semana')}>Semana</button>
+          {g.url && <button className={`chip sm ${showAll ? 'on' : ''}`} onClick={() => setShowAll((v) => !v)} title="Mostrar também os eventos que não são de aluno">Tudo</button>}
           <button className={`chip sm ${gOpen ? 'on' : ''}`} onClick={() => setGOpen((v) => !v)}>{g.url ? `Google${g.state === 'loading' ? '…' : g.state === 'error' ? ' !' : ' ✓'}` : 'Conectar Google'}</button>
         </span>
       </div>
+      {g.url && (() => {
+        // nomes que não viraram aluno (sem rotina: feedback, vencimento…) — vincular uma vez
+        const pend = [...new Map(g.events.filter((e) => !e.studentId && !e.routine).map((e) => [e.key, e.title])).entries()]
+        return pend.length > 0 && (
+          <div className="agenda-link">
+            <button className="btn sm link-btn" onClick={() => setLinkOpen((v) => !v)}>{pend.length} {pend.length === 1 ? 'nome sem aluno' : 'nomes sem aluno'}: {pend.slice(0, 4).map(([, t]) => t).join(', ')}{pend.length > 4 ? '…' : ''} · {linkOpen ? 'fechar' : 'quem é?'}</button>
+            {linkOpen && pend.map(([k, t]) => (
+              <label key={k} className="agenda-link-row"><b>{t}</b>
+                <select value="" onChange={async (e) => { if (e.target.value) await setKV(KEY_ALIAS, { ...aliases, [k]: e.target.value }) }}>
+                  <option value="">Escolha o aluno…</option>
+                  {presencial.map((s) => <option key={s.id} value={s.id}>{titleCase(s.full_name)}</option>)}
+                  <option value="none">Não é aluno (esconder)</option>
+                </select>
+              </label>
+            ))}
+          </div>
+        )
+      })()}
       {gOpen && <GoogleConnect url={g.url} state={g.state} err={g.err} at={g.at} unmatched={[...new Set(g.events.filter((e) => !e.studentId).map((e) => e.title))]} onRefresh={g.refresh} />}
       {view === 'hoje' ? (
         todaySlots.length ? <div className="agenda-list">{todaySlots.map((s) => row(s))}</div>
@@ -147,7 +175,7 @@ function GoogleConnect({ url, state, err, at, unmatched, onRefresh }: { url: str
         </div>
         <div className="muted" style={{ fontSize: 12 }}>O app só lê a agenda. O link é pessoal: não compartilhe. Cada aparelho conecta uma vez.</div>
       </>)}
-      {url && unmatched.length > 0 && <div className="muted" style={{ fontSize: 12 }}>Eventos sem aluno reconhecido: {unmatched.slice(0, 6).join(' · ')}. Escreva no evento o nome como está no app (ex.: "Maria Vitória").</div>}
+      {url && <div className="muted" style={{ fontSize: 12 }}>A agenda mostra só os atendimentos de alunos (reconhecidos pelo nome do evento: primeiro nome, sobrenome ou apelido). Feedback, vencimentos e outros compromissos ficam de fora; toque em "Tudo" para ver todos.{unmatched.length ? '' : ''}</div>}
     </div>
   )
 }

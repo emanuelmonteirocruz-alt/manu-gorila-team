@@ -59,4 +59,8 @@ test('reconhece o aluno pelo nome do evento', () => {
   expect(matchStudent('Gabi', st)).toBeUndefined() // duas Gabis: não chuta
   expect(matchStudent('Gabi Azevedo - treino', st)).toBe('g2')
   expect(matchStudent('Dentista', st)).toBeUndefined()
+  expect(matchStudent('Cutuca', st)).toBe('w') // sobrenome/apelido vale
+  expect(matchStudent('Feedback alunos consultoria', st)).toBeUndefined()
+  expect(matchStudent('Gabi', st, { gabi: 'g1' })).toBe('g1') // vínculo salvo pelo treinador
+  expect(matchStudent('Body Health', st, { 'body health': 'none' })).toBeUndefined()
 })
