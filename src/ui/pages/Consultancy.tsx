@@ -2,13 +2,26 @@ import { Bell, ChartLine, MessageSquare, Search, Sparkles, Trash2, UserRound, X 
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { changeStatus, PERIOD_LABEL } from '../../domain/plan'
-import { fmtBR } from '../../engine/metrics'
+import { addDays, fmtBR, toISODate } from '../../engine/metrics'
 import { deleteStudent } from '../../data/repo'
+import { db, save } from '../../data/db'
+import type { Student } from '../../domain/types'
 import { ChangeBadge, ConfirmButton, PayBadge, useStudents } from '../components/common'
 import { consultState, usePastedWeeks, WeekStrip } from '../components/ConsultancyBar'
 
 /** Aba Consultoria: todos os alunos online, com as semanas enviadas, a próxima a colar e atalhos. */
 const PAY: Record<string, string> = { em_dia: 'Em dia', pendente: 'Pendente', atrasado: 'Atrasado' }
+
+/**
+ * A "Próxima troca" da ficha ficou DEPOIS do que o último treino colado indica (ex.: semana de 23/11 colada,
+ * plano semanal → troca 29/11, mas a ficha diz 12/12). Devolve a data sugerida, ou null se bate.
+ * Só avisa quando a troca sugerida já chegou (hoje ou antes), para não incomodar quem estendeu de propósito antes da hora.
+ */
+function mismatch(s: Student, c: { last: string | null; next: string; covered: boolean }): string | null {
+  if (!c.last || c.covered || !s.next_change_date) return null
+  const suggested = addDays(c.next, -1) // domingo antes da semana que falta colar
+  return s.next_change_date > suggested && suggested <= toISODate(new Date()) ? suggested : null
+}
 
 export default function Consultancy() {
   const students = useStudents('online')
@@ -51,6 +64,11 @@ export default function Consultancy() {
                 <small>Treino · {s.plan_period ? PERIOD_LABEL[s.plan_period] : 'plano não definido'}</small>
                 <div>Último enviado: <b>{c.last ? `semana de ${fmtBR(c.last).slice(0, 5)}` : 'nenhum ainda'}</b></div>
                 <div>Próximo: <b>{s.next_change_date ? `até ${fmtBR(s.next_change_date).slice(0, 5)}` : 'sem data'}</b>{st ? <span className={st.level === 'vencido' ? 'late-txt' : 'muted'}> ({st.label})</span> : null}</div>
+                {mismatch(s, c) && (
+                  <div className="mismatch">data da ficha não bate com o último treino colado ·{' '}
+                    <button className="link-btn" onClick={() => save(db.students, { ...s, next_change_date: mismatch(s, c)! })}>usar {fmtBR(mismatch(s, c)!).slice(0, 5)}</button>
+                  </div>
+                )}
               </div>
               <div className="consult-block">
                 <small>Pagamento</small>
