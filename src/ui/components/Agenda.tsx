@@ -12,6 +12,8 @@ import { useStudents } from './common'
 interface AgSlot { itemId: string; studentId: string; date: string; time: string; minutes: number; title: string }
 
 const normTitle = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim()
+const readPref = (k: string) => { try { return localStorage.getItem(k) } catch { return null } }
+const writePref = (k: string, v: string) => { try { localStorage.setItem(k, v) } catch { /* sem armazenamento */ } }
 const KEY_ALIAS = 'gcal_aliases'
 const KEY_URL = 'gcal_ics_url', KEY_CACHE = 'gcal_ics_cache'
 
@@ -67,7 +69,9 @@ export function AgendaCard() {
   const everyone = useStudents() ?? []
   const presencial = everyone.filter((s) => s.modality === 'presencial')
   const aliases = useLiveQuery(() => getKV<Record<string, string>>(KEY_ALIAS, {}), []) ?? {}
-  const [showAll, setShowAll] = useState(false)
+  // escolhas da Agenda ficam guardadas no aparelho (Semana + Tudo continuam marcados ao voltar)
+  const [showAll, setShowAllS] = useState(() => readPref('mgt_agenda_all') === '1')
+  const setShowAll = (f: (v: boolean) => boolean) => setShowAllS((v) => { const n = f(v); writePref('mgt_agenda_all', n ? '1' : '0'); return n })
   const [linkOpen, setLinkOpen] = useState(false)
   const [aliasOpen, setAliasOpen] = useState(false)
   // nome do evento como aparece na agenda (para a lista de vínculos)
@@ -75,7 +79,8 @@ export function AgendaCard() {
   const today = toISODate(new Date())
   const weekEnd = addDays(today, 6)
   const doneToday = useLiveQuery(async () => new Set((await db.sessions.where('date').equals(today).toArray()).filter((s) => !s._deleted).map((s) => s.student_id)), [today]) ?? new Set<string>()
-  const [view, setView] = useState<'hoje' | 'semana'>('hoje')
+  const [view, setViewS] = useState<'hoje' | 'semana'>(() => (readPref('mgt_agenda_view') === 'semana' ? 'semana' : 'hoje'))
+  const setView = (v: 'hoje' | 'semana') => { setViewS(v); writePref('mgt_agenda_view', v) }
   const [gOpen, setGOpen] = useState(false)
   const g = useGoogleEvents(today, weekEnd, presencial, everyone, aliases)
   const nameOf = (id: string) => everyone.find((s) => s.id === id)?.full_name
