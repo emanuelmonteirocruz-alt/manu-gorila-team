@@ -41,13 +41,13 @@ export default function StudentDetail() {
   const [openSession, setOpenSession] = useState<string | null>(params.get('treino'))
   if (!student) return <div className="muted">Carregando…</div>
   const online = student.modality === 'online'
-  // consultoria: a ficha (antiga aba Aluno) agora fica no Resumo
-  const tab: Tab = online && tab0 === 'aluno' ? 'resumo' : tab0
+  // a ficha (antiga aba Aluno) agora fica no Resumo, na consultoria e no presencial
+  const tab: Tab = tab0 === 'aluno' ? 'resumo' : tab0
   // a aba fica no endereço: ao voltar de um relatório, a página reabre na mesma aba
   const go = (t: Tab) => { setTab(t); setParams((p) => { const n = new URLSearchParams(p); n.set('aba', t); n.delete('treino'); return n }, { replace: true }); window.scrollTo({ top: 0 }) }
   const tabs: [Tab, string][] = online
     ? [['resumo', 'Resumo'], ['treinos', 'Treinos'], ['montar', 'Montar'], ['evolucao', 'Evolução']]
-    : [['resumo', 'Resumo'], ['treinos', 'Treinos'], ['evolucao', 'Evolução'], ['aluno', 'Aluno']]
+    : [['resumo', 'Resumo'], ['treinos', 'Treinos'], ['evolucao', 'Evolução']]
   const inactiveCard = (
     <div className="card grid">
       <b>{student.archived ? 'Aluno inativo' : 'Aluno parou?'}</b>
@@ -90,11 +90,23 @@ export default function StudentDetail() {
                 {inactiveCard}
                 {resetCard}
               </>
-            : <><PresencialSummary student={student} goTreinos={(sid) => { setOpenSession(sid ?? null); go('treinos') }} /><TrainerNotes student={student} /></>}
+            : <>
+                <TrainerNotes student={student} />
+                <NutritionPanel student={student} />
+                <div className="card"><StudentForm key={student.id + student.modality + String(student.archived)} initial={student} onDeleted={() => nav('/alunos')} /></div>
+                {inactiveCard}
+                {resetCard}
+              </>}
         </div>
       )}
 
-      {tab === 'treinos' && (online ? <WeeksPanel student={student} /> : <SessionList key={openSession ?? ''} student={student} initialOpen={openSession} />)}
+      {tab === 'treinos' && (online
+        ? <div className="grid"><WeeksPanel student={student} /><CardioPanel student={student} /></div>
+        : <div className="grid">
+            <PresencialSummary student={student} goTreinos={(sid) => setOpenSession(sid ?? null)} />
+            <CardioPanel student={student} />
+            <SessionList key={openSession ?? ''} student={student} initialOpen={openSession} />
+          </div>)}
 
       {tab === 'montar' && online && (
         <div className="grid">
@@ -118,20 +130,11 @@ export default function StudentDetail() {
         <div className="grid">
           <ReportsMenu student={student} />
           <FocusCheck student={student} />
-          <CardioPanel student={student} />
           <WeeklyTable student={student} />
           <div><Link className="btn" to={`/historico?aluno=${student.id}`}><HistoryIcon size={16} strokeWidth={1.8} /> Histórico completo</Link></div>
         </div>
       )}
 
-      {tab === 'aluno' && !online && (
-        <div className="grid">
-          <NutritionPanel student={student} />
-          <div className="card"><StudentForm key={student.id + student.modality + String(student.archived)} initial={student} onDeleted={() => nav('/alunos')} /></div>
-          {inactiveCard}
-          {resetCard}
-        </div>
-      )}
     </>
   )
 }
