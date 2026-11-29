@@ -173,8 +173,9 @@ export function WeeklyFeedback({ students }: { students: Student[] }) {
     )
   }
   return (
-    <div className="card" style={{ marginBottom: 14 }}>
-      <div className="card-head"><h2><MessageCircle size={16} strokeWidth={1.8} /> Check-in dos alunos {early && <span className="muted" style={{ fontWeight: 500 }}>· envio na sexta</span>}</h2><span className="muted">{sentList.length} de {due.length} enviados</span></div>
+    // recolhido para o Painel não poluir; abre sozinho de sexta a domingo quando ainda falta enviar
+    <details className="card checkin-card" style={{ marginBottom: 14 }} open={!early && list.length > 0}>
+      <summary className="card-head" style={{ cursor: 'pointer', listStyle: 'none' }}><h2><MessageCircle size={16} strokeWidth={1.8} /> Check-in dos alunos {early && <span className="muted" style={{ fontWeight: 500 }}>· envio na sexta</span>}</h2><span className="muted">{sentList.length} de {due.length} enviados ▾</span></summary>
       {!list.length && <div className="empty"><Check size={15} /> Todos os check-ins desta semana foram enviados.</div>}
       {GROUPS.map(([p, title]) => {
         const g = list.filter((s) => (s.plan_period ?? 'semanal') === p).sort((a, b) => late(b) - late(a))
@@ -191,7 +192,7 @@ export function WeeklyFeedback({ students }: { students: Student[] }) {
           <div className="list-compact">{sentList.map((s) => row(s, true))}</div>
         </details>
       )}
-    </div>
+    </details>
   )
 }
 

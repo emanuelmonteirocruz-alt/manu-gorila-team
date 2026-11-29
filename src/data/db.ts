@@ -4,7 +4,7 @@
  */
 import Dexie, { type Table } from 'dexie'
 import type {
-  Anamnese, CardioEntry, DailyCheckin, FollowUp, NutritionEntry, ExerciseLink, ExerciseProfile, Session, SessionRating, Student, WeekContext,
+  Anamnese, CardioEntry, DailyCheckin, FollowUp, ScheduleItem, NutritionEntry, ExerciseLink, ExerciseProfile, Session, SessionRating, Student, WeekContext,
 } from '../domain/types'
 import { SEED_PROFILES, SEED_VERSION, heuristicProfile } from '../engine/exerciseSeed'
 
@@ -26,6 +26,7 @@ class TreinoDB extends Dexie {
   cardio!: Table<CardioEntry, string>
   nutrition!: Table<NutritionEntry, string>
   followups!: Table<FollowUp, string>
+  schedule!: Table<ScheduleItem, string>
   files!: Table<{ id: string; blob: Blob; name: string; mime: string; uploaded?: 0 | 1 }, string>
 
   constructor() {
@@ -48,6 +49,8 @@ class TreinoDB extends Dexie {
     this.version(4).stores({ nutrition: 'id, student_id, date, _dirty', files: 'id, uploaded' })
     // v5 (acréscimo): check-ins / acompanhamentos enviados (sincronizam entre tablet, celular e PC)
     this.version(5).stores({ followups: 'id, student_id, key, [student_id+key], _dirty' })
+    // v6 (acréscimo): agenda do presencial (horários fixos, aulas avulsas e cancelamentos)
+    this.version(6).stores({ schedule: 'id, student_id, kind, date, _dirty' })
     this.on('populate', (tx) => {
       tx.table('exerciseCache').bulkAdd(SEED_PROFILES)
     })

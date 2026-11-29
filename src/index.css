@@ -480,3 +480,21 @@ a.cardio-row { color: inherit; text-decoration: none; }
 .nutri-card { padding-top: 10px; padding-bottom: 10px; grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .nutri-card > .cardio-head { min-width: 0; }
 .nutri-card .nutri-sum { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
+
+/* Painel: agenda e avisos */
+.agenda-list { display: grid; }
+.agenda-row { display: flex; align-items: center; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.agenda-row:last-child { border-bottom: 0; }
+.agenda-row.done { opacity: .6; }
+.agenda-time { display: grid; min-width: 52px; font-weight: 800; font-size: 16px; color: var(--accent); line-height: 1.1; }
+.agenda-time small { font-weight: 500; font-size: 11px; color: var(--sub); }
+.agenda-name { display: grid; flex: 1; min-width: 0; color: var(--ink); text-decoration: none; }
+.agenda-name b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.agenda-name small { font-size: 12px; }
+.agenda-day { font-weight: 700; font-size: 13px; margin-bottom: 2px; }
+.agenda-add { display: grid; grid-template-columns: 2fr 1.2fr 1fr 1fr auto; gap: 8px; align-items: end; padding: 10px; border: 1px dashed var(--line); border-radius: 12px; }
+@media (max-width: 720px) { .agenda-add { grid-template-columns: 1fr 1fr; } }
+.alert-line { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; padding: 8px 10px; border-radius: 10px; background: var(--bg, #f8fafc); }
+.alert-line.danger { background: #fef2f2; color: #991b1b; }
+.alert-line.warn { background: #fffbeb; color: #92400e; }
+.checkin-card > summary::-webkit-details-marker { display: none; }
