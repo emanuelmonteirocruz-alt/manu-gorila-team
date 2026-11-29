@@ -1,7 +1,5 @@
-import { useLiveQuery } from 'dexie-react-hooks'
 import { AlertCircle, Bell, CircleCheck, UserPlus, Wallet } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { getKV } from '../../data/db'
 import { fmtBR } from '../../engine/metrics'
 import { useStudents } from '../components/common'
 import { changeStatus, dueOverdue } from '../../domain/plan'
@@ -16,7 +14,6 @@ import type { Student } from '../../domain/types'
  */
 export default function Dashboard() {
   const students = useStudents()
-  const trainer = useLiveQuery(() => getKV('trainer_name', 'Emanuel Monteiro'), []) ?? 'Emanuel Monteiro'
   const now = new Date()
   const h = now.getHours()
   const hello = h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'
@@ -35,7 +32,7 @@ export default function Dashboard() {
   return (
     <>
       <div className="page-head">
-        <div><h1>{hello}, {trainer.split(' ')[0]}!</h1><div className="muted" style={{ textTransform: 'capitalize' }}>{dateTxt}</div></div>
+        <div><h1>{hello}, Manu!</h1><div className="muted" style={{ textTransform: 'capitalize' }}>{dateTxt}</div></div>
         <div className="row">
           <Link className="btn primary" to="/alunos?novo=1"><UserPlus size={16} strokeWidth={1.8} /> Novo aluno</Link>
         </div>
