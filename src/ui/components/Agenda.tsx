@@ -100,7 +100,7 @@ export function AgendaCard() {
         <span className="agenda-time">{sl.time}<small>{endTime(sl.time, sl.minutes)}</small></span>
         {sl.studentId
           ? <Link to={`/alunos/${sl.studentId}`} className="agenda-name"><b>{label}</b>{normTitle(sl.title) !== normTitle(label) && <small className="muted">{sl.title}</small>}</Link>
-          : <span className="agenda-name"><b>{label}</b><small className="muted">sem aluno reconhecido pelo nome</small></span>}
+          : <span className="agenda-name"><b>{label}</b></span>}
         <span className="row" style={{ gap: 6, flexWrap: 'nowrap', flexShrink: 0 }}>
           {done ? <span className="tag ok"><Check size={13} /> feito</span>
             : sl.date === today && sl.studentId ? <Link className="btn sm primary" to={`/presencial?aluno=${sl.studentId}`}><Play size={14} strokeWidth={1.8} /> Iniciar</Link> : null}
