@@ -69,6 +69,9 @@ export function AgendaCard() {
   const aliases = useLiveQuery(() => getKV<Record<string, string>>(KEY_ALIAS, {}), []) ?? {}
   const [showAll, setShowAll] = useState(false)
   const [linkOpen, setLinkOpen] = useState(false)
+  const [aliasOpen, setAliasOpen] = useState(false)
+  // nome do evento como aparece na agenda (para a lista de vínculos)
+  const titleOf = (k: string) => g.events.find((e) => e.key === k)?.title ?? k
   const today = toISODate(new Date())
   const weekEnd = addDays(today, 6)
   const doneToday = useLiveQuery(async () => new Set((await db.sessions.where('date').equals(today).toArray()).filter((s) => !s._deleted).map((s) => s.student_id)), [today]) ?? new Set<string>()
@@ -170,9 +173,22 @@ export function AgendaCard() {
           </div>
         )
       })()}
+      {aliasOpen && Object.keys(aliases).length > 0 && (
+        <div className="agenda-link">
+          <b style={{ fontSize: 13 }}>Nomes vinculados</b>
+          {Object.entries(aliases).map(([k, v]) => (
+            <div key={k} className="agenda-link-row">
+              <span><b>{titleOf(k)}</b> → {v === 'none' ? 'não é aluno' : titleCase(nameOf(v) ?? 'aluno removido')}</span>
+              <button className="btn sm" onClick={async () => { const n = { ...aliases }; delete n[k]; await setKV(KEY_ALIAS, n) }}>Desfazer</button>
+            </div>
+          ))}
+          <span className="muted" style={{ fontSize: 12 }}>Ao desfazer, o nome volta para "sem aluno · vincular" e você escolhe de novo.</span>
+        </div>
+      )}
       {g.url && (
         <div className="agenda-foot">
           {g.state === 'error' ? <span className="late-txt">Google: {g.err}</span> : <span>Google Agenda{g.at ? ` · atualizado ${new Date(g.at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : ''}{g.state === 'loading' ? ' · atualizando…' : ''}</span>}
+          {Object.keys(aliases).length > 0 && <button className="link-btn" onClick={() => setAliasOpen((v) => !v)}>Vínculos ({Object.keys(aliases).length})</button>}
           <button className="link-btn" onClick={g.refresh}>Atualizar</button>
           <button className="link-btn danger-txt" onClick={async () => { if (confirm('Desconectar o Google Agenda deste aparelho?')) { await setKV(KEY_URL, ''); await setKV(KEY_CACHE, null) } }}>Desconectar</button>
         </div>
