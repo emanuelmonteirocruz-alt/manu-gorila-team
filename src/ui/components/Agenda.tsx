@@ -3,7 +3,7 @@ import { CalendarClock, Check, Play } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { db, getKV, setKV } from '../../data/db'
-import { DOW_LONG, endTime } from '../../domain/agenda'
+import { DOW_SHORT, endTime } from '../../domain/agenda'
 import type { CalEvent } from '../../domain/gcal'
 import { addDays, fmtBR, toISODate } from '../../engine/metrics'
 import { titleCase } from '../format'
@@ -81,6 +81,8 @@ export function AgendaCard() {
   const dayList = (date: string): AgSlot[] => g.events.filter((e) => e.date === date && (showAll || !!e.studentId))
     .map((e) => ({ itemId: e.uid, studentId: e.studentId ?? '', date, time: e.time, minutes: e.minutes, title: e.title }))
   const todaySlots = dayList(today)
+  const week = Array.from({ length: 7 }, (_, i) => addDays(today, i))
+  const [pick, setPick] = useState(today) // dia escolhido na faixa do celular
 
   const row = (sl: AgSlot) => {
     const done = sl.date === today && !!sl.studentId && doneToday.has(sl.studentId)
@@ -133,17 +135,40 @@ export function AgendaCard() {
         todaySlots.length ? <div className="agenda-list">{todaySlots.map((s) => row(s))}</div>
           : <div className="empty">{g.url ? 'Nenhum atendimento hoje no Google Agenda.' : 'Toque em "Conectar Google": a agenda mostra aqui os atendimentos que você marca no Google Agenda.'}</div>
       ) : (
-        <div className="grid" style={{ gap: 10 }}>
-          {Array.from({ length: 7 }, (_, i) => addDays(today, i)).map((date) => {
-            const sl = dayList(date)
-            return (
-              <div key={date}>
-                <div className="agenda-day">{date === today ? 'Hoje' : DOW_LONG[new Date(date + 'T12:00:00').getDay()]} · {fmtBR(date).slice(0, 5)} <span className="muted">({sl.length})</span></div>
-                {sl.length ? <div className="agenda-list">{sl.map((s) => row(s))}</div> : <div className="muted" style={{ fontSize: 13 }}>livre</div>}
-              </div>
-            )
-          })}
-        </div>
+        <>
+          {/* computador / tablet deitado: 7 colunas, como a visão de semana do calendário */}
+          <div className="week-cols only-wide">
+            {week.map((date) => {
+              const sl = dayList(date)
+              return (
+                <div key={date} className={`week-col ${date === today ? 'today' : ''}`}>
+                  <div className="week-col-head"><b>{date === today ? 'Hoje' : DOW_SHORT[new Date(date + 'T12:00:00').getDay()]}</b> <span>{fmtBR(date).slice(0, 5)}</span></div>
+                  {sl.length ? sl.map((x) => (
+                    <Link key={x.itemId} to={x.studentId ? (x.date === today ? `/presencial?aluno=${x.studentId}` : `/alunos/${x.studentId}`) : '#'} className={`week-item ${x.studentId ? '' : 'other'}`} title={x.title}>
+                      <b>{x.time}</b><span>{x.studentId ? titleCase(nameOf(x.studentId) ?? '').split(' ').slice(0, 2).join(' ') : x.title}</span>
+                    </Link>
+                  )) : <div className="muted" style={{ fontSize: 12 }}>livre</div>}
+                </div>
+              )
+            })}
+          </div>
+          {/* celular: faixa com os dias; toque no dia para ver os horários */}
+          <div className="only-narrow grid" style={{ gap: 8 }}>
+            <div className="day-strip">
+              {week.map((date) => {
+                const n = dayList(date).length
+                return (
+                  <button key={date} className={`day-pill ${pick === date ? 'on' : ''}`} onClick={() => setPick(date)}>
+                    <small>{date === today ? 'hoje' : DOW_SHORT[new Date(date + 'T12:00:00').getDay()]}</small>
+                    <b>{date.slice(8, 10)}</b>
+                    <span>{n || '·'}</span>
+                  </button>
+                )
+              })}
+            </div>
+            {dayList(pick).length ? <div className="agenda-list">{dayList(pick).map((x) => row(x))}</div> : <div className="empty">Dia livre.</div>}
+          </div>
+        </>
       )}
     </div>
   )
