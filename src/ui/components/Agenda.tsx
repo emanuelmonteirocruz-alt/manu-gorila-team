@@ -109,28 +109,10 @@ export function AgendaCard() {
           <button className={`chip sm ${view === 'hoje' ? 'on' : ''}`} onClick={() => setView('hoje')}>Hoje</button>
           <button className={`chip sm ${view === 'semana' ? 'on' : ''}`} onClick={() => setView('semana')}>Semana</button>
           {g.url && <button className={`chip sm ${showAll ? 'on' : ''}`} onClick={() => setShowAll((v) => !v)} title="Mostrar também os eventos que não são de aluno">Tudo</button>}
-          <button className={`chip sm ${gOpen ? 'on' : ''}`} onClick={() => setGOpen((v) => !v)}>{g.url ? `Google${g.state === 'loading' ? '…' : g.state === 'error' ? ' !' : ' ✓'}` : 'Conectar Google'}</button>
+          {!g.url && <button className={`chip sm ${gOpen ? 'on' : ''}`} onClick={() => setGOpen((v) => !v)}>Conectar Google</button>}
         </span>
       </div>
-      {g.url && (() => {
-        // nomes que não viraram aluno (sem rotina: feedback, vencimento…) — vincular uma vez
-        const pend = [...new Map(g.events.filter((e) => !e.studentId && !e.routine).map((e) => [e.key, e.title])).entries()]
-        return pend.length > 0 && (
-          <div className="agenda-link">
-            <button className="btn sm link-btn muted" style={{ fontSize: 12, justifySelf: 'start', padding: 0, minHeight: 0 }} onClick={() => setLinkOpen((v) => !v)}>{linkOpen ? 'fechar' : `${pend.length} sem aluno · vincular`}</button>
-            {linkOpen && pend.map(([k, t]) => (
-              <label key={k} className="agenda-link-row"><b>{t}</b>
-                <select value="" onChange={async (e) => { if (e.target.value) await setKV(KEY_ALIAS, { ...aliases, [k]: e.target.value }) }}>
-                  <option value="">Escolha o aluno…</option>
-                  {presencial.map((s) => <option key={s.id} value={s.id}>{titleCase(s.full_name)}</option>)}
-                  <option value="none">Não é aluno (esconder)</option>
-                </select>
-              </label>
-            ))}
-          </div>
-        )
-      })()}
-      {gOpen && <GoogleConnect url={g.url} state={g.state} err={g.err} at={g.at} unmatched={[...new Set(g.events.filter((e) => !e.studentId).map((e) => e.title))]} onRefresh={g.refresh} />}
+      {gOpen && !g.url && <GoogleConnect url={g.url} state={g.state} err={g.err} at={g.at} unmatched={[]} onRefresh={g.refresh} />}
       {view === 'hoje' ? (
         todaySlots.length ? <div className="agenda-list">{todaySlots.map((s) => row(s))}</div>
           : <div className="empty">{g.url ? 'Nenhum atendimento hoje no Google Agenda.' : 'Toque em "Conectar Google": a agenda mostra aqui os atendimentos que você marca no Google Agenda.'}</div>
@@ -169,6 +151,31 @@ export function AgendaCard() {
             {dayList(pick).length ? <div className="agenda-list">{dayList(pick).map((x) => row(x))}</div> : <div className="empty">Dia livre.</div>}
           </div>
         </>
+      )}
+      {g.url && (() => {
+        // nomes que não viraram aluno (sem rotina: feedback, vencimento…) — vincular uma vez
+        const pend = [...new Map(g.events.filter((e) => !e.studentId && !e.routine).map((e) => [e.key, e.title])).entries()]
+        return pend.length > 0 && (
+          <div className="agenda-link">
+            <button className="btn sm link-btn muted" style={{ fontSize: 12, justifySelf: 'start', padding: 0, minHeight: 0 }} onClick={() => setLinkOpen((v) => !v)}>{linkOpen ? 'fechar' : `${pend.length} sem aluno · vincular`}</button>
+            {linkOpen && pend.map(([k, t]) => (
+              <label key={k} className="agenda-link-row"><b>{t}</b>
+                <select value="" onChange={async (e) => { if (e.target.value) await setKV(KEY_ALIAS, { ...aliases, [k]: e.target.value }) }}>
+                  <option value="">Escolha o aluno…</option>
+                  {presencial.map((s) => <option key={s.id} value={s.id}>{titleCase(s.full_name)}</option>)}
+                  <option value="none">Não é aluno (esconder)</option>
+                </select>
+              </label>
+            ))}
+          </div>
+        )
+      })()}
+      {g.url && (
+        <div className="agenda-foot">
+          {g.state === 'error' ? <span className="late-txt">Google: {g.err}</span> : <span>Google Agenda{g.at ? ` · atualizado ${new Date(g.at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : ''}{g.state === 'loading' ? ' · atualizando…' : ''}</span>}
+          <button className="link-btn" onClick={g.refresh}>Atualizar</button>
+          <button className="link-btn danger-txt" onClick={async () => { if (confirm('Desconectar o Google Agenda deste aparelho?')) { await setKV(KEY_URL, ''); await setKV(KEY_CACHE, null) } }}>Desconectar</button>
+        </div>
       )}
     </div>
   )
