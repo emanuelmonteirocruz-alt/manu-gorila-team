@@ -115,7 +115,7 @@ export function AgendaCard() {
         const pend = [...new Map(g.events.filter((e) => !e.studentId && !e.routine).map((e) => [e.key, e.title])).entries()]
         return pend.length > 0 && (
           <div className="agenda-link">
-            <button className="btn sm link-btn" onClick={() => setLinkOpen((v) => !v)}>{pend.length} {pend.length === 1 ? 'nome sem aluno' : 'nomes sem aluno'}: {pend.slice(0, 4).map(([, t]) => t).join(', ')}{pend.length > 4 ? '…' : ''} · {linkOpen ? 'fechar' : 'quem é?'}</button>
+            <button className="btn sm link-btn muted" style={{ fontSize: 12, justifySelf: 'start', padding: 0, minHeight: 0 }} onClick={() => setLinkOpen((v) => !v)}>{linkOpen ? 'fechar' : `${pend.length} sem aluno · vincular`}</button>
             {linkOpen && pend.map(([k, t]) => (
               <label key={k} className="agenda-link-row"><b>{t}</b>
                 <select value="" onChange={async (e) => { if (e.target.value) await setKV(KEY_ALIAS, { ...aliases, [k]: e.target.value }) }}>
