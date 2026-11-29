@@ -15,7 +15,6 @@ import { SessionList } from '../components/SessionList'
 import { FocusCheck } from '../components/FocusCheck'
 import { AnamnesePanel } from '../components/AnamnesePanel'
 import TrainerNotes from '../components/TrainerNotes'
-import { ScheduleEditor } from '../components/Agenda'
 import { ConsultSummary, PasteWeekButton, PresencialSummary, ReportsMenu, WeeksPanel } from '../components/StudentTabs'
 
 type Tab = 'resumo' | 'treinos' | 'montar' | 'evolucao' | 'aluno'
@@ -92,7 +91,6 @@ export default function StudentDetail() {
                 {resetCard}
               </>
             : <>
-                <ScheduleEditor student={student} />
                 <TrainerNotes student={student} />
                 <NutritionPanel student={student} />
                 <div className="card"><StudentForm key={student.id + student.modality + String(student.archived)} initial={student} onDeleted={() => nav('/alunos')} /></div>

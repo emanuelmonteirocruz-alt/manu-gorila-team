@@ -15,6 +15,7 @@ O usuário escreve em português: responda em português, de forma curta.
 - Métricas (séries, séries pesadas, kcal por MET, fases): `src/engine/metrics.ts`; cardio: `src/engine/cardio.ts`.
 - Dados dos relatórios: `src/data/reportData.ts` (expansão ABCDA, treinos executados) e `src/data/repo.ts` (weekPoints, fases).
 - Consultoria (gerador do próximo ciclo, choque, níveis, 1ª semana): `src/consultoria/`.
+- Agenda do Painel: só lê o Google Agenda (link iCal secreto, guardado no aparelho) pelo proxy `api/ics.js` (Vercel Function); leitura em `src/domain/gcal.ts`.
 - Telas: `src/ui/pages/` e `src/ui/components/` (StudentTabs, NextCycle, CopyWeek, InPerson, CardioPanel, NutritionPanel, SessionEditor).
 
 ## Regras do produto (decididas pelo Emanuel)
