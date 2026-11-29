@@ -44,9 +44,20 @@ export default function InPerson() {
   const preset = useRef(false)
   useEffect(() => {
     const id = qp.get('aluno')
-    if (preset.current || !id || student || getActive()) return
+    if (preset.current || !id || student) return
     preset.current = true
-    void db.students.get(id).then((st) => { if (st && !st._deleted) setStudent(st) })
+    void (async () => {
+      // treino "em andamento" guardado: se é deste aluno, o resumo abaixo continua nele; se ficou velho, é limpo
+      const act = getActive()
+      if (act) {
+        const x = await db.sessions.get(act)
+        const rated = x ? await db.ratings.where('session_id').equals(act).count() : 0
+        if (x && !x._deleted && !rated && x.student_id === id) return
+        if (!x || x._deleted || rated) setActive(null)
+      }
+      const st = await db.students.get(id)
+      if (st && !st._deleted) setStudent(st)
+    })()
   }, [qp, student])
 
   // treinos presenciais abertos (sem PSE) dos últimos 3 dias: dá para continuar de onde parou
@@ -69,8 +80,11 @@ export default function InPerson() {
     if (resumed.current || session) return
     const id = getActive()
     const x = id ? open.find((o) => o.id === id) : undefined
+    // veio do perfil de OUTRO aluno ("Iniciar treino"): não puxa o treino em andamento de outra pessoa
+    const want = qp.get('aluno')
+    if (x && want && x.student_id !== want) return
     if (x) { resumed.current = true; void resume(x) }
-  }, [open, session])
+  }, [open, session, qp])
 
   const lastByLabel = useLiveQuery(async () => {
     if (!student) return {} as Record<string, Session>

@@ -70,7 +70,8 @@ export function NutritionUpload({ value, onChange }: { value: { file: File | nul
 /** Resumo de uma avaliação em uma linha. */
 export function nutritionLine(x: NutritionEntry): string {
   const kg = (v: number) => fmtNum(v, Number.isInteger(v) ? 0 : 1)
-  return [x.weight_kg ? `${kg(x.weight_kg)} kg` : '', x.height_m ? `${fmtNum(x.height_m, 2)} m` : '', x.age ? `${x.age} anos` : '', x.body_fat ? `${fmtNum(x.body_fat, 1)}% gordura` : '', x.lean_mass_kg ? `${kg(x.lean_mass_kg)} kg massa magra` : ''].filter(Boolean).join(' · ') || 'sem dados lidos'
+  const h = x.height_m && x.height_m > 3 ? x.height_m / 100 : x.height_m // altura gravada em cm (168) → 1,68 m
+  return [x.weight_kg ? `${kg(x.weight_kg)} kg` : '', h ? `${fmtNum(h, 2)} m` : '', x.age ? `${x.age} anos` : '', x.body_fat ? `${fmtNum(x.body_fat, 1)}% gordura` : '', x.lean_mass_kg ? `${kg(x.lean_mass_kg)} kg massa magra` : ''].filter(Boolean).join(' · ') || 'sem dados lidos'
 }
 
 /** Quadro na ficha do aluno: avaliações anexadas (abrir arquivo, excluir) e anexar nova. Recolhido por padrão. */
@@ -94,17 +95,17 @@ export function NutritionPanel({ student }: { student: Student }) {
   }
 
   return (
-    <div className="card grid">
+    <div className="card grid nutri-card">
       <button type="button" className="cardio-head" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
         {open ? <ChevronDown size={18} /> : <ChevronRight size={18} />}
         <Apple size={18} strokeWidth={1.8} />
-        <b>Nutricionista</b>
-        <span className="muted">{last ? nutritionLine(last) : 'nenhuma avaliação'}</span>
-        <span className="btn sm" style={{ marginLeft: 'auto' }}>{open ? 'Fechar' : '+ Anexar'}</span>
+        <b>Avaliação</b>
+        <span className="muted nutri-sum">{last ? `${fmtBR(last.date).slice(0, 5)} · ${nutritionLine(last)}` : 'nenhuma'}</span>
+        <span className="btn sm" style={{ marginLeft: 'auto', flexShrink: 0 }}>{open ? 'Fechar' : '+ Anexar'}</span>
       </button>
-      {list.length > 0 && (
+      {open && list.length > 0 && (
         <div className="cardio-list">
-          {list.slice(0, open ? 10 : 1).map((x) => (
+          {list.slice(0, 10).map((x) => (
             <div key={x.id} className="cardio-row">
               <span><b>{fmtBR(x.date).slice(0, 5)}</b> · {nutritionLine(x)}</span>
               <span className="row" style={{ gap: 6 }}>
