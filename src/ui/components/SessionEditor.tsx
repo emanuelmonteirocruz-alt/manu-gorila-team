@@ -8,7 +8,7 @@ import { detectMuscleGroups } from '../../engine/sessionGroups'
 import type { RepRange, Session, SessionExercise } from '../../domain/types'
 import { ExerciseNameInput } from './ExerciseNameInput'
 
-interface Row { reps: string; kg: string; heavy?: boolean; orig?: string }
+interface Row { reps: string; kg: string; heavy?: boolean; orig?: string; manual?: boolean }
 interface ExEdit { id: string; name: string; original: SessionExercise; perSide: boolean; rows: Row[] }
 
 const repsTxt = (r?: RepRange) => (!r ? '' : r.failure ? 'Máx' : r.min === r.max ? String(r.min) : `${r.min}-${r.max}`)
@@ -122,7 +122,8 @@ export function InlineSetsEditor({ exercise, onSave, onCancel }: { exercise: Ses
   const unit = exercise.per_side ? 'kg/lado' : 'kg'
   const put = (i: number, patch: Partial<Row>) => setRows((r) => r.map((x, j) => (j === i ? { ...x, ...patch } : x)))
   function save() {
-    const reps = rows.map((r) => parseReps(r.reps, r.reps === r.orig ? r.heavy : undefined))
+    // "pesada" marcada à mão na edição simples vale mesmo se as reps mudaram
+    const reps = rows.map((r) => parseReps(r.reps, r.manual || r.reps === r.orig ? r.heavy : undefined))
     const loads = rows.map((r) => (r.kg.trim() === '' ? null : Number(r.kg.replace(',', '.'))))
     const work = loads.filter((k): k is number => k != null && !Number.isNaN(k))
     return onSave({
@@ -141,6 +142,9 @@ export function InlineSetsEditor({ exercise, onSave, onCancel }: { exercise: Ses
           <span className="set-n">S{i + 1}</span>
           <label className="f"><span>reps</span><input value={r.reps} onChange={(e) => put(i, { reps: e.target.value })} placeholder="10 ou Máx" /></label>
           <label className="f"><span>{unit}</span><input inputMode="decimal" value={r.kg} onChange={(e) => put(i, { kg: e.target.value })} /></label>
+          {(() => { const on = isHeavy(parseReps(r.reps, r.manual || r.reps === r.orig ? r.heavy : undefined)); return (
+            <button type="button" className={`chip sm heavy-chip ${on ? 'on' : ''}`} title="Marcar como série pesada" onClick={() => put(i, { heavy: !on, manual: true })}>pesada</button>
+          ) })()}
           <button className="btn icon" aria-label={`Remover série ${i + 1}`} onClick={() => setRows((x) => x.filter((_, j) => j !== i))}><X size={16} /></button>
         </div>
       ))}
