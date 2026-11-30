@@ -47,7 +47,8 @@ export function StudentSelect({ value, onChange, modality, placeholder = 'Seleci
 
 export function StudentForm({ initial, onSaved, onDeleted, withAnamnese }: { initial: Student; onSaved?: (s: Student, anamnese?: boolean, pasteWeek?: string) => void; onDeleted?: () => void; withAnamnese?: boolean }) {
   const [anamText, setAnamText] = useState('') // cadastro novo de consultoria: já cola a anamnese
-  const [notes, setNotes] = useState('') // cadastro novo: observações do treinador (casos específicos)
+  const [notes, setNotes] = useState('')
+  const [weightTxt, setWeightTxt] = useState<string | null>(null) // peso digitado (aceita vírgula) // cadastro novo: observações do treinador (casos específicos)
   const [weekText, setWeekText] = useState('') // cadastro novo de consultoria: já cola o 1º treino do WhatsApp
   const [nutri, setNutri] = useState<{ file: File | null; data: NutritionData; raw: string }>({ file: null, data: { weight_kg: null, height_m: null, age: null, body_fat: null, lean_mass_kg: null }, raw: '' })
   const tplText = useLiveQuery(anamneseTemplateText, []) ?? ''
@@ -143,6 +144,11 @@ export function StudentForm({ initial, onSaved, onDeleted, withAnamnese }: { ini
           </label>
         )}
         <label className="f">Valor do plano (R$)<input id="st-value" type="number" step="0.01" value={s.plan_value ?? ''} onChange={(e) => set('plan_value', num(e.target.value))} /></label>
+        <label className="f">Peso (kg)<input id="st-weight" inputMode="decimal" placeholder="ex.: 68,5" value={weightTxt ?? (s.weight_kg != null ? String(s.weight_kg).replace('.', ',') : '')} onChange={(e) => {
+          const v = e.target.value.replace(/[^\d.,]/g, ''); setWeightTxt(v)
+          const n = v.trim() ? Number(v.replace(',', '.')) : null
+          set('weight_kg', n != null && !Number.isNaN(n) ? n : null)
+        }} /><span className="muted" style={{ fontWeight: 400 }}>Quando a anamnese ou a avaliação não trazem o peso. Usado no gasto calórico.</span></label>
         {s.modality === 'presencial' && (
           <label className="f">Valor hora/aula (R$)
             <input
