@@ -21,7 +21,7 @@ export default defineConfig(({ mode }) => {
           description: 'Gestão técnica, financeira e analítica — Emanuel Monteiro · Manu Team',
           lang: 'pt-BR',
           theme_color: '#F8FAFC',
-          background_color: '#F8FAFC',
+          background_color: '#000000', // abertura do Android: fundo preto se funde com o ícone preto (tela cheia da marca)
           display: 'standalone',
           orientation: 'any', // rotação livre; layout otimizado para paisagem (tablet)
           start_url: '/',
@@ -34,7 +34,7 @@ export default defineConfig(({ mode }) => {
         },
         // 2 MB padrão é pouco para o bundle com jsPDF + Supabase
         workbox: {
-          globPatterns: ['**/*.{js,css,html,svg,png}'], maximumFileSizeToCacheInBytes: 4 * 1024 * 1024, navigateFallback: '/index.html',
+          globPatterns: ['**/*.{js,css,html,svg,png,webp}'], maximumFileSizeToCacheInBytes: 4 * 1024 * 1024, navigateFallback: '/index.html', navigateFallbackDenylist: [/^\/api\//],
           // fonte guardada no aparelho: abre rápido mesmo sem internet
           runtimeCaching: [
             { urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i, handler: 'StaleWhileRevalidate', options: { cacheName: 'google-fonts-css' } },

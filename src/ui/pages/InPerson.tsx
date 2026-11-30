@@ -1,7 +1,8 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { Check, ChevronLeft, Link2, PencilLine, Circle, CircleDot, Download, Droplet, Flame, Mic, Send, Square, X } from 'lucide-react'
+import { waLink, waNumber } from '../../domain/whatsapp'
+import { Play, UserRound, Check, ChevronLeft, Link2, PencilLine, Circle, CircleDot, Download, Droplet, Flame, Mic, Send, Square, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { db, nowISO, save, uid } from '../../data/db'
 import { deleteSession, getCheckin, getWeekContext, lastLoads, previousBests, treinoDoDiaExtras, type LastLoad, profileLookup, saveRating, studentSessions, upsertWeekContext } from '../../data/repo'
 import { resolveProfiles } from '../../engine/classifier'
@@ -32,6 +33,8 @@ const LABELS = ['Treino A', 'Treino B', 'Treino C', 'Treino D', 'Treino E', 'Tre
 export default function InPerson() {
   const students = useStudents('presencial')
   const [student, setStudent] = useState<Student | null>(null)
+  const [menuFor, setMenuFor] = useState<string | null>(null) // aluno tocado: escolher Começar treino ou Perfil
+  const nav = useNavigate()
   const [label, setLabel] = useState<string | null>(null)
   const [groups, setGroups] = useState<string[]>([])
   const [session, setSession] = useState<Session | null>(null)
@@ -41,9 +44,20 @@ export default function InPerson() {
   const preset = useRef(false)
   useEffect(() => {
     const id = qp.get('aluno')
-    if (preset.current || !id || student || getActive()) return
+    if (preset.current || !id || student) return
     preset.current = true
-    void db.students.get(id).then((st) => { if (st && !st._deleted) setStudent(st) })
+    void (async () => {
+      // treino "em andamento" guardado: se é deste aluno, o resumo abaixo continua nele; se ficou velho, é limpo
+      const act = getActive()
+      if (act) {
+        const x = await db.sessions.get(act)
+        const rated = x ? await db.ratings.where('session_id').equals(act).count() : 0
+        if (x && !x._deleted && !rated && x.student_id === id) return
+        if (!x || x._deleted || rated) setActive(null)
+      }
+      const st = await db.students.get(id)
+      if (st && !st._deleted) setStudent(st)
+    })()
   }, [qp, student])
 
   // treinos presenciais abertos (sem PSE) dos últimos 3 dias: dá para continuar de onde parou
@@ -66,8 +80,11 @@ export default function InPerson() {
     if (resumed.current || session) return
     const id = getActive()
     const x = id ? open.find((o) => o.id === id) : undefined
+    // veio do perfil de OUTRO aluno ("Iniciar treino"): não puxa o treino em andamento de outra pessoa
+    const want = qp.get('aluno')
+    if (x && want && x.student_id !== want) return
     if (x) { resumed.current = true; void resume(x) }
-  }, [open, session])
+  }, [open, session, qp])
 
   const lastByLabel = useLiveQuery(async () => {
     if (!student) return {} as Record<string, Session>
@@ -129,7 +146,15 @@ export default function InPerson() {
       {step === 1 && (
         <div className="big-tiles">
           {students.map((s) => (
-            <button key={s.id} className="tile" onClick={() => setStudent(s)}>{s.full_name}{s.payment_status === 'atrasado' && <small className="pay-late-text">Mensalidade atrasada</small>}<small>{[s.plan_name, s.weekly_frequency ? `${s.weekly_frequency}x/sem` : ''].filter(Boolean).join(' · ') || 'Presencial'}</small></button>
+            <div key={s.id} className={`tile ${menuFor === s.id ? 'open' : ''}`} role="button" tabIndex={0} onClick={() => setMenuFor(menuFor === s.id ? null : s.id)}>
+              {s.full_name}{s.payment_status === 'atrasado' && <small className="pay-late-text">Mensalidade atrasada</small>}<small>{[s.weekly_frequency ? `${s.weekly_frequency}x/sem` : ''].filter(Boolean).join(' · ') || 'Presencial'}</small>
+              {menuFor === s.id && (
+                <div className="tile-menu" onClick={(e) => e.stopPropagation()}>
+                  <button className="btn primary" onClick={() => { setMenuFor(null); setStudent(s) }}><Play size={16} strokeWidth={1.8} /> Começar treino</button>
+                  <button className="btn" onClick={() => nav(`/alunos/${s.id}`)}><UserRound size={16} strokeWidth={1.8} /> Perfil</button>
+                </div>
+              )}
+            </div>
           ))}
           {!students.length && <div className="muted">Cadastre alunos com modalidade Presencial.</div>}
         </div>
@@ -493,8 +518,8 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
   const upd = (k: string, patch: Partial<Draft>) => setDrafts((d) => d.map((x) => (x.key === k ? { ...x, ...patch } : x)))
 
   if (result) {
-    const phone = (student.phone ?? '').replace(/\D/g, '')
-    const wa = phone ? `https://wa.me/${phone.length <= 11 ? '55' + phone : phone}` : ''
+    const phone = waNumber(student.phone)
+    const wa = phone ? waLink(phone) : ''
     return (
       <div className="card grid" style={{ maxWidth: 720 }}>
         <h1>Sessão encerrada</h1>

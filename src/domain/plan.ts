@@ -39,11 +39,11 @@ export function nextChangeAfter(period: PlanPeriod, wk: string): string {
 
 /**
  * Semana do próximo treino a colar: a seguinte à última colada (conforme o plano),
- * nunca antes da semana atual (domingo já conta como a semana que vem).
+ * nunca antes da semana atual (sábado e domingo já contam como a semana que vem: o treino mandado no fim de semana é o da próxima).
  */
 export function nextWeekToPaste(period: PlanPeriod | null | undefined, lastWk: string | null, today = toISODate(new Date())): string {
   const t = parseISODate(today)
-  const current = t.getDay() === 0 ? addDays(today, 1) : mondayOf(today)
+  const current = t.getDay() === 0 || t.getDay() === 6 ? addDays(mondayOf(today), 7) : mondayOf(today)
   if (!lastWk) return current
   const next = addDays(mondayOf(lastWk), 7 * PERIOD_WEEKS[period ?? 'semanal'])
   return next > current ? next : current
@@ -53,4 +53,34 @@ export function nextWeekToPaste(period: PlanPeriod | null | undefined, lastWk: s
 export function recentWeeks(ref: string, n = 4): string[] {
   const wk = mondayOf(ref)
   return Array.from({ length: n }, (_, i) => addDays(wk, -7 * (n - 1 - i)))
+}
+
+// ---------- pagamento ----------
+/** Mesma data no mês seguinte (31/01 → 28/02; mantém o dia quando existe). */
+export function nextMonthSameDay(iso: string): string {
+  const [y, m, d] = iso.split('-').map(Number)
+  const ny = m === 12 ? y + 1 : y, nm = m === 12 ? 1 : m + 1
+  const last = new Date(ny, nm, 0).getDate()
+  return `${ny}-${String(nm).padStart(2, '0')}-${String(Math.min(d, last)).padStart(2, '0')}`
+}
+
+/** "Pagou": vencimento vai para o mesmo dia do mês seguinte e o status fica Em dia. */
+export function paidUpdate(s: Pick<Student, 'due_date' | 'due_day'>, today = toISODate(new Date())): { due_date: string; payment_status: 'em_dia' } {
+  let base = s.due_date ?? null
+  if (!base && s.due_day) base = `${today.slice(0, 8)}${String(Math.min(s.due_day, 28)).padStart(2, '0')}`
+  if (!base) base = today
+  return { due_date: nextMonthSameDay(base), payment_status: 'em_dia' }
+}
+
+/** Vencimento já passou mas o status está "Em dia" (provável esquecimento de marcar). */
+export function dueOverdue(s: Pick<Student, 'due_date' | 'payment_status'>, today = toISODate(new Date())): boolean {
+  return !!s.due_date && s.due_date < today && s.payment_status === 'em_dia'
+}
+
+/** Mesmo dia no mês anterior (o "último pagamento" a partir do próximo vencimento). */
+export function prevMonthSameDay(iso: string): string {
+  const [y, m, d] = iso.split('-').map(Number)
+  const py = m === 1 ? y - 1 : y, pm = m === 1 ? 12 : m - 1
+  const last = new Date(py, pm, 0).getDate()
+  return `${py}-${String(pm).padStart(2, '0')}-${String(Math.min(d, last)).padStart(2, '0')}`
 }

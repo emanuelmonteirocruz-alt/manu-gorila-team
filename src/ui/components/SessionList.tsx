@@ -1,4 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks'
+import { waLink, waNumber } from '../../domain/whatsapp'
 import { ChevronDown, ChevronRight, Download, FileText, Pencil, Send, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { jsPDF } from 'jspdf'
@@ -24,18 +25,18 @@ const WEEKDAY = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb']
  * Treinos do aluno, mais recente primeiro. Tocar abre o treino (exercícios e séries)
  * com o PDF pronto para enviar pelo WhatsApp ou baixar — a qualquer momento depois da aula.
  */
-export function SessionList({ student, limit = 30, initialOpen = null, from, to, bare }: { student: Student; limit?: number; initialOpen?: string | null; from?: string; to?: string; bare?: boolean }) {
+export function SessionList({ student, limit = 30, initialOpen = null, from, to, bare, withSkipped }: { student: Student; limit?: number; initialOpen?: string | null; from?: string; to?: string; bare?: boolean; withSkipped?: boolean }) {
   const [open, setOpen] = useState<string | null>(initialOpen)
   const [all, setAll] = useState(false)
   const data = useLiveQuery(async () => {
-    const list = (await studentSessions(student, from, to)).reverse()
+    const list = (await studentSessions(student, from, to, { withSkipped })).reverse()
     const ratings = (await db.ratings.toArray()).filter((r) => !r._deleted)
     const pseOf = (id: string) => {
       const rs = ratings.filter((r) => r.session_id === id)
       return (rs.find((r) => r.reported_by === 'student') ?? rs[0])?.pse ?? null
     }
     return list.map((s) => ({ s, pse: pseOf(s.id) }))
-  }, [student.id, from, to]) ?? []
+  }, [student.id, from, to, withSkipped]) ?? []
   const shown = all ? data : data.slice(0, limit)
   return (
     <div className={bare ? 'grid' : 'card grid'}>
@@ -96,8 +97,8 @@ function SessionDetail({ student, session, pse }: { student: Student; session: S
   useEffect(() => {
     if (preview && pdf && canvas.current) drawPreview(canvas.current, pdf.make)
   }, [preview, pdf])
-  const phone = (student.phone ?? '').replace(/\D/g, '')
-  const wa = phone ? `https://wa.me/${phone.length <= 11 ? '55' + phone : phone}` : ''
+  const phone = waNumber(student.phone)
+  const wa = phone ? waLink(phone) : ''
   return (
     <div className="session-body grid">
       <div className="row stack-sm">

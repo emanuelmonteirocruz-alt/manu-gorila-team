@@ -2,7 +2,7 @@
  * Dados dos relatórios (preparo único para a tela de Relatórios e para o gráfico pós-importação).
  */
 import { db } from './db'
-import { profileLookup, studentSessions } from './repo'
+import { profileLookup, skippedWeeks, studentSessions } from './repo'
 import type { Session, Student } from '../domain/types'
 import { addDays, aggregateSessions, toISODate, weekStart, type Aggregate } from '../engine/metrics'
 import type { MonthSide, PerTraining, WeekSession } from '../pdf/templates'
@@ -39,7 +39,7 @@ export async function buildBeforeAfter(student: Student, ymAfter: string, execut
       const kg = peakOf(e)
       if (kg > (lifts[e.exercise_key]?.kg ?? 0)) lifts[e.exercise_key] = { name: e.display_name, kg, perSide: !!e.per_side }
     }
-    return { label: r.label, agg: aggregateSessions(list, lookup, ratings), lifts }
+    return { label: r.label, agg: aggregateSessions(list, lookup, ratings), lifts, weeks: byWeek.size }
   }
   return { before: await side(prevMonth(ymAfter), executed.before), after: await side(ymAfter, executed.after) }
 }
@@ -70,7 +70,9 @@ export async function buildWeek(student: Student, anyDay: string, executed?: num
       prevSame: prevSame ? aggregateSessions([prevSame], lookup, ratings) : undefined,
     }
   })
-  const prevList = expandWeek(all.filter((s) => s.date >= addDays(wk, -7) && s.date < wk), days)
+  // semana anterior (se ficou de fora — "não executou" ou sem treino — a última com treino nas 4 anteriores)
+  let prevList: Session[] = []
+  for (let k = 1; k <= 4 && !prevList.length; k++) prevList = expandWeek(all.filter((s) => s.date >= addDays(wk, -7 * k) && s.date < addDays(wk, -7 * (k - 1))), days)
   return {
     wk,
     items,
@@ -83,18 +85,20 @@ export interface SavedWeek {
   wk: string // segunda-feira
   count: number
   labels: string[] // ["A", "B", "C", "D"]
+  skipped?: boolean // marcada "não executou"
 }
 
-/** Semanas que têm treinos salvos para o aluno (mais recente primeiro). */
-export async function listWeeks(student: Student): Promise<SavedWeek[]> {
+/** Semanas que têm treinos salvos para o aluno (mais recente primeiro). "Não executou" só com `withSkipped`. */
+export async function listWeeks(student: Student, withSkipped = false): Promise<SavedWeek[]> {
   const map = new Map<string, Session[]>()
-  for (const s of await studentSessions(student)) {
+  const skip = withSkipped ? await skippedWeeks(student.id) : new Set<string>()
+  for (const s of await studentSessions(student, undefined, undefined, { withSkipped })) {
     const wk = weekStart(s.date)
     map.set(wk, [...(map.get(wk) ?? []), s])
   }
   return [...map.entries()]
     .sort(([a], [b]) => b.localeCompare(a))
-    .map(([wk, list]) => ({ wk, count: list.length, labels: list.map((s) => s.label.replace('Treino ', '')) }))
+    .map(([wk, list]) => ({ wk, count: list.length, labels: list.map((s) => s.label.replace('Treino ', '')), skipped: skip.has(wk) || undefined }))
 }
 
 export function weekLabel(w: SavedWeek): string {
@@ -121,10 +125,10 @@ export async function buildWeeksCompare(student: Student, wkBefore: string, wkAf
   }
   const b = await side(wkBefore, executed.before)
   const a = await side(wkAfter, executed.after)
-  // treino a treino pela letra (se repetir na semana, soma as vezes)
-  const labels = [...new Set([...b.list, ...a.list].map((s) => s.label))].sort()
+  // treino a treino: consultoria compara cada treino novo com o da semana anterior de MESMO FOCO (músculos
+  // principais), porque a divisão pode mudar (ABCD → ABC); presencial segue pela letra
   const times = (l: Session[], label: string) => l.filter((s) => s.label === label).length
-  const perTraining: PerTraining[] = labels.map((label) => ({
+  const perTraining: PerTraining[] = student.modality === 'online' ? matchByFocus(b.list, a.list, lookup, ratings) : [...new Set([...b.list, ...a.list].map((s) => s.label))].sort().map((label) => ({
     label: Math.max(times(b.list, label), times(a.list, label)) > 1 ? `${label} ×${Math.max(times(b.list, label), times(a.list, label))}` : label,
     before: b.list.some((s) => s.label === label) ? aggregateSessions(b.list.filter((s) => s.label === label), lookup, ratings) : undefined,
     after: a.list.some((s) => s.label === label) ? aggregateSessions(a.list.filter((s) => s.label === label), lookup, ratings) : undefined,
@@ -145,10 +149,10 @@ export async function buildWeeksCompare(student: Student, wkBefore: string, wkAf
   return { before: b.side, after: a.side, perTraining }
 }
 
-/** Semana que um treino colado representa: mandado no domingo = treino da semana seguinte. */
+/** Semana que um treino colado representa: mandado no sábado ou domingo = treino da semana seguinte. */
 export function suggestWeekFor(date: string): string {
   const d = new Date(date + 'T12:00:00')
-  return d.getDay() === 0 ? addDays(date, 1) : weekStart(date)
+  return d.getDay() === 0 || d.getDay() === 6 ? addDays(weekStart(date), 7) : weekStart(date)
 }
 
 // ---------------- Progressão de carga (presencial) ----------------
@@ -322,4 +326,33 @@ export async function plannedCount(student: Student, from: string, to: string): 
   const byWeek = new Map<string, Session[]>()
   for (const x of raw) byWeek.set(weekStart(x.date), [...(byWeek.get(weekStart(x.date)) ?? []), x])
   return [...byWeek.values()].reduce((a, w) => a + expandWeek(w, days).length, 0)
+}
+
+/** Músculos principais de um treino pelas séries ("Posterior e glúteo", "Peito, costas e ombro"). */
+export function focusOf(agg: Aggregate): { name: string; share: Record<string, number> } {
+  const g = agg.primaryGroups ?? {}
+  const total = Object.values(g).reduce((x, y) => x + y, 0) || 1
+  const share = Object.fromEntries(Object.entries(g).map(([k, v]) => [k, v / total]))
+  const top = Object.entries(share).filter(([, v]) => v >= 0.15).sort((x, y) => y[1] - x[1]).slice(0, 3).map(([k]) => k.replace('Perna - ', '').toLowerCase())
+  const name = top.length <= 1 ? top.join('') : `${top.slice(0, -1).join(', ')} e ${top[top.length - 1]}`
+  return { name: name ? name[0].toUpperCase() + name.slice(1) : '', share }
+}
+
+/** Casa cada treino da semana nova com o treino da anterior que tem mais músculos em comum. */
+function matchByFocus(before: Session[], after: Session[], lookup: Parameters<typeof aggregateSessions>[1], ratings: Parameters<typeof aggregateSessions>[2]): PerTraining[] {
+  const byLabel = (l: Session[]) => [...new Set(l.map((s) => s.label))].sort().map((label) => {
+    const list = l.filter((s) => s.label === label)
+    const agg = aggregateSessions(list, lookup, ratings)
+    return { label, n: list.length, agg, f: focusOf(agg) }
+  })
+  const B = byLabel(before), A = byLabel(after)
+  const used = new Set<string>()
+  const overlap = (x: Record<string, number>, y: Record<string, number>) => Object.keys(x).reduce((s2, k) => s2 + Math.min(x[k], y[k] ?? 0), 0)
+  const rows: PerTraining[] = A.map((a) => {
+    const cands = B.filter((b) => !used.has(b.label)).map((b) => ({ b, sc: overlap(a.f.share, b.f.share) + (b.label === a.label ? 0.05 : 0) })).sort((x, y) => y.sc - x.sc)
+    const best = cands[0] && cands[0].sc >= 0.3 ? cands[0].b : undefined
+    if (best) used.add(best.label)
+    return { label: a.n > 1 ? `${a.label} ×${a.n}` : a.label, focus: a.f.name, after: a.agg, before: best?.agg, beforeLabel: best && best.label !== a.label ? best.label : undefined }
+  })
+  return rows
 }

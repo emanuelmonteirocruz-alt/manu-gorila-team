@@ -30,3 +30,13 @@ createRoot(document.getElementById('root')!).render(
     </Router>
   </StrictMode>,
 )
+
+// tira a tela de abertura: fica pelo menos 1,4 s para a cena aparecer (toque para pular)
+{
+  const sp = document.getElementById('splash')
+  if (sp) {
+    const hide = () => { sp.style.opacity = '0'; setTimeout(() => sp.remove(), 500) }
+    sp.addEventListener('click', hide, { once: true })
+    setTimeout(hide, Math.max(0, 1400 - performance.now()))
+  }
+}

@@ -1,18 +1,20 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { Check, ChevronDown, ChevronRight, Copy, FileText, MessageSquare, Play, Send, TrendingUp, X } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { Check, ChevronDown, ChevronRight, Copy, FileText, MessageSquare, Play, RefreshCw, Send, Trash2, TrendingUp, X } from 'lucide-react'
+import { Fragment, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { anamneseTemplateText, getAnamnese, lastLoads, latestNutrition, studentSessions } from '../../data/repo'
+import { anamneseTemplateText, deleteSession, getAnamnese, lastLoads, latestNutrition, setWeekSkipped, studentSessions } from '../../data/repo'
 import { listWeeks, weekLabel } from '../../data/reportData'
 import { usePastedWeeks, consultState } from './ConsultancyBar'
 import { parseTemplate } from '../../consultoria/anamneseTemplate'
-import { buildTriage } from '../../consultoria/triage'
+import { TRAINER_NOTES_KEY, buildTriage } from '../../consultoria/triage'
 import { levelFor } from '../../consultoria/levels'
 import { sessionsToWhatsApp } from '../../consultoria/generator'
-import { changeStatus } from '../../domain/plan'
+import { changeStatus, PERIOD_WEEKS } from '../../domain/plan'
 import type { Student } from '../../domain/types'
 import { addDays, fmtBR, fmtNum, toISODate } from '../../engine/metrics'
 import { SessionList } from './SessionList'
+import { db, save } from '../../data/db'
+import { ConfirmButton } from './common'
 import { SendByTraining } from './NextCycle'
 import { CopyWeek } from './CopyWeek'
 
@@ -24,14 +26,14 @@ function Check1({ ok, label }: { ok: boolean; label: string }) {
 }
 
 /** RESUMO da consultoria: situação do aluno numa olhada e o próximo passo. */
-export function ConsultSummary({ student, goAluno }: { student: Student; goAluno: () => void }) {
-  const pasted = usePastedWeeks()[student.id]
-  const { next } = consultState(student, pasted)
+export function ConsultSummary({ student }: { student: Student; goAluno?: () => void }) {
   const weeks = useLiveQuery(() => listWeeks(student), [student.id]) ?? []
   const tplText = useLiveQuery(anamneseTemplateText, []) ?? ''
   const anam = useLiveQuery(() => getAnamnese(student.id), [student.id])
   const nutri = useLiveQuery(() => latestNutrition(student.id), [student.id])
   const triage = useMemo(() => (anam && Object.values(anam.answers ?? {}).some((v) => v?.trim()) ? buildTriage(parseTemplate(tplText), anam.answers) : null), [anam, tplText])
+  // anamnese respondida = respostas além das observações do treinador
+  const answered = !!anam && Object.entries(anam.answers ?? {}).some(([k, v]) => k !== TRAINER_NOTES_KEY && v?.trim())
   const st = changeStatus(student)
   const level = levelFor(student.training_level, triage?.experiencia)
   const emph = student.emphasis?.length ? student.emphasis : triage?.enfases ?? []
@@ -40,6 +42,7 @@ export function ConsultSummary({ student, goAluno }: { student: Student; goAluno
     ...triage.restricoes.map((r) => r.label.toLowerCase()),
     ...triage.condicoes.map((c) => COND[c] ?? c),
     triage.glp1 ? 'Monjaro/Ozempic' : '',
+    triage.hormonal ? 'terapia hormonal' : '',
   ].filter(Boolean) : []
   const days = student.next_change_date ? Math.round((new Date(student.next_change_date + 'T12:00:00').getTime() - new Date(toISODate(new Date()) + 'T12:00:00').getTime()) / 86400000) : null
 
@@ -50,35 +53,46 @@ export function ConsultSummary({ student, goAluno }: { student: Student; goAluno
         {st && <span className={`tag ${st.level === 'proximo' ? 'warn' : 'danger'}`}>{st.label}</span>}
       </div>
       <div className="chk-row">
-        <Check1 ok={!!triage} label="Anamnese" />
+        <Check1 ok={answered} label="Anamnese" />
         <Check1 ok={weeks.length > 0} label={weeks.length ? `Semana ${fmtBR(weeks[0].wk).slice(0, 5)} colada` : 'Nenhuma semana colada'} />
         <Check1 ok={!!nutri} label="Nutricionista" />
       </div>
-      {attention.length > 0 && <div className="alert warn"><span><b>Atenção (anamnese):</b> {attention.join(' · ')}</span></div>}
+      {attention.length > 0 && <div className="alert warn"><span><b>Atenção:</b> {attention.join(' · ')}</span></div>}
       <div className="muted"><b>Nível:</b> {level.label} · <b>Ênfase:</b> {emph.length ? emph.map(short).join(', ') : 'não definida'}</div>
-      <div className="row stack-sm">
-        <Link className="btn primary big" to={`/consultoria?aluno=${student.id}&semana=${next}`}><MessageSquare size={16} strokeWidth={1.8} /> Colar semana de {fmtBR(next).slice(0, 5)}</Link>
-        {!triage && <button className="btn big" onClick={goAluno}><MessageSquare size={16} strokeWidth={1.8} /> Colar anamnese</button>}
-      </div>
     </div>
   )
 }
 
+/** Botão "Colar treino do WhatsApp" para a próxima semana do aluno (Treinos e Montar). */
+export function PasteWeekButton({ student, big = true }: { student: Student; big?: boolean }) {
+  const pasted = usePastedWeeks()[student.id]
+  const { next } = consultState(student, pasted)
+  return <Link className={`btn primary ${big ? 'big' : ''}`} to={`/consultoria?aluno=${student.id}&semana=${next}`}><MessageSquare size={16} strokeWidth={1.8} /> Colar treino do WhatsApp (semana de {fmtBR(next).slice(0, 5)})</Link>
+}
+
 /** TREINOS da consultoria: uma linha por semana, com enviar por mensagem, copiar para outros alunos e PDF. */
 export function WeeksPanel({ student }: { student: Student }) {
-  const weeks = useLiveQuery(() => listWeeks(student), [student.id]) ?? []
+  const weeks = useLiveQuery(() => listWeeks(student, true), [student.id]) ?? []
   const [open, setOpen] = useState<string | null>(null)
   const [panel, setPanel] = useState<'send' | 'copy' | null>(null)
-  if (!weeks.length) return <div className="card muted">Nenhuma semana colada ainda. Cole a semana no botão do Resumo ou monte em Montar.</div>
+  if (!weeks.length) return <div className="grid"><div className="row stack-sm"><PasteWeekButton student={student} /></div><div className="card muted">Nenhum treino cadastrado ainda. Cole o treino do WhatsApp acima ou gere em Montar.</div></div>
   return (
     <div className="grid">
+      <div className="row stack-sm"><PasteWeekButton student={student} /></div>
       {weeks.map((w, i) => {
         const isOpen = open === w.wk || (open == null && i === 0)
+        // semanas vazias entre esta e a anterior (aluno ficou mais tempo no mesmo treino): linha discreta "repetiu"
+        const older = weeks[i + 1]
+        const span = PERIOD_WEEKS[student.plan_period ?? 'semanal']
+        const gaps: string[] = []
+        if (older) for (let g = addDays(older.wk, 7 * span); g < w.wk; g = addDays(g, 7)) gaps.push(g)
         return (
-          <div key={w.wk} className="card grid week-card">
+          <Fragment key={w.wk}>
+          <div className={`card grid week-card${w.skipped ? ' skipped' : ''}`}>
             <button type="button" className="cardio-head" onClick={() => { setOpen(isOpen ? '' : w.wk); setPanel(null) }} aria-expanded={isOpen}>
               {isOpen ? <ChevronDown size={18} /> : <ChevronRight size={18} />}
               <b>{weekLabel(w)}</b>
+              {w.skipped && <span className="skip-tag">não executou</span>}
             </button>
             {isOpen && (
               <>
@@ -86,17 +100,40 @@ export function WeeksPanel({ student }: { student: Student }) {
                   <button className={`btn sm ${panel === 'send' ? 'primary' : ''}`} onClick={() => setPanel(panel === 'send' ? null : 'send')}><Send size={15} strokeWidth={1.8} /> Enviar por mensagem</button>
                   <button className={`btn sm ${panel === 'copy' ? 'primary' : ''}`} onClick={() => setPanel(panel === 'copy' ? null : 'copy')}><Copy size={15} strokeWidth={1.8} /> Copiar para outros alunos</button>
                   <Link className="btn sm" to={`/relatorios?aluno=${student.id}&tpl=E&semana=${w.wk}`}><FileText size={15} strokeWidth={1.8} /> PDF da semana</Link>
+                  <Link className="btn sm" to={`/consultoria?aluno=${student.id}&semana=${w.wk}`} title="Cole o treino atualizado: substitui os treinos desta semana"><RefreshCw size={15} strokeWidth={1.8} /> Substituir semana</Link>
+                  <ConfirmButton className="btn sm danger" label={<><Trash2 size={15} strokeWidth={1.8} /> Excluir semana</>} confirmLabel={`Excluir os treinos da semana de ${fmtBR(w.wk).slice(0, 5)}? Toque de novo`} onConfirm={async () => {
+                    for (const x of await studentSessions(student, w.wk, addDays(w.wk, 6), { withSkipped: true })) await deleteSession(x.id)
+                  }} />
+                  <label className="skip-toggle" title="Fica fora das comparações, do volume e dos PDFs">
+                    <input type="checkbox" checked={!!w.skipped} onChange={(e) => setWeekSkipped(student.id, w.wk, e.target.checked)} /> não executou
+                  </label>
                 </div>
                 {panel === 'send' && <WeekSend student={student} week={w.wk} />}
                 {panel === 'copy' && <CopyWeek student={student} fixedWeek={w.wk} embedded />}
-                <SessionList student={student} from={w.wk} to={addDays(w.wk, 6)} bare limit={20} />
+                <SessionList student={student} from={w.wk} to={addDays(w.wk, 6)} bare limit={20} withSkipped />
               </>
             )}
           </div>
+          {[...gaps].reverse().map((g) => (
+            <div key={g} className="week-gap">
+              <span>{fmtBR(g).slice(0, 5)} · sem treino colado</span>
+              <button className="link-btn" onClick={() => repeatWeek(student, older!.wk, g)}>repetiu o de {fmtBR(older!.wk).slice(0, 5)}?</button>
+            </div>
+          ))}
+          </Fragment>
         )
       })}
     </div>
   )
+}
+
+/** O aluno ficou mais uma semana no mesmo treino: copia os treinos da semana `from` para a semana `to` (conta no volume e nos PDFs). */
+async function repeatWeek(student: Student, from: string, to: string) {
+  const shift = Math.round((new Date(to + 'T12:00:00').getTime() - new Date(from + 'T12:00:00').getTime()) / 86400000)
+  for (const x of await studentSessions(student, from, addDays(from, 6))) {
+    const now = new Date().toISOString()
+    await save(db.sessions, { ...x, id: crypto.randomUUID(), date: addDays(x.date, shift), created_at: now, updated_at: now, _deleted: 0, exercises: x.exercises.map((e) => ({ ...e, id: crypto.randomUUID() })) })
+  }
 }
 
 function WeekSend({ student, week }: { student: Student; week: string }) {

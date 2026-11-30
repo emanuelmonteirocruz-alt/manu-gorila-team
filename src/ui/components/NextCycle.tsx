@@ -1,5 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { Check, ClipboardCopy, MessageSquare, Send, Sparkles } from 'lucide-react'
+import { waLink, waNumber } from '../../domain/whatsapp'
+import { Check, ClipboardCopy, Eye, EyeOff, MessageSquare, Send, Sparkles } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { anamneseTemplateText, getAnamnese, upsertWeekContext, latestNutrition, profileLookup, studentSessions } from '../../data/repo'
@@ -65,6 +66,7 @@ export default function NextCycle({ student, onOpenAnamnese }: { student: Studen
       setText(weekToWhatsApp(week, alerts))
       setSummary([])
       setNotice([
+        ...(triage?.hormonal ? ['Terapia hormonal nas observações: volume moderado, progressão gradual e exercícios com carga em pé pela saúde dos ossos. Acompanhe junto com o médico.'] : []),
         ...(triage?.glp1 ? ['Monjaro/Ozempic nas observações ou na anamnese: volume moderado, foco em força e progressão de carga para preservar massa magra; vá ajustando pela resposta dela.'] : []),
         ...(!triage ? ['Sem anamnese salva: montei só pelos dias, tempo e ênfase escolhidos.'] : []),
       ])
@@ -82,12 +84,12 @@ export default function NextCycle({ student, onOpenAnamnese }: { student: Studen
     const miss = missingEmphasis(sessions, emph, lookup)
     setNotice([
       ...(miss.length ? [`${miss.map(short).join(' e ')} não aparece${miss.length > 1 ? 'm' : ''} em nenhum exercício da semana de referência: inclua um exercício no texto antes de mandar.`] : []),
+      ...(triage?.hormonal ? ['Terapia hormonal (bloqueio de testosterona/estrogênio): recuperação e ganho de força menores. O rascunho segurou as técnicas; mantenha volume moderado, progressão de carga gradual e exercícios com carga em pé (agachamento, levantamentos) pela saúde dos ossos. Acompanhe junto com o médico.'] : []),
       ...(triage?.glp1 ? ['Monjaro/Ozempic: o rascunho segurou as técnicas (no máximo uma variável por treino, sem FST-7, falha ou parciais). Volume moderado e foco em força para preservar massa magra.'] : []),
     ])
   }
   const toggle = (g: string) => setEnfases(emph.includes(g) ? emph.filter((x) => x !== g) : [...emph, g])
-  const digits = (student.phone ?? '').replace(/\D/g, '')
-  const wa = `https://wa.me/${digits ? (digits.length <= 11 ? '55' + digits : digits) : ''}?text=${encodeURIComponent(text)}`
+  const wa = waLink(student.phone, text)
   const nextWk = nextWeekToPaste(student.plan_period, weeks[0]?.wk ?? null)
   const COND: Record<string, string> = { hipertensao: 'pressão alta', diabetes: 'diabetes', gestante: 'gestante', labirintite: 'labirintite', cirurgia: 'cirurgia', asma: 'asma', endometriose: 'endometriose', hernia: 'hérnia', cardiaco: 'condição cardíaca' }
 
@@ -220,10 +222,11 @@ export function SendByTraining({ text, phone }: { text: string; phone: string })
   const msgs = useMemo(() => splitForWhatsApp(text), [text])
   const [sent, setSent] = useState<Record<string, boolean>>({})
   const [copied, setCopied] = useState('')
+  const [open, setOpen] = useState<string | null>(null) // treino aberto para conferir antes de mandar
   useEffect(() => setSent({}), [msgs.length])
   if (!msgs.length) return null
-  const digits = phone.replace(/\D/g, '')
-  const waOf = (t: string) => `https://wa.me/${digits ? (digits.length <= 11 ? '55' + digits : digits) : ''}?text=${encodeURIComponent(t)}`
+  const digits = waNumber(phone)
+  const waOf = (t: string) => waLink(phone, t)
   const mark = (label: string) => setSent((s) => ({ ...s, [label]: true }))
   const next = msgs.find((m) => !sent[m.label])
   return (
@@ -240,6 +243,7 @@ export function SendByTraining({ text, phone }: { text: string; phone: string })
             <span className="muted" style={{ fontWeight: 400 }}> · {m.text.split(/\n\s*\n/).length} exercícios</span>
           </span>
           <span className="row" style={{ gap: 6 }}>
+            <button className={`btn ${open === m.label ? 'on' : ''}`} onClick={() => setOpen(open === m.label ? null : m.label)}>{open === m.label ? <EyeOff size={16} strokeWidth={1.8} /> : <Eye size={16} strokeWidth={1.8} />} {open === m.label ? 'Fechar' : 'Ver'}</button>
             <a className={`btn ${next?.label === m.label ? 'primary' : ''}`} href={waOf(m.text)} target="_blank" rel="noreferrer" onClick={() => mark(m.label)}>
               <Send size={16} strokeWidth={1.8} /> Enviar {m.label.replace('Treino ', '')}
             </a>
@@ -247,6 +251,7 @@ export function SendByTraining({ text, phone }: { text: string; phone: string })
               try { await navigator.clipboard.writeText(m.text); setCopied(m.label); mark(m.label); setTimeout(() => setCopied(''), 2500) } catch { /* sem permissão */ }
             }}><ClipboardCopy size={16} strokeWidth={1.8} /> {copied === m.label ? 'Copiado!' : 'Copiar'}</button>
           </span>
+          {open === m.label && <pre className="msg-preview">{m.text}</pre>}
         </div>
       ))}
       {!next && <div className="muted">Todos os treinos enviados.</div>}

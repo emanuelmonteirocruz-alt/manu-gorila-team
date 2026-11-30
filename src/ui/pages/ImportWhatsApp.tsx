@@ -1,4 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks'
+import { waLink } from '../../domain/whatsapp'
 import { BookOpen, ClipboardCopy, Download, History as HistoryIcon, Save, Send } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -40,7 +41,11 @@ export default function ImportWhatsApp() {
     try { const t = sessionStorage.getItem('mgt_paste_prefill'); if (t) { sessionStorage.removeItem('mgt_paste_prefill'); return t } } catch { /* sem armazenamento */ }
     return ''
   })
-  const [readText, setReadText] = useState('') // texto lido no "Ler Treinos" (passo 2 → passo 3)
+  // vindo do cadastro de aluno novo: o 1º treino já entra lido, pronto para conferir e salvar
+  const [readText, setReadText] = useState(() => {
+    try { if (sessionStorage.getItem('mgt_paste_autoread') === '1') { sessionStorage.removeItem('mgt_paste_autoread'); return raw } } catch { /* sem armazenamento */ }
+    return ''
+  }) // texto lido no "Ler Treinos" (passo 2 → passo 3)
   const student = useLiveQuery(() => (studentId ? db.students.get(studentId) : undefined), [studentId])
   const trainerName = useLiveQuery(() => getKV('trainer_name', 'Emanuel Monteiro'), []) ?? 'Emanuel Monteiro'
   const [msg, setMsg] = useState<string | null>(null)
@@ -279,8 +284,7 @@ function repsText(reps: { min: number; max: number; failure?: boolean }[]): stri
 
 /** Mensagem pronta para o aluno: que esforço cada faixa e cada técnica do treino pedem. */
 function EffortGuideBox({ text, phone, copied, onCopied }: { text: string; phone?: string; copied: boolean; onCopied: () => void }) {
-  const digits = (phone ?? '').replace(/\D/g, '')
-  const wa = `https://wa.me/${digits ? (digits.length <= 11 ? '55' + digits : digits) : ''}?text=${encodeURIComponent(text)}`
+  const wa = waLink(phone, text)
   return (
     <div className="card grid">
       <b>Orientação de esforço para o aluno</b>

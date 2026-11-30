@@ -1,23 +1,33 @@
 import { useState } from 'react'
-import { Bell, Trash2 } from 'lucide-react'
+import { Bell, Check, Search, Trash2, X } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { changeStatus, PERIOD_LABEL } from '../../domain/plan'
-import { fmtBR } from '../../engine/metrics'
+import { changeStatus, dueOverdue, paidUpdate, PERIOD_LABEL } from '../../domain/plan'
+import type { Student } from '../../domain/types'
+import { fmtBR, toISODate } from '../../engine/metrics'
 import { deleteStudent, newStudent } from '../../data/repo'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, save } from '../../data/db'
 import { titleCase } from '../format'
 import { ChangeBadge, ConfirmButton, StudentForm, useStudents } from '../components/common'
 
+/** "Pagou" só aparece quando o pagamento já venceu (hoje ou antes) ou o status é pendente/atrasado — quem já pagou o mês não tem o botão. */
+const showPaid = (s: Student) => s.payment_status !== 'em_dia' || (!!s.due_date && s.due_date <= toISODate(new Date()))
+
 export default function Students() {
   const students = useStudents()
   const [params0] = useSearchParams()
   const [creating, setCreating] = useState(!!params0.get('novo'))
-  const [params] = useSearchParams()
-  const [filter, setFilter] = useState<'todos' | 'online' | 'presencial' | 'vencer'>((params.get('filtro') as 'vencer') ?? 'todos')
+  const [params, setParams] = useSearchParams()
+  // o filtro fica no endereço: ao voltar do perfil do aluno, a lista reabre com o mesmo filtro
+  const [filter, setFilterS] = useState<'todos' | 'online' | 'presencial' | 'vencer'>((params.get('filtro') as 'vencer') ?? 'todos')
+  const setFilter = (f: 'todos' | 'online' | 'presencial' | 'vencer') => { setFilterS(f); setParams((p) => { const n = new URLSearchParams(p); if (f === 'todos') n.delete('filtro'); else n.set('filtro', f); n.delete('novo'); return n }, { replace: true }) }
   const inactive = useLiveQuery(async () => (await db.students.toArray()).filter((s) => !s._deleted && s.archived).sort((a, b) => a.full_name.localeCompare(b.full_name)), []) ?? []
   const due = students.filter((s) => changeStatus(s))
-  const shown = students.filter((s) => filter === 'todos' || (filter === 'vencer' ? changeStatus(s) : s.modality === filter))
+  const [q, setQ] = useState('')
+  const norm = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  const qn = norm(q.trim()), qd = q.replace(/\D/g, '')
+  const shown = students.filter((s) => (filter === 'todos' || (filter === 'vencer' ? changeStatus(s) : s.modality === filter))
+    && (!qn || norm(s.full_name).includes(qn) || (qd.length >= 3 && (s.phone ?? '').replace(/\D/g, '').includes(qd))))
   const nav = useNavigate()
   const [showInactive, setShowInactive] = useState(false)
   return (
@@ -26,7 +36,12 @@ export default function Students() {
         <div><h1>Alunos</h1><div className="muted">Cadastro nominal, financeiro e modalidade</div></div>
         <button className="btn primary big" onClick={() => setCreating((c) => !c)}>{creating ? 'Fechar' : '+ Novo aluno'}</button>
       </div>
-      {creating && <div className="card" style={{ marginBottom: 14 }}><StudentForm initial={newStudent(params0.get('novo') === 'online' ? { modality: 'online' } : params0.get('novo') === 'presencial' ? { modality: 'presencial' } : {})} withAnamnese onSaved={(s, anam) => nav(`/alunos/${s.id}${anam ? '?aba=anamnese' : ''}`)} /></div>}
+      {creating && <div className="card" style={{ marginBottom: 14 }}><StudentForm initial={newStudent(params0.get('novo') === 'online' ? { modality: 'online' } : params0.get('novo') === 'presencial' ? { modality: 'presencial' } : {})} withAnamnese onSaved={(s, anam, pasteWeek) => nav(pasteWeek ? `/consultoria?aluno=${s.id}&semana=${pasteWeek}` : `/alunos/${s.id}${anam ? '?aba=anamnese' : ''}`)} /></div>}
+      <label className="search-box" style={{ marginBottom: 10 }}>
+        <Search size={16} strokeWidth={1.8} />
+        <input type="text" placeholder="Buscar aluno pelo nome ou telefone" value={q} onChange={(e) => setQ(e.target.value)} autoCapitalize="none" />
+        {q && <button type="button" className="btn icon" aria-label="Limpar busca" onClick={() => setQ('')}><X size={15} /></button>}
+      </label>
       <div className="chips" style={{ marginBottom: 12 }}>
         {([['todos', 'Todos'], ['online', 'Consultoria'], ['presencial', 'Presencial']] as const).map(([k, l]) => (
           <button key={k} className={`chip sm ${filter === k ? 'on' : ''}`} onClick={() => setFilter(k)}>{l}</button>
@@ -64,25 +79,25 @@ export default function Students() {
       </div>
       <div className="card scroll-x only-desktop">
         <table className="t">
-          <thead><tr><th>Nome</th><th>Modalidade</th><th>Plano</th><th>Freq.</th><th>Venc.</th><th>Troca de treino</th><th>Valor</th><th>Hora/aula</th><th>Pagamento</th><th></th></tr></thead>
+          <thead><tr><th>Nome</th><th>Modalidade</th><th>Plano</th><th>Venc.</th><th>Troca de treino</th><th>Valor</th><th>Hora/aula</th><th>Pagamento</th><th></th></tr></thead>
           <tbody>
             {shown.map((s) => (
               <tr key={s.id} className="click" onClick={() => nav(`/alunos/${s.id}`)}>
                 <td><b>{s.full_name}</b> <ChangeBadge student={s} /></td>
                 <td>{s.modality === 'online' ? 'Consultoria' : 'Presencial'}</td>
-                <td>{s.plan_name || '—'}</td>
-                <td>{s.modality === 'online' ? (s.plan_period ? PERIOD_LABEL[s.plan_period] : '—') : `${s.weekly_frequency ?? '—'}x/sem`}</td>
-                <td>{s.due_date ? fmtBR(s.due_date) : s.due_day ? `dia ${s.due_day}` : '—'}</td>
-                <td>{s.modality === 'online' && s.next_change_date ? fmtBR(s.next_change_date) : '—'}</td>
+                <td>{s.modality === 'online' ? (s.plan_period ? PERIOD_LABEL[s.plan_period] : '—') : s.weekly_frequency ? `${s.weekly_frequency}x/semana` : '—'}</td>
+                <td>{s.due_date ? <span className={dueOverdue(s) ? 'late-txt' : ''}>{fmtBR(s.due_date)}{dueOverdue(s) ? ' · venceu' : ''}</span> : s.due_day ? `dia ${s.due_day}` : '—'}</td>
+                <td>{s.modality === 'online' ? (s.next_change_date ? fmtBR(s.next_change_date) : '—') : ''}</td>
                 <td>{s.plan_value ? `R$ ${s.plan_value.toFixed(2).replace(".", ",")}` : '—'}</td>
-                <td>{s.hourly_rate ? `R$ ${s.hourly_rate.toFixed(2).replace(".", ",")}` : '—'}</td>
+                <td>{s.modality === 'presencial' ? (s.hourly_rate ? `R$ ${s.hourly_rate.toFixed(2).replace(".", ",")}` : '—') : ''}</td>
                 <td><span className={`tag ${s.payment_status === 'em_dia' ? 'regenerativa' : s.payment_status === 'atrasado' ? 'pay-late' : 'warn'}`}>{s.payment_status === 'atrasado' ? 'Atrasado' : s.payment_status.replace('_', ' ')}</span></td>
-                <td onClick={(e) => e.stopPropagation()}>
+                <td onClick={(e) => e.stopPropagation()} style={{ whiteSpace: 'nowrap' }}>
+                  {showPaid(s) && <button className="btn sm" style={{ marginRight: 6 }} title="Vencimento vai para o mês seguinte e o status fica Em dia" onClick={() => save(db.students, { ...s, ...paidUpdate(s) })}><Check size={14} /> Pagou</button>}
                   <ConfirmButton label={<Trash2 size={16} strokeWidth={1.8} />} confirmLabel="Deseja realmente excluir este aluno?" className="btn danger trash-btn" onConfirm={() => deleteStudent(s.id)} />
                 </td>
               </tr>
             ))}
-            {!shown.length && <tr><td colSpan={10} className="muted">Nenhum aluno neste filtro.</td></tr>}
+            {!shown.length && <tr><td colSpan={9} className="muted">Nenhum aluno neste filtro.</td></tr>}
           </tbody>
         </table>
       </div>

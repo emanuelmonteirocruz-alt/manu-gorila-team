@@ -4,7 +4,7 @@
  */
 import Dexie, { type Table } from 'dexie'
 import type {
-  Anamnese, CardioEntry, DailyCheckin, NutritionEntry, ExerciseLink, ExerciseProfile, Session, SessionRating, Student, WeekContext,
+  Anamnese, CardioEntry, DailyCheckin, FollowUp, ScheduleItem, NutritionEntry, ExerciseLink, ExerciseProfile, Session, SessionRating, Student, WeekContext,
 } from '../domain/types'
 import { SEED_PROFILES, SEED_VERSION, heuristicProfile } from '../engine/exerciseSeed'
 
@@ -25,6 +25,8 @@ class TreinoDB extends Dexie {
   anamneses!: Table<Anamnese, string>
   cardio!: Table<CardioEntry, string>
   nutrition!: Table<NutritionEntry, string>
+  followups!: Table<FollowUp, string>
+  schedule!: Table<ScheduleItem, string>
   files!: Table<{ id: string; blob: Blob; name: string; mime: string; uploaded?: 0 | 1 }, string>
 
   constructor() {
@@ -45,6 +47,10 @@ class TreinoDB extends Dexie {
     this.version(3).stores({ cardio: 'id, student_id, date, [student_id+date], _dirty' })
     // v4 (acréscimo): avaliação do nutricionista + arquivos guardados no aparelho até subir para a nuvem
     this.version(4).stores({ nutrition: 'id, student_id, date, _dirty', files: 'id, uploaded' })
+    // v5 (acréscimo): check-ins / acompanhamentos enviados (sincronizam entre tablet, celular e PC)
+    this.version(5).stores({ followups: 'id, student_id, key, [student_id+key], _dirty' })
+    // v6 (acréscimo): agenda do presencial (horários fixos, aulas avulsas e cancelamentos)
+    this.version(6).stores({ schedule: 'id, student_id, kind, date, _dirty' })
     this.on('populate', (tx) => {
       tx.table('exerciseCache').bulkAdd(SEED_PROFILES)
     })
@@ -120,4 +126,12 @@ export async function ensureExerciseLibrary(): Promise<number> {
   }
   await setKV('seed_version', SEED_VERSION)
   return missing.length
+}
+
+/** UUID determinístico (SHA-1 do texto, formato de uuid v5). */
+export async function stableId(text: string): Promise<string> {
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-1', new TextEncoder().encode('manu-followup:' + text))).slice(0, 16)
+  h[6] = (h[6] & 0x0f) | 0x50; h[8] = (h[8] & 0x3f) | 0x80
+  const x = [...h].map((b) => b.toString(16).padStart(2, '0')).join('')
+  return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20)}`
 }

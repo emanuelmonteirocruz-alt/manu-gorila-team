@@ -4,17 +4,18 @@ import { AlertCircle, Bell, Check, Lock } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { db, getKV } from '../../data/db'
 import { answersFromPasted, parseTemplate } from '../../consultoria/anamneseTemplate'
-import { buildTriage } from '../../consultoria/triage'
+import { TRAINER_NOTES_KEY, buildTriage } from '../../consultoria/triage'
 import { NutritionUpload } from './NutritionPanel'
 import type { NutritionData } from '../../nutrition/extract'
-import { anamneseTemplateText, saveNutrition, clearCheckin, deleteStudent, getCheckin, getWeekContext, saveAnamnese, saveCheckin, saveStudent, upsertWeekContext } from '../../data/repo'
+import { anamneseTemplateText, getAnamnese, saveNutrition, clearCheckin, deleteStudent, getCheckin, getWeekContext, saveAnamnese, saveCheckin, saveStudent, upsertWeekContext } from '../../data/repo'
 import { changeStatus } from '../../domain/plan'
 import { titleCase } from '../format'
 import {
   DIET_LABEL, MICRO_LABEL, MUSCLE_GROUPS, SLEEP_LABEL, type SleepQuality, type DietPhase, type Microcycle, type Modality, type Student, type WeekContext,
 } from '../../domain/types'
 import { addDays, computeHourlyRate, fmtBR, toISODate } from '../../engine/metrics'
-import { PERIOD_LABEL, suggestNextChange, type PlanPeriod } from '../../domain/plan'
+import { waProblem } from '../../domain/whatsapp'
+import { PERIOD_LABEL, dueOverdue, nextMonthSameDay, paidUpdate, prevMonthSameDay, nextWeekToPaste, suggestNextChange, type PlanPeriod } from '../../domain/plan'
 
 export function MicroTag({ m, blocked }: { m?: Microcycle | null; blocked?: boolean }) {
   if (!m) return <span className="tag">—</span>
@@ -44,8 +45,10 @@ export function StudentSelect({ value, onChange, modality, placeholder = 'Seleci
   )
 }
 
-export function StudentForm({ initial, onSaved, onDeleted, withAnamnese }: { initial: Student; onSaved?: (s: Student, anamnese?: boolean) => void; onDeleted?: () => void; withAnamnese?: boolean }) {
+export function StudentForm({ initial, onSaved, onDeleted, withAnamnese }: { initial: Student; onSaved?: (s: Student, anamnese?: boolean, pasteWeek?: string) => void; onDeleted?: () => void; withAnamnese?: boolean }) {
   const [anamText, setAnamText] = useState('') // cadastro novo de consultoria: já cola a anamnese
+  const [notes, setNotes] = useState('') // cadastro novo: observações do treinador (casos específicos)
+  const [weekText, setWeekText] = useState('') // cadastro novo de consultoria: já cola o 1º treino do WhatsApp
   const [nutri, setNutri] = useState<{ file: File | null; data: NutritionData; raw: string }>({ file: null, data: { weight_kg: null, height_m: null, age: null, body_fat: null, lean_mass_kg: null }, raw: '' })
   const tplText = useLiveQuery(anamneseTemplateText, []) ?? ''
   const trainerName = useLiveQuery(() => getKV('trainer_name', 'Emanuel Monteiro'), []) ?? 'Emanuel Monteiro'
@@ -72,7 +75,10 @@ export function StudentForm({ initial, onSaved, onDeleted, withAnamnese }: { ini
       className="grid"
       onSubmit={async (e) => {
         e.preventDefault()
-        const cur = latest.current
+        let cur = latest.current
+        // troca e plano também são mudados no quadro do Resumo: se a ficha não mexeu neles, vale o que está gravado
+        const fresh = initial.id ? await db.students.get(initial.id) : undefined
+        if (fresh) cur = { ...cur, next_change_date: cur.next_change_date === initial.next_change_date ? fresh.next_change_date : cur.next_change_date, plan_period: cur.plan_period === initial.plan_period ? fresh.plan_period : cur.plan_period }
         if (!cur.full_name.trim()) return setStatus('Informe o nome do aluno.')
         if (cur.modality === 'online' && !cur.plan_period) return setStatus('Escolha o tipo do plano: Mensal, Quinzenal ou Semanal.')
         try {
@@ -82,9 +88,19 @@ export function StudentForm({ initial, onSaved, onDeleted, withAnamnese }: { ini
             const answers = answersFromPasted(anamText, parseTemplate(tplText), trainerName)
             if (Object.keys(answers).length) { await saveAnamnese(saved.id, answers, anamText.trim()); anam = true }
           }
+          if (withAnamnese && notes.trim()) {
+            const cur2 = await getAnamnese(saved.id)
+            await saveAnamnese(saved.id, { ...(cur2?.answers ?? {}), [TRAINER_NOTES_KEY]: notes.trim() })
+          }
+          // 1º treino: vai para a tela Colar já lido, para conferir e confirmar (mesmo leitor do Colar WhatsApp)
+          let pasteWeek: string | undefined
+          if (withAnamnese && cur.modality === 'online' && weekText.trim()) {
+            pasteWeek = nextWeekToPaste(saved.plan_period, null)
+            try { sessionStorage.setItem('mgt_paste_prefill', weekText); sessionStorage.setItem('mgt_paste_autoread', '1') } catch { /* sem armazenamento */ }
+          }
           if (withAnamnese && nutri.file) await saveNutrition({ student_id: saved.id, date: toISODate(new Date()), ...nutri.data, raw_text: nutri.raw.slice(0, 20000) || null, notes: null }, nutri.file, nutri.file.name)
           setStatus('Alterações salvas com sucesso!')
-          onSaved?.(saved, anam)
+          onSaved?.(saved, anam, pasteWeek)
         } catch (err) {
           setStatus(`Não foi possível salvar: ${(err as Error).message}`)
         }
@@ -97,7 +113,7 @@ export function StudentForm({ initial, onSaved, onDeleted, withAnamnese }: { ini
       </label>
       <div className="grid cols-3">
         <label className="f">Nome completo<input id="st-name" required value={s.full_name} onChange={(e) => set('full_name', e.target.value)} /></label>
-        <label className="f">WhatsApp<input id="st-phone" inputMode="tel" value={s.phone ?? ''} onChange={(e) => set('phone', e.target.value)} /></label>
+        <label className="f">WhatsApp<input id="st-phone" inputMode="tel" placeholder="(11) 98765-4321" value={s.phone ?? ''} onChange={(e) => set('phone', e.target.value)} />{waProblem(s.phone) && <span style={{ fontSize: 12, fontWeight: 600, color: "var(--danger)" }}>{waProblem(s.phone)}</span>}</label>
         {s.modality === 'presencial' && (
           <label className="f">Sexo biológico
             <select id="st-sex" value={s.sex} onChange={(e) => set('sex', e.target.value as Student['sex'])}>
@@ -138,13 +154,27 @@ export function StudentForm({ initial, onSaved, onDeleted, withAnamnese }: { ini
             <span className="muted">{s.hourly_rate_manual ? 'Editado manualmente' : 'Calculado: plano ÷ sessões no mês'}</span>
           </label>
         )}
-        <label className="f">Data de vencimento<input id="st-due" type="date" value={s.due_date ?? ''} onChange={(e) => set('due_date', e.target.value || null)} /></label>
-        {s.modality === 'online' && (
-          <label className="f">Data de troca de treino
-            <input id="st-change" type="date" value={s.next_change_date ?? ''} onChange={(e) => set('next_change_date', e.target.value || null)} />
-            <span className="muted">{s.plan_period ? `Sugestão (${PERIOD_LABEL[s.plan_period]}): ${fmtBR(suggestNextChange(s.plan_period))} — ajuste se quiser` : 'Escolha a frequência para sugerir a data'}</span>
-          </label>
-        )}
+        <label className="f">Último pagamento (dia em que pagou)
+          <input id="st-paid" type="date" value={s.due_date ? prevMonthSameDay(s.due_date) : ''} onChange={(e) => {
+            const v = e.target.value
+            if (!v) { set('due_date', null); return }
+            const due = nextMonthSameDay(v)
+            setStatus(null)
+            setS((x) => ({ ...x, due_date: due, payment_status: due >= toISODate(new Date()) ? 'em_dia' : x.payment_status }))
+          }} />
+          {s.due_date
+            ? <span style={{ fontSize: 13, fontWeight: 600, color: dueOverdue(s) || s.due_date < toISODate(new Date()) ? 'var(--danger)' : 'var(--ink)' }}>
+                {s.due_date < toISODate(new Date()) ? `Venceu em ${fmtBR(s.due_date)}` : `Próximo vencimento: ${fmtBR(s.due_date)}`}
+              </span>
+            : <span className="muted" style={{ fontWeight: 400 }}>O próximo vencimento é calculado: mesmo dia, no mês seguinte.</span>}
+          {onDeleted && s.due_date && s.due_date <= toISODate(new Date()) && (
+            <button type="button" className="btn sm" style={{ justifySelf: 'start' }} onClick={async () => {
+              const upd = { ...latest.current, ...paidUpdate(latest.current) }
+              setS(upd); await saveStudent(upd)
+              setStatus(`Alterações salvas com sucesso! Pagamento registrado: próximo vencimento ${fmtBR(upd.due_date)}.`)
+            }}>Pagou: próximo vencimento {fmtBR(paidUpdate(s).due_date)}</button>
+          )}
+        </label>
         <label className="f">Status de pagamento
           <select id="st-pay" value={s.payment_status} onChange={(e) => set('payment_status', e.target.value as Student['payment_status'])}>
             <option value="em_dia">Em dia</option><option value="pendente">Pendente</option><option value="atrasado">Atrasado</option>
@@ -156,6 +186,18 @@ export function StudentForm({ initial, onSaved, onDeleted, withAnamnese }: { ini
           <textarea className="code" style={{ minHeight: 120 }} value={anamText} onChange={(e) => setAnamText(e.target.value)}
             placeholder="Cole aqui a resposta do aluno no WhatsApp (pelo número ou respondendo por cima das perguntas). Ao salvar, o app lê e abre o resumo, as restrições e os lembretes." />
           {anamText.trim() && <span className={anamFound ? 'tag ok' : 'tag warn'} style={{ alignSelf: 'start' }}>{anamFound ? `${anamFound} respostas encontradas` : 'Nenhuma resposta reconhecida ainda'}</span>}
+        </label>
+      )}
+      {withAnamnese && (
+        <label className="f">Observações do treinador (opcional)
+          <textarea rows={3} value={notes} onChange={(e) => setNotes(e.target.value)}
+            placeholder="Casos específicos que pedem mais atenção: remédios, condições, dores, terapia hormonal, rotina… Só você vê; entra na montagem dos treinos." />
+        </label>
+      )}
+      {withAnamnese && s.modality === 'online' && (
+        <label className="f">1º treino do WhatsApp (opcional)
+          <textarea className="code" style={{ minHeight: 120 }} value={weekText} onChange={(e) => setWeekText(e.target.value)}
+            placeholder={'Cole aqui o treino que você mandou no WhatsApp (Treino A, Treino B…). Ao salvar, ele entra como a semana de ' + fmtBR(nextWeekToPaste(s.plan_period, null)).slice(0, 5) + '.'} />
         </label>
       )}
       {withAnamnese && (

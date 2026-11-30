@@ -1,20 +1,21 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { History as HistoryIcon } from 'lucide-react'
+import { ChevronLeft, History as HistoryIcon } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { db, save } from '../../data/db'
 import { resetTimeline } from '../../data/repo'
-import Copilot from '../components/Copilot'
 import NextCycle from '../components/NextCycle'
 import { CardioPanel } from '../components/CardioPanel'
 import { NutritionPanel } from '../components/NutritionPanel'
 import { ChangeBadge, ConfirmButton, PayBadge, StudentForm } from '../components/common'
 import { ConsultancyBar } from '../components/ConsultancyBar'
+import { StudentFeedback } from '../components/FollowUps'
 import { WeeklyTable } from '../components/WeeklyTable'
 import { SessionList } from '../components/SessionList'
 import { FocusCheck } from '../components/FocusCheck'
 import { AnamnesePanel } from '../components/AnamnesePanel'
-import { ConsultSummary, PresencialSummary, ReportsMenu, WeeksPanel } from '../components/StudentTabs'
+import TrainerNotes from '../components/TrainerNotes'
+import { ConsultSummary, PasteWeekButton, PresencialSummary, ReportsMenu, WeeksPanel } from '../components/StudentTabs'
 
 type Tab = 'resumo' | 'treinos' | 'montar' | 'evolucao' | 'aluno'
 
@@ -35,15 +36,18 @@ export default function StudentDetail() {
   const nav = useNavigate()
   const student = useLiveQuery(() => db.students.get(id!), [id])
   const [params, setParams] = useSearchParams()
-  const [tab, setTab] = useState<Tab>(tabFrom(params.get('aba'), params.get('treino')))
+  const [tab0, setTab] = useState<Tab>(tabFrom(params.get('aba'), params.get('treino')))
+  const [build, setBuild] = useState<'ia' | 'colar'>('ia') // Montar: gerar automático ou colar do WhatsApp
   const [openSession, setOpenSession] = useState<string | null>(params.get('treino'))
   if (!student) return <div className="muted">Carregando…</div>
   const online = student.modality === 'online'
+  // a ficha (antiga aba Aluno) agora fica no Resumo, na consultoria e no presencial
+  const tab: Tab = tab0 === 'aluno' ? 'resumo' : tab0
   // a aba fica no endereço: ao voltar de um relatório, a página reabre na mesma aba
   const go = (t: Tab) => { setTab(t); setParams((p) => { const n = new URLSearchParams(p); n.set('aba', t); n.delete('treino'); return n }, { replace: true }); window.scrollTo({ top: 0 }) }
   const tabs: [Tab, string][] = online
-    ? [['resumo', 'Resumo'], ['treinos', 'Treinos'], ['montar', 'Montar'], ['evolucao', 'Evolução'], ['aluno', 'Aluno']]
-    : [['resumo', 'Resumo'], ['treinos', 'Treinos'], ['evolucao', 'Evolução'], ['aluno', 'Aluno']]
+    ? [['resumo', 'Resumo'], ['treinos', 'Treinos'], ['montar', 'Montar'], ['evolucao', 'Evolução']]
+    : [['resumo', 'Resumo'], ['treinos', 'Treinos'], ['evolucao', 'Evolução']]
   const inactiveCard = (
     <div className="card grid">
       <b>{student.archived ? 'Aluno inativo' : 'Aluno parou?'}</b>
@@ -64,7 +68,7 @@ export default function StudentDetail() {
     <>
       <div className="page-head">
         <div>
-          <h1>{student.full_name} <ChangeBadge student={student} /> <PayBadge student={student} /></h1>
+          <h1><button className="btn icon back-btn" aria-label="Voltar" title="Voltar" onClick={() => (window.history.length > 1 ? nav(-1) : nav('/alunos'))}><ChevronLeft size={20} /></button>{student.full_name} <ChangeBadge student={student} /> <PayBadge student={student} /></h1>
           <div className="muted">{online ? `Consultoria Online${student.plan_period ? ` · ${student.plan_period}` : ''}` : `Personal Presencial · ${student.sex === 'F' ? 'Feminino' : 'Masculino'} · Mensal`}</div>
         </div>
       </div>
@@ -76,20 +80,49 @@ export default function StudentDetail() {
       {tab === 'resumo' && (
         <div className="grid">
           {online
-            ? <><ConsultSummary student={student} goAluno={() => go('aluno')} /><ConsultancyBar student={student} showPaste={false} hideName /></>
-            : <PresencialSummary student={student} goTreinos={(sid) => { setOpenSession(sid ?? null); go('treinos') }} />}
+            ? <>
+                <ConsultSummary student={student} goAluno={() => document.getElementById('anamnese-panel')?.scrollIntoView({ behavior: 'smooth' })} />
+                <div className="card" id="ficha"><StudentForm key={student.id + student.modality + String(student.archived)} initial={student} onDeleted={() => nav('/alunos')} /></div>
+                <ConsultancyBar student={student} showPaste={false} hideName />
+                <StudentFeedback student={student} />
+                <div id="anamnese-panel"><AnamnesePanel student={student} onGoCycle={() => go('montar')} /></div>
+                <NutritionPanel student={student} />
+                {inactiveCard}
+                {resetCard}
+              </>
+            : <>
+                <div className="card"><StudentForm key={student.id + student.modality + String(student.archived)} initial={student} onDeleted={() => nav('/alunos')} /></div>
+                <TrainerNotes student={student} />
+                <NutritionPanel student={student} />
+                {inactiveCard}
+                {resetCard}
+              </>}
         </div>
       )}
 
-      {tab === 'treinos' && (online ? <WeeksPanel student={student} /> : <SessionList key={openSession ?? ''} student={student} initialOpen={openSession} />)}
+      {tab === 'treinos' && (online
+        ? <WeeksPanel student={student} />
+        : <div className="grid">
+            <PresencialSummary student={student} goTreinos={(sid) => setOpenSession(sid ?? null)} />
+            <CardioPanel student={student} />
+            <SessionList key={openSession ?? ''} student={student} initialOpen={openSession} />
+          </div>)}
 
       {tab === 'montar' && online && (
         <div className="grid">
-          <NextCycle student={student} onOpenAnamnese={() => go('aluno')} />
-          <details className="card">
-            <summary className="muted" style={{ cursor: 'pointer', fontWeight: 600 }}>Gerador antigo (tempo disponível e IA)</summary>
-            <div style={{ marginTop: 10 }}><Copilot student={student} /></div>
-          </details>
+          <div className="chips build-choice">
+            <button type="button" className={`chip ${build === 'ia' ? 'on' : ''}`} onClick={() => setBuild('ia')}>Gerar automático</button>
+            <button type="button" className={`chip ${build === 'colar' ? 'on' : ''}`} onClick={() => setBuild('colar')}>Colar do WhatsApp</button>
+          </div>
+          {build === 'colar' ? (
+            <div className="card grid">
+              <b>Colar o treino que você montou no WhatsApp</b>
+              <div className="muted">Cole o texto (Treino A, Treino B…). O app lê, confere com a anamnese e salva como a próxima semana.</div>
+              <div className="row stack-sm"><PasteWeekButton student={student} /></div>
+            </div>
+          ) : (<>
+            <NextCycle student={student} onOpenAnamnese={() => go('resumo')} />
+          </>)}
         </div>
       )}
 
@@ -97,21 +130,11 @@ export default function StudentDetail() {
         <div className="grid">
           <ReportsMenu student={student} />
           <FocusCheck student={student} />
-          <CardioPanel student={student} />
           <WeeklyTable student={student} />
           <div><Link className="btn" to={`/historico?aluno=${student.id}`}><HistoryIcon size={16} strokeWidth={1.8} /> Histórico completo</Link></div>
         </div>
       )}
 
-      {tab === 'aluno' && (
-        <div className="grid">
-          {online && <AnamnesePanel student={student} onGoCycle={() => go('montar')} />}
-          <NutritionPanel student={student} />
-          <div className="card"><StudentForm key={student.id + student.modality + String(student.archived)} initial={student} onDeleted={() => nav('/alunos')} /></div>
-          {inactiveCard}
-          {resetCard}
-        </div>
-      )}
     </>
   )
 }

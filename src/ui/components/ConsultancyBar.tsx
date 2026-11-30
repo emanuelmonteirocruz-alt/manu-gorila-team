@@ -2,10 +2,10 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { Bell, Check, ChevronRight, MessageSquare } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { db } from '../../data/db'
-import { saveStudent } from '../../data/repo'
-import { PERIOD_LABEL, PERIOD_WEEKS, changeStatus, nextChangeAfter, nextWeekToPaste, recentWeeks, suggestNextChange, type PlanPeriod } from '../../domain/plan'
+import { saveStudent, setManualChange } from '../../data/repo'
+import { PERIOD_LABEL, PERIOD_WEEKS, changeStatus, nextWeekToPaste, recentWeeks, suggestNextChange, type PlanPeriod } from '../../domain/plan'
 import type { Student } from '../../domain/types'
-import { fmtBR, toISODate, weekStart } from '../../engine/metrics'
+import { addDays, fmtBR, toISODate, weekStart } from '../../engine/metrics'
 
 /** Semanas (segundas) que já têm treino colado do WhatsApp, por aluno. */
 export function usePastedWeeks(): Record<string, Set<string>> {
@@ -26,7 +26,9 @@ export function consultState(student: Student, pasted: Set<string> | undefined, 
   const next = nextWeekToPaste(student.plan_period, last, today)
   // semana atual coberta pelo último treino colado (quinzenal/mensal cobrem várias semanas)
   const span = PERIOD_WEEKS[student.plan_period ?? 'semanal']
-  const cur = weekStart(today)
+  // sábado e domingo já contam como a semana seguinte (o treino mandado no fim de semana é o da próxima)
+  const dow = new Date(today + 'T12:00:00').getDay()
+  const cur = dow === 0 || dow === 6 ? addDays(weekStart(today), 7) : weekStart(today)
   const covered = !!last && cur >= last && cur < nextWeekToPaste(student.plan_period, last, last)
   return { last, next, covered, span, weeks }
 }
@@ -73,7 +75,7 @@ export function ConsultancyBar({ student, showPaste = true, hideName = false }: 
         {!hideName && <div className="row" style={{ justifyContent: 'space-between' }}>
           <div style={{ minWidth: 0 }}>
             <b style={{ fontSize: 17 }}>{student.full_name}</b>
-            <div className="muted">{student.plan_name || 'Consultoria Online'}{student.phone ? ` · ${student.phone}` : ''}</div>
+            <div className="muted">Consultoria Online{student.phone ? ` · ${student.phone}` : ''}</div>
           </div>
           {st && <span className={`tag ${st.level === 'proximo' ? 'warn' : 'danger'}`}><Bell size={12} /> {st.label}</span>}
         </div>}
@@ -97,14 +99,9 @@ export function ConsultancyBar({ student, showPaste = true, hideName = false }: 
         <div><span className="muted">Valor</span><b>{student.plan_value ? `R$ ${student.plan_value.toFixed(2).replace('.', ',')}` : '—'}</b></div>
         <div><span className="muted">Vencimento</span><b>{student.due_date ? fmtBR(student.due_date) : student.due_day ? `dia ${student.due_day}` : '—'}</b></div>
         <label className="f"><span>Próxima troca de treino</span>
-          <input id="consult-change" type="date" value={student.next_change_date ?? ''} onChange={(e) => upd({ next_change_date: e.target.value || null })} />
+          <input id="consult-change" type="date" value={student.next_change_date ?? ''} onChange={(e) => setManualChange(student, e.target.value || null)} />
         </label>
       </div>
-      {student.plan_period && (
-        <button type="button" className="btn sm link-btn" onClick={() => upd({ next_change_date: nextChangeAfter(student.plan_period!, next) })}>
-          Enviei por fora do app · próxima troca {fmtBR(nextChangeAfter(student.plan_period, next)).slice(0, 5)}
-        </button>
-      )}
       {!student.plan_period && <div className="alert warn">Defina a periodicidade (Mensal, Quinzenal ou Semanal) para o app calcular a próxima semana e avisar a troca de treino.</div>}
     </div>
   )

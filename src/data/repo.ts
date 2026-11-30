@@ -1,7 +1,7 @@
 /**
  * Repositório de alto nível — junta banco local + motor de cálculo.
  */
-import { db, getKV, LOCAL_TRAINER_ID, nowISO, save, softDelete, uid } from './db'
+import { db, getKV, LOCAL_TRAINER_ID, nowISO, save, softDelete, stableId, uid } from './db'
 import type { Anamnese, CardioEntry, NutritionEntry, ExerciseProfile, Session, SessionExercise, SleepQuality, Student, WeekContext } from '../domain/types'
 import { aggregateSessions, setSessionDuration, setStudentWeight, addDays, toISODate, computeHourlyRate, weekStart, weekVerdict } from '../engine/metrics'
 import { resolveProfiles } from '../engine/classifier'
@@ -54,10 +54,32 @@ export async function profileLookup(): Promise<(key: string) => ExerciseProfile 
   return (k: string) => byKey.get(k) ?? byKey.get(normalizeKey(k)) ?? byAlias.get(normalizeKey(k))
 }
 
-/** Sessões ativas do aluno, respeitando "Novo Aluno (Zerar Base)". */
-export async function studentSessions(student: Student, from?: string, to?: string): Promise<Session[]> {
+/** Semanas (segundas) marcadas como "não executou": ficam fora de comparações, volume e PDFs. */
+export async function skippedWeeks(studentId: string): Promise<Set<string>> {
+  const rows = await db.followups.where('student_id').equals(studentId).toArray()
+  return new Set(rows.filter((f) => !f._deleted && f.key.startsWith('skip:')).map((f) => f.key.slice(5)))
+}
+
+/** Marca/desmarca "não executou" na semana (sincroniza entre aparelhos). */
+export async function setWeekSkipped(studentId: string, week: string, on: boolean) {
+  const key = `skip:${week}`
+  const id = await stableId(`${studentId}:${key}`)
+  const has = await db.followups.get(id)
+  if (on) return save(db.followups, { id, student_id: studentId, key, created_at: has?.created_at ?? nowISO(), updated_at: nowISO(), _deleted: 0 })
+  if (has && !has._deleted) await softDelete(db.followups, id)
+}
+
+/**
+ * Sessões ativas do aluno, respeitando "Novo Aluno (Zerar Base)".
+ * Semanas marcadas "não executou" ficam de fora (menos com `withSkipped`, para a lista de treinos).
+ */
+export async function studentSessions(student: Student, from?: string, to?: string, opts: { withSkipped?: boolean } = {}): Promise<Session[]> {
   let list = await db.sessions.where('student_id').equals(student.id).toArray()
   list = list.filter((s) => !s._deleted)
+  if (!opts.withSkipped) {
+    const skip = await skippedWeeks(student.id)
+    if (skip.size) list = list.filter((s) => !skip.has(weekStart(s.date)))
+  }
   if (student.timeline_reset_at) list = list.filter((s) => s.created_at >= student.timeline_reset_at!)
   if (from) list = list.filter((s) => s.date >= from)
   if (to) list = list.filter((s) => s.date <= to)
@@ -164,7 +186,7 @@ export async function linesToExercises(lines: ParsedExerciseLine[], activeGroups
 /** Treinos colados do WhatsApp já salvos nessas semanas (serão substituídos ao salvar de novo). */
 export async function whatsappInWeeks(student: Student, weeks: string[]): Promise<Session[]> {
   const out: Session[] = []
-  for (const wk of weeks) out.push(...(await studentSessions(student, wk, addDays(wk, 6))).filter((s) => s.source === 'whatsapp'))
+  for (const wk of weeks) out.push(...(await studentSessions(student, wk, addDays(wk, 6), { withSkipped: true })).filter((s) => s.source === 'whatsapp'))
   return out
 }
 
@@ -378,4 +400,60 @@ export async function saveNutrition(entry: Omit<NutritionEntry, 'id' | 'created_
     if (st) await save(db.students, { ...st, weight_kg: entry.weight_kg })
   }
   return saved
+}
+
+/**
+ * Data de troca da consultoria = fim do período do ÚLTIMO treino colado (semanal: domingo da semana colada;
+ * quinzenal/mensal: o fim das 2/4 semanas). Mantém a ficha igual ao "Colar semana de dd/mm" do cartão:
+ * se a semana seguinte ainda não foi colada, a troca é no domingo antes dela. Para estender um treino,
+ * cole (ou repita) a semana seguinte.
+ */
+export async function syncChangeDates(): Promise<number> {
+  const { nextChangeAfter } = await import('../domain/plan')
+  const last: Record<string, string> = {}
+  for (const s of await db.sessions.toArray()) {
+    if (s._deleted || s.source !== 'whatsapp') continue
+    const wk = weekStart(s.date)
+    if (wk > (last[s.student_id] ?? '')) last[s.student_id] = wk
+  }
+  // troca ajustada à mão (ex.: estender) vale até colar um treino novo
+  const manual = new Set((await db.followups.toArray()).filter((f) => !f._deleted && f.key.startsWith('troca:')).map((f) => `${f.student_id}|${f.key.slice(6)}`))
+  let n = 0
+  for (const st of await db.students.toArray()) {
+    if (st._deleted || st.modality !== 'online' || !st.plan_period || !last[st.id]) continue
+    if (manual.has(`${st.id}|${last[st.id]}`)) continue
+    if (st.timeline_reset_at && last[st.id] < st.timeline_reset_at.slice(0, 10)) continue
+    const due = nextChangeAfter(st.plan_period, last[st.id])
+    if (st.next_change_date !== due) { await save(db.students, { ...st, next_change_date: due }); n++ }
+  }
+  return n
+}
+
+/**
+ * Troca de treino ajustada à mão (estender/corrigir). Ao ESTENDER além do período do último treino colado,
+ * o treino se repete nas semanas cobertas (ex.: semana de 23/11 + troca em 05/12 → repete na semana de 30/11),
+ * para o volume e os PDFs contarem o que o aluno faz. A data fica marcada para a atualização automática não desfazer
+ * até o próximo treino colado.
+ */
+export async function setManualChange(student: Student, date: string | null) {
+  const mine = () => db.sessions.where('student_id').equals(student.id).toArray()
+  const lastOf = (list: Session[]) => list.filter((x) => !x._deleted && x.source === 'whatsapp').reduce((m, x) => (weekStart(x.date) > m ? weekStart(x.date) : m), '')
+  let lastWk = lastOf(await mine())
+  if (date && lastWk && student.plan_period) {
+    const span = { semanal: 1, quinzenal: 2, mensal: 4 }[student.plan_period] ?? 1
+    const src = (await mine()).filter((x) => !x._deleted && x.source === 'whatsapp' && weekStart(x.date) === lastWk)
+    for (let wk = addDays(lastWk, 7 * span); wk <= date; wk = addDays(wk, 7 * span)) {
+      const shift = Math.round((new Date(wk + 'T12:00:00').getTime() - new Date(lastWk + 'T12:00:00').getTime()) / 86400000)
+      for (const x of src) {
+        const now = nowISO()
+        await save(db.sessions, { ...x, id: uid(), date: addDays(x.date, shift), created_at: now, updated_at: now, _deleted: 0, exercises: x.exercises.map((e) => ({ ...e, id: uid() })) })
+      }
+    }
+    lastWk = lastOf(await mine())
+  }
+  await saveStudent({ ...student, next_change_date: date })
+  if (!lastWk) return
+  const key = `troca:${lastWk}`
+  const has = await db.followups.where('[student_id+key]').equals([student.id, key]).first()
+  if (!has || has._deleted) await save(db.followups, { id: has?.id ?? uid(), student_id: student.id, key, created_at: nowISO(), updated_at: nowISO(), _deleted: 0 })
 }
