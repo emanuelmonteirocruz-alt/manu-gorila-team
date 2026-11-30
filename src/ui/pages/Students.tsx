@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { Bell, Check, Search, Trash2, X } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { canMarkPaid, changeStatus, dueOverdue, paidUpdate, PERIOD_LABEL } from '../../domain/plan'
+import { canMarkPaid, changeStatus, dueOverdue, PERIOD_LABEL } from '../../domain/plan'
 import type { Student } from '../../domain/types'
 import { fmtBR } from '../../engine/metrics'
-import { deleteStudent, newStudent } from '../../data/repo'
+import { deleteStudent, newStudent, registerPayment } from '../../data/repo'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, save } from '../../data/db'
 import { titleCase } from '../format'
@@ -92,7 +92,7 @@ export default function Students() {
                 <td>{s.modality === 'presencial' ? (s.hourly_rate ? `R$ ${s.hourly_rate.toFixed(2).replace(".", ",")}` : '—') : ''}</td>
                 <td><span className={`tag ${s.payment_status === 'em_dia' ? 'regenerativa' : s.payment_status === 'atrasado' ? 'pay-late' : 'warn'}`}>{s.payment_status === 'atrasado' ? 'Atrasado' : s.payment_status.replace('_', ' ')}</span></td>
                 <td onClick={(e) => e.stopPropagation()} style={{ whiteSpace: 'nowrap' }}>
-                  {showPaid(s) && <button className="btn sm" style={{ marginRight: 6 }} title="Vencimento vai para o mês seguinte e o status fica Em dia" onClick={() => save(db.students, { ...s, ...paidUpdate(s) })}><Check size={14} /> Pagou</button>}
+                  {showPaid(s) && <button className="btn sm" style={{ marginRight: 6 }} title="Vencimento vai para o mês seguinte e o status fica Em dia" onClick={() => void registerPayment(s)}><Check size={14} /> Pagou</button>}
                   <ConfirmButton label={<Trash2 size={16} strokeWidth={1.8} />} confirmLabel="Deseja realmente excluir este aluno?" className="btn danger trash-btn" onConfirm={() => deleteStudent(s.id)} />
                 </td>
               </tr>

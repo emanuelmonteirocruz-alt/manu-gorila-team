@@ -2,11 +2,18 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { db } from '../../data/db'
-import type { Student } from '../../domain/types'
+import { closingRow, parsePayments, type ClosingRow, type PayState } from '../../domain/payments'
+import { fmtBR, toISODate } from '../../engine/metrics'
 import { titleCase } from '../format'
 
 const brl = (v: number) => `R$ ${v.toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.')}`
-const STATUS: Record<Student['payment_status'], string> = { em_dia: 'Em dia', pendente: 'Pendente', atrasado: 'Atrasado' }
+const TAG: Record<PayState, string> = { pago: 'regenerativa', pago_antes: 'regenerativa', em_dia: 'regenerativa', aberto: 'warn', atrasado: 'pay-late' }
+const label = (r: ClosingRow) =>
+  r.state === 'pago' ? `Pago ${fmtBR(r.paidOn!).slice(0, 5)}`
+  : r.state === 'pago_antes' ? `Pago antes (${fmtBR(r.paidOn!).slice(0, 5)})`
+  : r.state === 'em_dia' ? 'Em dia'
+  : r.state === 'atrasado' ? 'Atrasado'
+  : r.student.due_date ? `Vence ${fmtBR(r.student.due_date).slice(0, 5)}` : 'Pendente'
 
 /**
  * FECHAMENTO (caixa do mês): soma o valor mensal dos alunos ATIVOS (inativos ficam de fora),
@@ -14,12 +21,14 @@ const STATUS: Record<Student['payment_status'], string> = { em_dia: 'Em dia', pe
  */
 export default function Closing() {
   const students = useLiveQuery(async () => (await db.students.toArray()).filter((s) => !s._deleted && !s.archived), []) ?? []
+  const payments = useLiveQuery(async () => parsePayments(await db.followups.toArray()), []) ?? []
   const [show, setShow] = useState<'online' | 'presencial' | null>(null)
+  const today = toISODate(new Date()), monthKey = today.slice(0, 7)
   const group = (m: 'online' | 'presencial') => {
-    const list = students.filter((s) => s.modality === m)
-    const total = list.reduce((a, s) => a + (s.plan_value ?? 0), 0)
-    const ok = list.filter((s) => s.payment_status === 'em_dia').reduce((a, s) => a + (s.plan_value ?? 0), 0)
-    return { list, total, ok, open: total - ok, semValor: list.filter((s) => !s.plan_value).length }
+    const list = students.filter((s) => s.modality === m).map((s) => closingRow(s, payments, monthKey, today))
+    const ok = list.reduce((a, r) => a + r.received, 0)
+    const open = list.reduce((a, r) => a + r.open, 0)
+    return { list, total: ok + open, ok, open, semValor: list.filter((r) => !r.student.plan_value).length }
   }
   const on = group('online'), pr = group('presencial')
   const total = on.total + pr.total, ok = on.ok + pr.ok
@@ -29,15 +38,15 @@ export default function Closing() {
     <div className="card grid close-card">
       <div className="row" style={{ justifyContent: 'space-between' }}><b>{title}</b><span className="muted">{g.list.length} {g.list.length === 1 ? 'aluno ativo' : 'alunos ativos'}</span></div>
       <div className="close-total">{brl(g.total)}</div>
-      <div className="close-split"><span className="ok">Em dia {brl(g.ok)}</span><span className="open">A receber {brl(g.open)}</span></div>
+      <div className="close-split"><span className="ok">Recebido {brl(g.ok)}</span><span className="open">A receber {brl(g.open)}</span></div>
       {g.semValor > 0 && <div className="muted">{g.semValor} sem valor cadastrado na ficha</div>}
       <button className="btn sm" onClick={() => setShow(show === k ? null : k)}>{show === k ? 'Esconder alunos' : 'Ver alunos'}</button>
       {show === k && (
         <div className="cardio-list">
-          {[...g.list].sort((a, b) => a.full_name.localeCompare(b.full_name)).map((s) => (
-            <Link key={s.id} to={`/alunos/${s.id}?aba=aluno`} className="cardio-row">
-              <span>{titleCase(s.full_name)}</span>
-              <span className="row" style={{ gap: 6 }}><b>{s.plan_value ? brl(s.plan_value) : '—'}</b><span className={`tag ${s.payment_status === 'em_dia' ? 'regenerativa' : s.payment_status === 'atrasado' ? 'pay-late' : 'warn'}`}>{STATUS[s.payment_status]}</span></span>
+          {[...g.list].sort((a, b) => a.student.full_name.localeCompare(b.student.full_name)).map((r) => (
+            <Link key={r.student.id} to={`/alunos/${r.student.id}?aba=aluno`} className="cardio-row">
+              <span>{titleCase(r.student.full_name)}</span>
+              <span className="row" style={{ gap: 6 }}><b>{r.student.plan_value ? brl(r.student.plan_value) : '—'}</b><span className={`tag ${TAG[r.state]}`}>{label(r)}</span></span>
             </Link>
           ))}
         </div>
@@ -54,14 +63,14 @@ export default function Closing() {
         <div className="card grid close-card close-main">
           <b>Faturamento geral</b>
           <div className="close-total">{brl(total)}</div>
-          <div className="close-split"><span className="ok">Em dia {brl(ok)}</span><span className="open">A receber {brl(total - ok)}</span></div>
+          <div className="close-split"><span className="ok">Recebido {brl(ok)}</span><span className="open">A receber {brl(total - ok)}</span></div>
           <div className="muted">Consultoria {brl(on.total)} · Presencial {brl(pr.total)}</div>
         </div>
         <div className="grid cols-2">
           <Box title="Consultoria" g={on} k="online" />
           <Box title="Presencial" g={pr} k="presencial" />
         </div>
-        <div className="muted">Usa o valor do plano de cada ficha e o status de pagamento (Em dia = recebido; Pendente e Atrasado = a receber). Alunos inativos não entram.</div>
+        <div className="muted">Recebido = pagamentos com baixa no botão "Pagou" neste mês (pelo dia em que pagou). A receber = vencimentos até o fim do mês ainda sem baixa, pendentes e atrasados. Quem pagou adiantado no mês anterior não entra de novo. Alunos sem nenhum registro de pagamento seguem o status da ficha. Inativos não entram.</div>
       </div>
     </>
   )

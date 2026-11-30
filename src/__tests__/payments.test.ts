@@ -1,0 +1,21 @@
+import { expect, test } from 'vitest'
+import { closingRow, parsePayments, paymentKey } from '../domain/payments'
+
+const st = (o: object) => ({ id: 's1', full_name: 'Aluno Teste', modality: 'online', plan_value: 200, payment_status: 'em_dia', ...o }) as never
+const pay = (due: string, paidOn: string) => parsePayments([{ id: 'x', student_id: 's1', key: paymentKey(due, paidOn, 200), created_at: '', updated_at: '', _deleted: 0 } as never])
+
+test('pagou adiantado (30/11, vencia 01/12): entra no recebido de novembro e não de novo em dezembro', () => {
+  const p = pay('2026-12-01', '2026-11-30')
+  const s = st({ due_date: '2027-01-01' }) // vencimento já foi para o mês seguinte
+  expect(closingRow(s, p, '2026-11', '2026-11-30')).toMatchObject({ state: 'pago', received: 200, open: 0 })
+  expect(closingRow(s, p, '2026-12', '2026-12-10')).toMatchObject({ state: 'pago_antes', received: 0, open: 0 })
+})
+
+test('vencimento no mês sem baixa = a receber; vencido = atrasado', () => {
+  expect(closingRow(st({ due_date: '2026-11-28' }), [], '2026-11', '2026-11-30')).toMatchObject({ state: 'atrasado', open: 200, received: 0 })
+  expect(closingRow(st({ due_date: '2026-12-05' }), [], '2026-12', '2026-12-01')).toMatchObject({ state: 'aberto', open: 200 })
+})
+
+test('aluno sem nenhum registro de pagamento segue o status Em dia', () => {
+  expect(closingRow(st({ due_date: '2026-12-15' }), [], '2026-11', '2026-11-30')).toMatchObject({ state: 'em_dia', received: 200 })
+})

@@ -2,6 +2,8 @@
  * Repositório de alto nível — junta banco local + motor de cálculo.
  */
 import { db, getKV, LOCAL_TRAINER_ID, nowISO, save, softDelete, stableId, uid } from './db'
+import { paidUpdate } from '../domain/plan'
+import { paymentKey } from '../domain/payments'
 import type { Anamnese, CardioEntry, NutritionEntry, ExerciseProfile, Session, SessionExercise, SleepQuality, Student, WeekContext } from '../domain/types'
 import { aggregateSessions, setSessionDuration, setStudentWeight, addDays, toISODate, computeHourlyRate, weekStart, weekVerdict } from '../engine/metrics'
 import { resolveProfiles } from '../engine/classifier'
@@ -52,6 +54,16 @@ export async function profileLookup(): Promise<(key: string) => ExerciseProfile 
   const byKey = new Map(all.map((p) => [p.key, p]))
   const byAlias = new Map(all.flatMap((p) => p.aliases.map((a) => [a, p] as const)))
   return (k: string) => byKey.get(k) ?? byKey.get(normalizeKey(k)) ?? byAlias.get(normalizeKey(k))
+}
+
+/** "Pagou": registra o pagamento (data e valor, para o Fechamento) e joga o vencimento para o mês seguinte. */
+export async function registerPayment(s: Student, today = toISODate(new Date())): Promise<Student> {
+  const due = s.due_date ?? today
+  const id = await stableId(`${s.id}:pago:${due}`)
+  await save(db.followups, { id, student_id: s.id, key: paymentKey(due, today, s.plan_value ?? 0), created_at: nowISO(), updated_at: nowISO(), _deleted: 0 })
+  const upd = { ...s, ...paidUpdate(s, today) }
+  await saveStudent(upd)
+  return upd
 }
 
 /** Semanas (segundas) marcadas como "não executou": ficam fora de comparações, volume e PDFs. */

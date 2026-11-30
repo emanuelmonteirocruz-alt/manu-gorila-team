@@ -7,7 +7,7 @@ import { answersFromPasted, parseTemplate } from '../../consultoria/anamneseTemp
 import { TRAINER_NOTES_KEY, buildTriage } from '../../consultoria/triage'
 import { NutritionUpload } from './NutritionPanel'
 import type { NutritionData } from '../../nutrition/extract'
-import { anamneseTemplateText, getAnamnese, saveNutrition, clearCheckin, deleteStudent, getCheckin, getWeekContext, saveAnamnese, saveCheckin, saveStudent, upsertWeekContext } from '../../data/repo'
+import { anamneseTemplateText, getAnamnese, saveNutrition, clearCheckin, deleteStudent, getCheckin, getWeekContext, saveAnamnese, saveCheckin, registerPayment, saveStudent, upsertWeekContext } from '../../data/repo'
 import { changeStatus } from '../../domain/plan'
 import { titleCase } from '../format'
 import {
@@ -175,9 +175,9 @@ export function StudentForm({ initial, onSaved, onDeleted, withAnamnese }: { ini
             : <span className="muted" style={{ fontWeight: 400 }}>O próximo vencimento é calculado: mesmo dia, no mês seguinte.</span>}
           {onDeleted && s.due_date && canMarkPaid(s) && (
             <button type="button" className="btn sm" style={{ justifySelf: 'start' }} onClick={async () => {
-              const upd = { ...latest.current, ...paidUpdate(latest.current) }
-              setS(upd); await saveStudent(upd)
-              setStatus(`Alterações salvas com sucesso! Pagamento registrado: próximo vencimento ${fmtBR(upd.due_date)}.`)
+              const upd = await registerPayment(latest.current)
+              setS(upd)
+              setStatus(`Alterações salvas com sucesso! Pagamento registrado: próximo vencimento ${fmtBR(upd.due_date ?? '')}.`)
             }}>Pagou: próximo vencimento {fmtBR(paidUpdate(s).due_date)}</button>
           )}
         </label>
