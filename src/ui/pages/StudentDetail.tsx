@@ -82,18 +82,18 @@ export default function StudentDetail() {
           {online
             ? <>
                 <ConsultSummary student={student} goAluno={() => document.getElementById('anamnese-panel')?.scrollIntoView({ behavior: 'smooth' })} />
+                <div className="card" id="ficha"><StudentForm key={student.id + student.modality + String(student.archived)} initial={student} onDeleted={() => nav('/alunos')} /></div>
                 <ConsultancyBar student={student} showPaste={false} hideName />
                 <StudentFeedback student={student} />
                 <div id="anamnese-panel"><AnamnesePanel student={student} onGoCycle={() => go('montar')} /></div>
                 <NutritionPanel student={student} />
-                <div className="card"><StudentForm key={student.id + student.modality + String(student.archived)} initial={student} onDeleted={() => nav('/alunos')} /></div>
                 {inactiveCard}
                 {resetCard}
               </>
             : <>
+                <div className="card"><StudentForm key={student.id + student.modality + String(student.archived)} initial={student} onDeleted={() => nav('/alunos')} /></div>
                 <TrainerNotes student={student} />
                 <NutritionPanel student={student} />
-                <div className="card"><StudentForm key={student.id + student.modality + String(student.archived)} initial={student} onDeleted={() => nav('/alunos')} /></div>
                 {inactiveCard}
                 {resetCard}
               </>}
