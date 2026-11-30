@@ -429,10 +429,28 @@ export async function syncChangeDates(): Promise<number> {
   return n
 }
 
-/** Troca de treino ajustada à mão (estender/corrigir): grava a data e marca para a sincronização automática não desfazer até o próximo treino colado. */
+/**
+ * Troca de treino ajustada à mão (estender/corrigir). Ao ESTENDER além do período do último treino colado,
+ * o treino se repete nas semanas cobertas (ex.: semana de 23/11 + troca em 05/12 → repete na semana de 30/11),
+ * para o volume e os PDFs contarem o que o aluno faz. A data fica marcada para a atualização automática não desfazer
+ * até o próximo treino colado.
+ */
 export async function setManualChange(student: Student, date: string | null) {
-  let lastWk = ''
-  for (const x of await db.sessions.where('student_id').equals(student.id).toArray()) if (!x._deleted && x.source === 'whatsapp' && weekStart(x.date) > lastWk) lastWk = weekStart(x.date)
+  const mine = () => db.sessions.where('student_id').equals(student.id).toArray()
+  const lastOf = (list: Session[]) => list.filter((x) => !x._deleted && x.source === 'whatsapp').reduce((m, x) => (weekStart(x.date) > m ? weekStart(x.date) : m), '')
+  let lastWk = lastOf(await mine())
+  if (date && lastWk && student.plan_period) {
+    const span = { semanal: 1, quinzenal: 2, mensal: 4 }[student.plan_period] ?? 1
+    const src = (await mine()).filter((x) => !x._deleted && x.source === 'whatsapp' && weekStart(x.date) === lastWk)
+    for (let wk = addDays(lastWk, 7 * span); wk <= date; wk = addDays(wk, 7 * span)) {
+      const shift = Math.round((new Date(wk + 'T12:00:00').getTime() - new Date(lastWk + 'T12:00:00').getTime()) / 86400000)
+      for (const x of src) {
+        const now = nowISO()
+        await save(db.sessions, { ...x, id: uid(), date: addDays(x.date, shift), created_at: now, updated_at: now, _deleted: 0, exercises: x.exercises.map((e) => ({ ...e, id: uid() })) })
+      }
+    }
+    lastWk = lastOf(await mine())
+  }
   await saveStudent({ ...student, next_change_date: date })
   if (!lastWk) return
   const key = `troca:${lastWk}`
