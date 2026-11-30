@@ -1,17 +1,17 @@
 import { useState } from 'react'
 import { Bell, Check, Search, Trash2, X } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { changeStatus, dueOverdue, paidUpdate, PERIOD_LABEL } from '../../domain/plan'
+import { canMarkPaid, changeStatus, dueOverdue, paidUpdate, PERIOD_LABEL } from '../../domain/plan'
 import type { Student } from '../../domain/types'
-import { fmtBR, toISODate } from '../../engine/metrics'
+import { fmtBR } from '../../engine/metrics'
 import { deleteStudent, newStudent } from '../../data/repo'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, save } from '../../data/db'
 import { titleCase } from '../format'
 import { ChangeBadge, ConfirmButton, StudentForm, useStudents } from '../components/common'
 
-/** "Pagou" só aparece quando o pagamento já venceu (hoje ou antes) ou o status é pendente/atrasado — quem já pagou o mês não tem o botão. */
-const showPaid = (s: Student) => s.payment_status !== 'em_dia' || (!!s.due_date && s.due_date <= toISODate(new Date()))
+/** "Pagou" aparece a partir de 7 dias antes do vencimento (ou se pendente/atrasado) — quem já pagou o mês não tem o botão. */
+const showPaid = (s: Student) => canMarkPaid(s)
 
 export default function Students() {
   const students = useStudents()

@@ -15,7 +15,7 @@ import {
 } from '../../domain/types'
 import { addDays, computeHourlyRate, fmtBR, toISODate } from '../../engine/metrics'
 import { waProblem } from '../../domain/whatsapp'
-import { PERIOD_LABEL, dueOverdue, nextMonthSameDay, paidUpdate, prevMonthSameDay, nextWeekToPaste, suggestNextChange, type PlanPeriod } from '../../domain/plan'
+import { PERIOD_LABEL, canMarkPaid, dueOverdue, nextMonthSameDay, paidUpdate, prevMonthSameDay, nextWeekToPaste, suggestNextChange, type PlanPeriod } from '../../domain/plan'
 
 export function MicroTag({ m, blocked }: { m?: Microcycle | null; blocked?: boolean }) {
   if (!m) return <span className="tag">—</span>
@@ -173,7 +173,7 @@ export function StudentForm({ initial, onSaved, onDeleted, withAnamnese }: { ini
                 {s.due_date < toISODate(new Date()) ? `Venceu em ${fmtBR(s.due_date)}` : `Próximo vencimento: ${fmtBR(s.due_date)}`}
               </span>
             : <span className="muted" style={{ fontWeight: 400 }}>O próximo vencimento é calculado: mesmo dia, no mês seguinte.</span>}
-          {onDeleted && s.due_date && s.due_date <= toISODate(new Date()) && (
+          {onDeleted && s.due_date && canMarkPaid(s) && (
             <button type="button" className="btn sm" style={{ justifySelf: 'start' }} onClick={async () => {
               const upd = { ...latest.current, ...paidUpdate(latest.current) }
               setS(upd); await saveStudent(upd)
