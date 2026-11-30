@@ -23,7 +23,10 @@ export default function Dashboard() {
   const changes = students.flatMap((s) => { const st = changeStatus(s); return st ? [{ s, st }] : [] }).sort((a, b) => a.st.days - b.st.days)
   const late = students.filter((s) => s.payment_status === 'atrasado')
   const overdue = students.filter((s) => dueOverdue(s))
-  const dueSoon = students.filter((s) => s.payment_status !== 'atrasado' && !dueOverdue(s) && s.due_day && ((s.due_day - day + 31) % 31) <= 3)
+  // vence em até 3 dias: pela DATA de vencimento (dia + mês); só sem data cai no dia do mês
+  const today = new Date(); const todayIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+  const daysTo = (iso: string) => Math.round((new Date(iso + 'T12:00:00').getTime() - new Date(todayIso + 'T12:00:00').getTime()) / 86400000)
+  const dueSoon = students.filter((s) => s.payment_status !== 'atrasado' && !dueOverdue(s) && (s.due_date ? daysTo(s.due_date) >= 0 && daysTo(s.due_date) <= 3 : !!s.due_day && ((s.due_day - day + 31) % 31) <= 3))
   const names = (list: Student[], tail?: (s: Student) => string) => list.map((s, i) => (
     <span key={s.id}>{i ? ' · ' : ''}<Link to={`/alunos/${s.id}?aba=resumo`}>{titleCase(s.full_name)}</Link>{tail ? ` (${tail(s)})` : ''}</span>
   ))
