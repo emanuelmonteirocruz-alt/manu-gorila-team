@@ -416,12 +416,26 @@ export async function syncChangeDates(): Promise<number> {
     const wk = weekStart(s.date)
     if (wk > (last[s.student_id] ?? '')) last[s.student_id] = wk
   }
+  // troca ajustada à mão (ex.: estender) vale até colar um treino novo
+  const manual = new Set((await db.followups.toArray()).filter((f) => !f._deleted && f.key.startsWith('troca:')).map((f) => `${f.student_id}|${f.key.slice(6)}`))
   let n = 0
   for (const st of await db.students.toArray()) {
     if (st._deleted || st.modality !== 'online' || !st.plan_period || !last[st.id]) continue
+    if (manual.has(`${st.id}|${last[st.id]}`)) continue
     if (st.timeline_reset_at && last[st.id] < st.timeline_reset_at.slice(0, 10)) continue
     const due = nextChangeAfter(st.plan_period, last[st.id])
     if (st.next_change_date !== due) { await save(db.students, { ...st, next_change_date: due }); n++ }
   }
   return n
+}
+
+/** Troca de treino ajustada à mão (estender/corrigir): grava a data e marca para a sincronização automática não desfazer até o próximo treino colado. */
+export async function setManualChange(student: Student, date: string | null) {
+  let lastWk = ''
+  for (const x of await db.sessions.where('student_id').equals(student.id).toArray()) if (!x._deleted && x.source === 'whatsapp' && weekStart(x.date) > lastWk) lastWk = weekStart(x.date)
+  await saveStudent({ ...student, next_change_date: date })
+  if (!lastWk) return
+  const key = `troca:${lastWk}`
+  const has = await db.followups.where('[student_id+key]').equals([student.id, key]).first()
+  if (!has || has._deleted) await save(db.followups, { id: has?.id ?? uid(), student_id: student.id, key, created_at: nowISO(), updated_at: nowISO(), _deleted: 0 })
 }

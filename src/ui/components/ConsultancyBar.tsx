@@ -2,7 +2,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { Bell, Check, ChevronRight, MessageSquare } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { db } from '../../data/db'
-import { saveStudent } from '../../data/repo'
+import { saveStudent, setManualChange } from '../../data/repo'
 import { PERIOD_LABEL, PERIOD_WEEKS, changeStatus, nextWeekToPaste, recentWeeks, suggestNextChange, type PlanPeriod } from '../../domain/plan'
 import type { Student } from '../../domain/types'
 import { addDays, fmtBR, toISODate, weekStart } from '../../engine/metrics'
@@ -99,7 +99,7 @@ export function ConsultancyBar({ student, showPaste = true, hideName = false }: 
         <div><span className="muted">Valor</span><b>{student.plan_value ? `R$ ${student.plan_value.toFixed(2).replace('.', ',')}` : '—'}</b></div>
         <div><span className="muted">Vencimento</span><b>{student.due_date ? fmtBR(student.due_date) : student.due_day ? `dia ${student.due_day}` : '—'}</b></div>
         <label className="f"><span>Próxima troca de treino</span>
-          <input id="consult-change" type="date" value={student.next_change_date ?? ''} onChange={(e) => upd({ next_change_date: e.target.value || null })} />
+          <input id="consult-change" type="date" value={student.next_change_date ?? ''} onChange={(e) => setManualChange(student, e.target.value || null)} />
         </label>
       </div>
       {!student.plan_period && <div className="alert warn">Defina a periodicidade (Mensal, Quinzenal ou Semanal) para o app calcular a próxima semana e avisar a troca de treino.</div>}

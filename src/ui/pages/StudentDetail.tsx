@@ -101,7 +101,7 @@ export default function StudentDetail() {
       )}
 
       {tab === 'treinos' && (online
-        ? <div className="grid"><WeeksPanel student={student} /><CardioPanel student={student} /></div>
+        ? <WeeksPanel student={student} />
         : <div className="grid">
             <PresencialSummary student={student} goTreinos={(sid) => setOpenSession(sid ?? null)} />
             <CardioPanel student={student} />

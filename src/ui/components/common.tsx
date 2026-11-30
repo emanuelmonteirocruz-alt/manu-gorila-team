@@ -75,7 +75,10 @@ export function StudentForm({ initial, onSaved, onDeleted, withAnamnese }: { ini
       className="grid"
       onSubmit={async (e) => {
         e.preventDefault()
-        const cur = latest.current
+        let cur = latest.current
+        // troca e plano também são mudados no quadro do Resumo: se a ficha não mexeu neles, vale o que está gravado
+        const fresh = initial.id ? await db.students.get(initial.id) : undefined
+        if (fresh) cur = { ...cur, next_change_date: cur.next_change_date === initial.next_change_date ? fresh.next_change_date : cur.next_change_date, plan_period: cur.plan_period === initial.plan_period ? fresh.plan_period : cur.plan_period }
         if (!cur.full_name.trim()) return setStatus('Informe o nome do aluno.')
         if (cur.modality === 'online' && !cur.plan_period) return setStatus('Escolha o tipo do plano: Mensal, Quinzenal ou Semanal.')
         try {
@@ -172,12 +175,6 @@ export function StudentForm({ initial, onSaved, onDeleted, withAnamnese }: { ini
             }}>Pagou: próximo vencimento {fmtBR(paidUpdate(s).due_date)}</button>
           )}
         </label>
-        {s.modality === 'online' && (
-          <label className="f">Data de troca de treino
-            <input id="st-change" type="date" value={s.next_change_date ?? ''} onChange={(e) => set('next_change_date', e.target.value || null)} />
-            <span className="muted">{s.plan_period ? 'Atualiza sozinha pelo último treino colado (para estender, cole ou repita a semana seguinte).' : 'Escolha a frequência para o app calcular a troca'}</span>
-          </label>
-        )}
         <label className="f">Status de pagamento
           <select id="st-pay" value={s.payment_status} onChange={(e) => set('payment_status', e.target.value as Student['payment_status'])}>
             <option value="em_dia">Em dia</option><option value="pendente">Pendente</option><option value="atrasado">Atrasado</option>
