@@ -31,6 +31,8 @@ export interface ReportOptions {
   modality?: 'online' | 'presencial'
   /** consultoria: pontos por treino da 1ª semana do aluno (= 100 no Nível do desafio) */
   challenge?: { baseSession: number; baseWeek: string; byLabel?: Record<string, number> }
+  /** primeira semana do aluno novo: cartão "Adaptação inicial" (o 1º treino não é o mais pesado de propósito) */
+  adaptation?: boolean
   /** fase (microciclo) da semana do treino, para o selo "Fase atual" */
   phase?: Microcycle | null
   /** cardio do período (dia, semana ou mês do relatório): entra no quadro de calorias */
@@ -952,6 +954,12 @@ export function templateE(weekStartDate: string, items: WeekSession[], cur: Aggr
     card(d, PAGE.m, y, W, 24, C.zone.regenerativa)
     text(d, 'Semana regenerativa: redução planejada de volume e esforço.', PAGE.m + 12, y + 15, { size: 7.2, bold: true, c: C.zoneInk.regenerativa })
     y += 32
+  } else if (o.adaptation) {
+    // aluno novo: carga e volume ainda em calibragem
+    card(d, PAGE.m, y, W, 36, C.zone.choque)
+    text(d, 'Adaptação inicial', PAGE.m + 12, y + 16, { size: 10.5, bold: true, c: C.zoneInk.choque })
+    text(d, 'carga e volume ajustados à sua resposta ao treino', PAGE.m + 12, y + 27, { size: 7, c: C.zoneInk.choque })
+    y += 44
   }
 
   // conquistas da semana

@@ -64,7 +64,10 @@ export default function ImportWhatsApp() {
   const [guideSaved, setGuideSaved] = useState<string | null>(null) // orientação do último treino salvo
   const [copied, setCopied] = useState(false)
   const [imported, setImported] = useState<{ n: number; wk: string; text?: string } | null>(null)
-  const [graph, setGraph] = useState<{ title: string; name: string; make: () => jsPDF } | null>(null)
+  // first: 1ª semana do aluno (sem semana anterior) — dá para marcar "Adaptação inicial" no PDF
+  const [graphSrc, setGraphSrc] = useState<{ title: string; name: string; first: boolean; make: (adapt: boolean) => jsPDF } | null>(null)
+  const [adapt, setAdapt] = useState(true)
+  const graph = useMemo(() => graphSrc && { ...graphSrc, make: () => graphSrc.make(graphSrc.first && adapt) }, [graphSrc, adapt])
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   useEffect(() => {
     if (graph && canvasRef.current) drawPreview(canvasRef.current, graph.make)
@@ -127,11 +130,12 @@ export default function ImportWhatsApp() {
     const prevWk = (await listWeeks(fresh)).find((w) => w.wk < wk)?.wk
     if (prevWk) {
       const c = await buildWeeksCompare(fresh, prevWk, wk)
-      setGraph({ title: `Semana de ${fmtBR(prevWk)} × semana de ${fmtBR(wk)}`, name: `semanas-${fresh.full_name.split(' ')[0].toLowerCase()}-${prevWk}-x-${wk}.pdf`, make: () => templateA(c.before, c.after, o, c.perTraining) })
+      setGraphSrc({ title: `Semana de ${fmtBR(prevWk)} × semana de ${fmtBR(wk)}`, name: `semanas-${fresh.full_name.split(' ')[0].toLowerCase()}-${prevWk}-x-${wk}.pdf`, first: false, make: () => templateA(c.before, c.after, o, c.perTraining) })
     } else {
       const w = await buildWeek(fresh, wk)
       const wkCardio = await cardioSummary(fresh.id, w.wk, addDays(w.wk, 6))
-      setGraph({ title: `Semana de ${fmtBR(wk)}`, name: `semana-${fresh.full_name.split(' ')[0].toLowerCase()}-${wk}.pdf`, make: () => templateE(w.wk, w.items, w.cur, w.prev, { ...o, cardio: wkCardio }) })
+      setAdapt(true)
+      setGraphSrc({ title: `Semana de ${fmtBR(wk)}`, name: `semana-${fresh.full_name.split(' ')[0].toLowerCase()}-${wk}.pdf`, first: true, make: (adaptation) => templateE(w.wk, w.items, w.cur, w.prev, { ...o, cardio: wkCardio, adaptation }) })
     }
     setImported({ n, wk, text: flat.filter((t) => t.week === wk).map((t) => `*${t.label}*\n${t.rawText.trim()}`).join('\n\n') })
     setMsg(`${n} treinos salvos${weeks.length === 1 ? ` na semana de ${fmtBR(wk)}` : ` em ${weeks.length} semanas (${weeks.map((w) => fmtBR(w.week).slice(0, 5)).join(', ')})`}.${fresh.plan_period ? ` Próxima troca: ${fmtBR(nextChangeAfter(fresh.plan_period, latest))}.` : ''}`)
@@ -150,7 +154,7 @@ export default function ImportWhatsApp() {
       <section className="step card grid">
         <div className="step-head"><span className="step-n">1</span>Selecionar aluno</div>
         <div className="grid cols-2">
-          <StudentSelect value={studentId} onChange={(id) => { setStudentId(id); setMsg(null); setGraph(null); setImported(null) }} modality="online" />
+          <StudentSelect value={studentId} onChange={(id) => { setStudentId(id); setMsg(null); setGraphSrc(null); setImported(null) }} modality="online" />
           <label className="f">Remetente do treinador (opcional)
             <input defaultValue={trainerName} onBlur={(e) => setKV('trainer_name', e.target.value)} />
           </label>
@@ -256,6 +260,12 @@ export default function ImportWhatsApp() {
         {graph && (
           <div className="card grid">
             <b>{graph.title}</b>
+            {graph.first && (
+              <label className="row" style={{ gap: 8, cursor: 'pointer' }}>
+                <input type="checkbox" checked={adapt} onChange={(e) => setAdapt(e.target.checked)} />
+                <span>Aluno novo: mostrar <b>Adaptação inicial</b> no PDF</span>
+              </label>
+            )}
             <canvas ref={canvasRef} className="pdf-preview" aria-label="Comparação semanal" />
             <div className="row">
               <button className="btn ok" onClick={() => sharePdf(graph.make(), graph.name)}><Download size={16} strokeWidth={1.8} /> Enviar / baixar PDF</button>
