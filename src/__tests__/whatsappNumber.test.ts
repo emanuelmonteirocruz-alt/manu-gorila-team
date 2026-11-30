@@ -43,3 +43,15 @@ test('check-in pergunta do cardio', () => {
   expect(feedbackMsg(st)).toContain('Fez cardio? Quantas vezes e quantos minutos?')
   expect(checkinOf(st, '2026-11-23').text).toContain('Fez cardio?')
 })
+
+import { firstCheckinMsg } from '../ui/components/FollowUps'
+test('primeiro check-in do aluno novo tem perguntas de ajuste, uma vez só', () => {
+  const s = { id: 'n1', full_name: 'teste novo', modality: 'online', plan_period: 'semanal', created_at: '2026-11-10T10:00:00Z' } as never
+  expect(checkinOf(s, '2026-11-23', []).text).toBe(firstCheckinMsg(s))
+  expect(checkinOf(s, '2026-11-23', []).first).toBe(true)
+  // já recebeu um check-in antes: volta ao normal
+  expect(checkinOf(s, '2026-11-30', ['n1:f:2026-11-23']).first).toBeUndefined()
+  // aluno antigo sem marcação: normal
+  const old = { ...(s as object), created_at: '2025-01-10T10:00:00Z' } as never
+  expect(checkinOf(old, '2026-11-23', []).first).toBeUndefined()
+})

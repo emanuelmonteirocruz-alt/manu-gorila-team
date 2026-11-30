@@ -121,6 +121,19 @@ export function feedbackMsg(s: Student): string {
   return `Oi, ${first(s)}! Tudo certo? Hora do check-in ${w.title}:\n1) Quantos treinos você conseguiu fazer ${w.when}?\n2) De 0 a 10, quão puxados foram?\n3) Sentiu alguma dor ou dificuldade em algum exercício?\n4) Fez cardio? Quantas vezes e quantos minutos?\n5) Tem algo que você quer que eu ajuste ${w.next}?`
 }
 
+/** PRIMEIRO check-in do aluno novo: fase de ajuste, perguntas para calibrar carga, execução e rotina. */
+export function firstCheckinMsg(s: Student): string {
+  return `Oi, ${first(s)}! Hora do seu primeiro check-in. Suas respostas vão servir para eu ajustar o treino:\n1) Quantos treinos você conseguiu fazer?\n2) De 0 a 10, quão puxados foram?\n3) Em qual exercício a carga ficou leve demais? E pesada demais?\n4) Ficou com dúvida na execução de algum exercício?\n5) Sentiu dor ou desconforto em algum exercício? Onde?\n6) Quanto tempo durou cada treino? Coube na sua rotina?\n7) Teve algum exercício que você não conseguiu fazer (aparelho ocupado, falta de equipamento)?\n8) Fez cardio? Quantas vezes e quantos minutos?`
+}
+
+/** Aluno novo (cadastrado há até 60 dias) que ainda não recebeu nenhum check-in marcado como enviado. */
+export function isFirstCheckin(s: Student, done: string[], wk: string): boolean {
+  const own = cycleKey(s, wk)
+  const anySent = done.some((k) => k !== own && (k.startsWith(`${s.id}:f:`) || k.startsWith(`${s.id}:q:`)))
+  const recent = !!s.created_at && s.created_at.slice(0, 10) >= addDays(wk, -60)
+  return recent && !anySent
+}
+
 /** Check-in rápido (meio do ciclo de quinzenais e mensais): só acompanhar a semana. */
 export function quickMsg(s: Student): string {
   return `Oi, ${first(s)}! Tudo certo? Passando para saber da sua semana:\n1) Quantos treinos você conseguiu fazer?\n2) Algum exercício incomodou ou ficou difícil?\n3) Fez cardio? Quantas vezes e quantos minutos?`
@@ -136,7 +149,9 @@ const cycleKey = (s: Student, wk: string) => `${s.id}:f:${wk}`
 /** Está no fim do ciclo? Troca de treino até o domingo da semana seguinte (semanal: toda semana). */
 const dueNow = (s: Student, wk: string) => !s.next_change_date || s.next_change_date <= addDays(wk, 13)
 /** Qual check-in vale nesta semana: completo no fim do ciclo (semanal sempre), rápido no meio do ciclo. */
-export function checkinOf(s: Student, wk: string): { full: boolean; key: string; text: string; label: string } {
+export function checkinOf(s: Student, wk: string, done?: string[]): { full: boolean; key: string; text: string; label: string; first?: boolean } {
+  // 1º check-in do aluno novo: perguntas de ajuste (vale uma vez; depois volta ao normal)
+  if (done && isFirstCheckin(s, done, wk)) return { full: true, key: cycleKey(s, wk), text: firstCheckinMsg(s), label: 'primeiro check-in (ajuste)', first: true }
   const full = (s.plan_period ?? 'semanal') === 'semanal' || dueNow(s, wk)
   return full
     ? { full, key: cycleKey(s, wk), text: feedbackMsg(s), label: `check-in completo ${wordsOf(s).title}` }
@@ -154,11 +169,11 @@ export function WeeklyFeedback({ students }: { students: Student[] }) {
   const wk = feedbackWeek(now)
   const early = ![5, 6, 0].includes(dow) // seg a qui: a lista aparece, mas o melhor dia é sexta
   const due = students.filter((s) => s.modality === 'online')
-  const list = due.filter((s) => !done.includes(checkinOf(s, wk).key))
-  const sentList = due.filter((s) => done.includes(checkinOf(s, wk).key))
+  const list = due.filter((s) => !done.includes(checkinOf(s, wk, done).key))
+  const sentList = due.filter((s) => done.includes(checkinOf(s, wk, done).key))
   if (!due.length) return null
   const row = (s: Student, sent: boolean) => {
-    const c = checkinOf(s, wk)
+    const c = checkinOf(s, wk, done)
     return (
       <div key={s.id} className="li" style={sent ? { opacity: 0.6 } : undefined}>
         <Link to={`/alunos/${s.id}`} style={{ minWidth: 0 }}><b>{titleCase(s.full_name)}</b>
@@ -210,18 +225,18 @@ export function PhoneWarn({ phone }: { phone?: string | null }) {
 /** CHECK-IN no perfil do aluno (consultoria): mandar a qualquer dia; marca como enviado no ciclo (o Painel também vê). */
 export function StudentFeedback({ student }: { student: Student }) {
   const { done, mark } = useDone('mgt_followup_feedback')
-  const c = checkinOf(student, feedbackWeek())
+  const c = checkinOf(student, feedbackWeek(), done)
   const key = c.key
   const sent = done.includes(key)
   const w = wordsOf(student)
   return (
     <div className="card grid">
       <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-        <span><MessageCircle size={16} strokeWidth={1.8} style={{ verticalAlign: -3 }} /> <b>{c.full ? `Check-in completo ${w.title}` : 'Check-in rápido da semana'}</b> {sent ? <span className="tag ok">{c.full ? 'enviado neste ciclo' : 'enviado nesta semana'}</span> : <span className="muted">ainda não enviado{student.next_change_date ? ` · troca ${fmtBR(student.next_change_date).slice(0, 5)}` : ''}</span>}</span>
+        <span><MessageCircle size={16} strokeWidth={1.8} style={{ verticalAlign: -3 }} /> <b>{c.first ? 'Primeiro check-in (ajuste)' : c.full ? `Check-in completo ${w.title}` : 'Check-in rápido da semana'}</b> {sent ? <span className="tag ok">{c.full ? 'enviado neste ciclo' : 'enviado nesta semana'}</span> : <span className="muted">ainda não enviado{student.next_change_date ? ` · troca ${fmtBR(student.next_change_date).slice(0, 5)}` : ''}</span>}</span>
         <a className={`btn sm ${sent ? '' : 'primary'}`} href={waLink(student.phone, c.text)} target="_blank" rel="noreferrer" onClick={() => mark(key)}><MessageCircle size={15} strokeWidth={1.8} /> {sent ? 'Enviar de novo' : 'Enviar check-in'}</a>
       </div>
       <PhoneWarn phone={student.phone} />
-      <div className="muted">{c.full ? `Treinos feitos, esforço de 0 a 10, dor ou dificuldade, cardio e o que ajustar ${w.next}.` : `Meio do ciclo: treinos feitos, se algo incomodou e cardio. O completo vai na semana antes da troca${student.next_change_date ? ` (${fmtBR(student.next_change_date).slice(0, 5)})` : ''}.`}</div>
+      <div className="muted">{c.first ? 'Aluno novo: carga leve ou pesada demais, dúvidas de execução, dor, duração do treino, exercício que não deu para fazer e cardio.' : c.full ? `Treinos feitos, esforço de 0 a 10, dor ou dificuldade, cardio e o que ajustar ${w.next}.` : `Meio do ciclo: treinos feitos, se algo incomodou e cardio. O completo vai na semana antes da troca${student.next_change_date ? ` (${fmtBR(student.next_change_date).slice(0, 5)})` : ''}.`}</div>
     </div>
   )
 }
