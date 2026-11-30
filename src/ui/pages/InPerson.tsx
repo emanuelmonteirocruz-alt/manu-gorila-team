@@ -215,6 +215,11 @@ function loadDrafts(id: string): Draft[] {
 function saveDrafts(id: string, d: Draft[]) {
   try { if (d.length) localStorage.setItem(DRAFT_KEY(id), JSON.stringify(d)); else localStorage.removeItem(DRAFT_KEY(id)) } catch { /* sem armazenamento */ }
 }
+/** Rola a tela até um bloco logo depois do React desenhar (evita subir e descer à procura do botão). */
+function scrollSoon(selector: string) {
+  setTimeout(() => document.querySelector(selector)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80)
+}
+
 function setActive(id: string | null) {
   try { if (id) localStorage.setItem(ACTIVE_KEY, id); else localStorage.removeItem(ACTIVE_KEY) } catch { /* sem armazenamento */ }
 }
@@ -393,6 +398,7 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
     }]))
     setManual({ name: '', sets: manual.sets, reps: manual.reps, kg: '', perSide: manual.perSide })
     setManualOpen(false)
+    scrollSoon('.set-card:last-of-type')
   }
 
   /** "+ Série" num exercício já registrado: repete a última série (ajuste em Editar se precisar). */
@@ -482,6 +488,7 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
       sp.setFinalText('')
       setBox('')
       setChanges([])
+      scrollSoon('.manual-entry')
     } finally {
       setBusy(false)
     }
@@ -617,7 +624,7 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
           <div className="card grid">
             <div className="row" style={{ justifyContent: 'space-between' }}>
               <h2 style={{ margin: 0 }}>Confirmar ditado</h2>
-              <button className="btn ok big" disabled={busy || drafts.some((d) => !d.series.length || !d.name.trim())} onClick={() => approve(drafts)}><Check size={16} /> Aprovar bloco inteiro</button>
+              {drafts.length > 1 && <button className="btn ok big" disabled={busy || drafts.some((d) => !d.series.length || !d.name.trim())} onClick={() => approve(drafts)}><Check size={16} /> Salvar todos ({drafts.length})</button>}
             </div>
             {drafts.map((d, di) => {
               const peak = peakOf(d.series)
@@ -679,6 +686,7 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
                       const lastWork = [...d.series].reverse().find((y) => !y.warmup)
                       setSeries([...d.series, lastWork ? { ...lastWork } : { kg: null, repsMin: null, repsMax: null, failure: false, heavy: null }])
                     }}>+ Série</button>
+                    <button className="btn ok" disabled={busy || !d.series.length || !d.name.trim()} onClick={() => approve([d])}><Check size={16} /> Salvar exercício</button>
                     <input className="set-note" aria-label="Observação" value={d.notes} onChange={(e) => upd(d.key, { notes: e.target.value })} placeholder={d.warmup ? 'aquecimento' : 'Observação'} />
                   </div>
                 </div>
