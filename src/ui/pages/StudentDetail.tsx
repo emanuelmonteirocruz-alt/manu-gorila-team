@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { History as HistoryIcon } from 'lucide-react'
+import { ChevronLeft, History as HistoryIcon } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { db, save } from '../../data/db'
@@ -68,7 +68,7 @@ export default function StudentDetail() {
     <>
       <div className="page-head">
         <div>
-          <h1>{student.full_name} <ChangeBadge student={student} /> <PayBadge student={student} /></h1>
+          <h1><button className="btn icon back-btn" aria-label="Voltar" title="Voltar" onClick={() => (window.history.length > 1 ? nav(-1) : nav('/alunos'))}><ChevronLeft size={20} /></button>{student.full_name} <ChangeBadge student={student} /> <PayBadge student={student} /></h1>
           <div className="muted">{online ? `Consultoria Online${student.plan_period ? ` · ${student.plan_period}` : ''}` : `Personal Presencial · ${student.sex === 'F' ? 'Feminino' : 'Masculino'} · Mensal`}</div>
         </div>
       </div>

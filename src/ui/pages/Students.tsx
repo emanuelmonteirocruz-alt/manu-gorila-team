@@ -17,8 +17,10 @@ export default function Students() {
   const students = useStudents()
   const [params0] = useSearchParams()
   const [creating, setCreating] = useState(!!params0.get('novo'))
-  const [params] = useSearchParams()
-  const [filter, setFilter] = useState<'todos' | 'online' | 'presencial' | 'vencer'>((params.get('filtro') as 'vencer') ?? 'todos')
+  const [params, setParams] = useSearchParams()
+  // o filtro fica no endereço: ao voltar do perfil do aluno, a lista reabre com o mesmo filtro
+  const [filter, setFilterS] = useState<'todos' | 'online' | 'presencial' | 'vencer'>((params.get('filtro') as 'vencer') ?? 'todos')
+  const setFilter = (f: 'todos' | 'online' | 'presencial' | 'vencer') => { setFilterS(f); setParams((p) => { const n = new URLSearchParams(p); if (f === 'todos') n.delete('filtro'); else n.set('filtro', f); n.delete('novo'); return n }, { replace: true }) }
   const inactive = useLiveQuery(async () => (await db.students.toArray()).filter((s) => !s._deleted && s.archived).sort((a, b) => a.full_name.localeCompare(b.full_name)), []) ?? []
   const due = students.filter((s) => changeStatus(s))
   const [q, setQ] = useState('')
