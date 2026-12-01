@@ -879,20 +879,13 @@ export function templateD(session: Session, lookup: ProfileLookup, pse: number |
   const list = session.exercises.filter((e) => e.valid_sets > 0).slice(0, o.showEmphasis ? 7 : 10)
   if (!isOnline(o)) {
     // PRESENCIAL: o que o aluno quer ver — a maior série de hoje × a da última vez, com seta quando subiu
-    const top = (e: Session['exercises'][number]) => {
-      const loads = Array.from({ length: e.valid_sets }, (_, i) => e.loads?.[i] ?? e.load_kg ?? null)
-      let bi = -1
-      loads.forEach((k, i) => { if (k != null && (bi < 0 || k > (loads[bi] ?? 0) || (k === loads[bi] && (e.reps[i]?.max ?? 0) > (e.reps[bi]?.max ?? 0)))) bi = i })
-      const r = bi >= 0 ? e.reps[bi] ?? e.reps[e.reps.length - 1] : e.reps[0]
-      const rt = !r ? '' : r.failure ? 'Máx' : r.min === r.max ? `${r.min}` : `${r.min}-${r.max}`
-      const kgv = bi >= 0 ? loads[bi]! : null
-      return kgv != null ? `${rt ? `${rt} × ` : ''}${fmtNum(kgv, Number.isInteger(kgv) ? 0 : 1)} kg${e.per_side ? '/lado' : ''}` : `${e.valid_sets} séries`
-    }
     // 1º registro do aluno: sem "Última vez" (coluna vazia parece dado faltando) — "Hoje" vai para a direita
-    const hasLast = list.some((e) => o.lastTop?.[e.exercise_key])
+    const hasLast = list.some((e) => last[e.exercise_key])
+    // só a maior carga (o "10 × 55 kg" parecia que o treino todo foi assim)
+    const kgTxt = (kg: number, side?: boolean) => `${fmtNum(kg, Number.isInteger(kg) ? 0 : 1)} kg${side ? '/lado' : ''}`
     const cHoje = hasLast ? PAGE.m + W * 0.5 : PAGE.m + W * 0.62, cAnt = PAGE.m + W
     text(d, 'EXERCÍCIO', PAGE.m, y + 8, { size: 6, bold: true, c: C.sub })
-    text(d, 'HOJE', cHoje, y + 8, { size: 6, bold: true, c: C.sub })
+    text(d, 'MAIOR CARGA', cHoje, y + 8, { size: 6, bold: true, c: C.sub })
     if (hasLast) text(d, 'ÚLTIMA VEZ', cAnt, y + 8, { size: 6, bold: true, c: C.sub, align: 'right' })
     y += 14
     for (const e of list) {
@@ -901,7 +894,7 @@ export function templateD(session: Session, lookup: ProfileLookup, pse: number |
       text(d, nm2, PAGE.m, y + 9, { size: 7.5, bold: true })
       text(d, `${e.valid_sets} ${e.valid_sets === 1 ? 'série' : 'séries'}${e.heavy_sets ? ` · ${e.heavy_sets} ${e.heavy_sets === 1 ? 'pesada' : 'pesadas'}` : ''}`, PAGE.m, y + 17, { size: 5.8, c: C.sub })
       const up = last[e.exercise_key] ? peakOf(e) - last[e.exercise_key] : 0
-      const hoje = top(e)
+      const hoje = peakOf(e) > 0 ? kgTxt(peakOf(e), e.per_side) : '—'
       text(d, hoje, cHoje, y + 10, { size: 8, bold: true, c: up > 0 || pr ? C.heavy : C.ink })
       d.setFont('helvetica', 'bold'); d.setFontSize(8)
       const hw = d.getTextWidth(hoje)
@@ -912,7 +905,7 @@ export function templateD(session: Session, lookup: ProfileLookup, pse: number |
         text(d, 'PR', cHoje + hw + (up > 0 ? 20 : 12), y + 9.4, { size: 5.6, bold: true, c: '#ffffff', align: 'center' })
       }
       if (up > 0) text(d, `+${fmtNum(up, Number.isInteger(up) ? 0 : 1)} kg`, cHoje, y + 17.5, { size: 5.8, bold: true, c: C.heavy })
-      if (hasLast) text(d, o.lastTop?.[e.exercise_key] ?? '—', cAnt, y + 10, { size: 7.5, c: C.sub, align: 'right' })
+      if (hasLast) text(d, last[e.exercise_key] ? kgTxt(last[e.exercise_key], e.per_side) : '—', cAnt, y + 10, { size: 7.5, c: C.sub, align: 'right' })
       y += 22
     }
   } else {
