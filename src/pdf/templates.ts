@@ -37,6 +37,8 @@ export interface ReportOptions {
   phase?: Microcycle | null
   /** cardio do período (dia, semana ou mês do relatório): entra no quadro de calorias */
   cardio?: { kcal: number; minutes: number; sessions: number; days: number } | null
+  /** Treino do dia: nº do treino no mês (este incluído), para "8º treino em dezembro" */
+  monthSessions?: number
   /** Treino do dia: séries da última vez desse mesmo treino (para "+2 vs último Treino A") */
   prevSame?: { sets: number; label: string } | null
   /** Treino do dia: maior série da última vez em cada exercício ("10 × 36 kg") */
@@ -241,7 +243,7 @@ function achievementsOf(weeks: WeekPoint[], o: ReportOptions): string[] {
 }
 
 /** Card de gasto: chama + kcal, média por treino e gota + equivalente em gordura. */
-function kcalCard(d: jsPDF, y: number, kcal: number, minutes: number | undefined, realMin: boolean | undefined, sessions = 1) {
+function kcalCard(d: jsPDF, y: number, kcal: number, minutes: number | undefined, realMin: boolean | undefined, sessions = 1, extra?: { value: string; label: string }) {
   card(d, PAGE.m, y, W, 52, C.card)
   const cols = sessions > 1 ? 3 : 2
   const cw = W / cols
@@ -258,7 +260,11 @@ function kcalCard(d: jsPDF, y: number, kcal: number, minutes: number | undefined
     text(d, 'por treino', x + 6, y + 48, { size: 6.5, c: C.sub })
     x += cw
   }
-  if (minutes) {
+  if (extra) {
+    // Treino do dia: no lugar do tempo, recordes do dia ou o nº do treino no mês
+    text(d, extra.value, x + 6, y + 30, { size: 16, bold: true, c: C.heavy })
+    text(d, extra.label, x + 6, y + 41, { size: 6.5, c: C.sub })
+  } else if (minutes) {
     text(d, `${fmtNum(minutes)} min`, x + 6, y + 30, { size: 16, bold: true, c: C.ink })
     text(d, sessions > 1 ? 'de treino no total' : realMin ? 'de treino' : 'de treino', x + 6, y + 41, { size: 6.5, c: C.sub })
     if (sessions === 1 && !realMin) text(d, '(estimado)', x + 6, y + 48, { size: 6.5, c: C.sub })
@@ -366,10 +372,10 @@ function profileSection(d: jsPDF, y: number, a: Aggregate): number {
 }
 
 /** Fecha a página: perfil (se couber) e o card de calorias logo após o conteúdo. */
-function finish(d: jsPDF, y: number, a: Aggregate, sessions: number, withProfile = true) {
+function finish(d: jsPDF, y: number, a: Aggregate, sessions: number, withProfile = true, extra?: { value: string; label: string }) {
   const musclesH = 22 + Math.min(5, trainedGroups(a).length) * 13
   if (withProfile && !VOLUME_ONLY && y + musclesH + 64 + (CARDIO ? 44 : 0) <= BOTTOM) y = profileSection(d, y + 4, a)
-  kcalCard(d, Math.min(y + 6, BOTTOM - (CARDIO ? 96 : 52)), a.kcal, a.minutes, a.realMinutes, sessions)
+  kcalCard(d, Math.min(y + 6, BOTTOM - (CARDIO ? 96 : 52)), a.kcal, a.minutes, a.realMinutes, sessions, extra)
 }
 
 /** Altura ideal das linhas de barras para caber no espaço restante. */
@@ -882,10 +888,12 @@ export function templateD(session: Session, lookup: ProfileLookup, pse: number |
       const kgv = bi >= 0 ? loads[bi]! : null
       return kgv != null ? `${rt ? `${rt} × ` : ''}${fmtNum(kgv, Number.isInteger(kgv) ? 0 : 1)} kg${e.per_side ? '/lado' : ''}` : `${e.valid_sets} séries`
     }
-    const cHoje = PAGE.m + W * 0.5, cAnt = PAGE.m + W
+    // 1º registro do aluno: sem "Última vez" (coluna vazia parece dado faltando) — "Hoje" vai para a direita
+    const hasLast = list.some((e) => o.lastTop?.[e.exercise_key])
+    const cHoje = hasLast ? PAGE.m + W * 0.5 : PAGE.m + W * 0.62, cAnt = PAGE.m + W
     text(d, 'EXERCÍCIO', PAGE.m, y + 8, { size: 6, bold: true, c: C.sub })
     text(d, 'HOJE', cHoje, y + 8, { size: 6, bold: true, c: C.sub })
-    text(d, 'ÚLTIMA VEZ', cAnt, y + 8, { size: 6, bold: true, c: C.sub, align: 'right' })
+    if (hasLast) text(d, 'ÚLTIMA VEZ', cAnt, y + 8, { size: 6, bold: true, c: C.sub, align: 'right' })
     y += 14
     for (const e of list) {
       const pr = prKeys.has(e.exercise_key)
@@ -904,7 +912,7 @@ export function templateD(session: Session, lookup: ProfileLookup, pse: number |
         text(d, 'PR', cHoje + hw + (up > 0 ? 20 : 12), y + 9.4, { size: 5.6, bold: true, c: '#ffffff', align: 'center' })
       }
       if (up > 0) text(d, `+${fmtNum(up, Number.isInteger(up) ? 0 : 1)} kg`, cHoje, y + 17.5, { size: 5.8, bold: true, c: C.heavy })
-      text(d, o.lastTop?.[e.exercise_key] ?? '—', cAnt, y + 10, { size: 7.5, c: C.sub, align: 'right' })
+      if (hasLast) text(d, o.lastTop?.[e.exercise_key] ?? '—', cAnt, y + 10, { size: 7.5, c: C.sub, align: 'right' })
       y += 22
     }
   } else {
@@ -924,7 +932,11 @@ export function templateD(session: Session, lookup: ProfileLookup, pse: number |
   }
   }
   if (o.showEmphasis) y = focusSection(d, y + 4, a, undefined, 4)
-  finish(d, y, a, 1, !o.showEmphasis)
+  const MONTH = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro']
+  const extra = prKeys.size
+    ? { value: String(prKeys.size), label: prKeys.size === 1 ? 'recorde pessoal hoje' : 'recordes pessoais hoje' }
+    : o.monthSessions ? { value: `${o.monthSessions}º`, label: `treino em ${MONTH[Number(session.date.slice(5, 7)) - 1]}` } : undefined
+  finish(d, y, a, 1, !o.showEmphasis, extra)
   signature(d)
   return d
 }

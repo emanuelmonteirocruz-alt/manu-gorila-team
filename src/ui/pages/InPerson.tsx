@@ -516,7 +516,7 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
     setResult({ level: classifySessionLevel(pse, agg, c), alert: divergenceAlert(session.planned_microcycle, pse, c), kcal: agg.kcal, fatGrams: agg.fatGrams })
     // PDF do treino já pronto ao encerrar: o aluno está na sua frente
     const ex = await treinoDoDiaExtras(student, session)
-    const o = { studentName: student.full_name, showName: true, showEmphasis: false, brand: await getBrand(), modality: 'presencial' as const, phase: ex.phase, challenge: ex.challenge, cardio: ex.cardio, prevSame: ex.prevSame, lastTop: ex.lastTop }
+    const o = { studentName: student.full_name, showName: true, showEmphasis: false, brand: await getBrand(), modality: 'presencial' as const, phase: ex.phase, challenge: ex.challenge, cardio: ex.cardio, prevSame: ex.prevSame, lastTop: ex.lastTop, monthSessions: ex.monthSessions }
     const bests = await previousBests(student.id, session)
     const make = () => templateD(session, lookup, pse, o, bests, ex.last)
     setPdf({ doc: make(), make, name: `treino-${student.full_name.split(' ')[0].toLowerCase()}-${session.date}.pdf` })

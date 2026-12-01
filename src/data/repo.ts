@@ -322,9 +322,11 @@ export async function lastLoads(studentId: string, session: Pick<Session, 'id' |
 }
 
 /** Extras do PDF "Treino do Dia" presencial: fase da semana, nível de estímulo e carga da última vez por exercício. */
-export async function treinoDoDiaExtras(student: Student, session: Session): Promise<{ phase: Session['planned_microcycle']; challenge?: { baseSession: number; baseWeek: string; byLabel: Record<string, number> }; last: Record<string, number>; cardio: CardioSummary; prevSame?: { sets: number; label: string } | null; lastTop?: Record<string, string> }> {
+export async function treinoDoDiaExtras(student: Student, session: Session): Promise<{ phase: Session['planned_microcycle']; challenge?: { baseSession: number; baseWeek: string; byLabel: Record<string, number> }; last: Record<string, number>; cardio: CardioSummary; prevSame?: { sets: number; label: string } | null; lastTop?: Record<string, string>; monthSessions: number }> {
   const cardio = await cardioSummary(student.id, session.date, session.date)
-  if (student.modality === 'online') return { phase: null, last: {}, cardio }
+  // quantos treinos no mês até este (este incluído): "8º treino em dezembro"
+  const monthSessions = (await studentSessions(student)).filter((x) => x.date.slice(0, 7) === session.date.slice(0, 7) && (x.date < session.date || (x.date === session.date && x.created_at <= session.created_at) || x.id === session.id)).length || 1
+  if (student.modality === 'online') return { phase: null, last: {}, cardio, monthSessions }
   const ctx = await getWeekContext(student.id, weekStart(session.date))
   const { challengeBase } = await import('./reportData')
   const ll = await lastLoads(student.id, session)
@@ -339,6 +341,7 @@ export async function treinoDoDiaExtras(student: Student, session: Session): Pro
       return prev ? { sets: prev.exercises.reduce((a, e) => a + e.valid_sets, 0), label: session.label } : null
     })(),
     lastTop: Object.fromEntries(Object.entries(ll).map(([k, v]) => [k, topSetText(v.exercise.loads ?? v.sets.map((x) => x.kg), v.exercise.reps, v.perSide)])),
+    monthSessions,
   }
 }
 
