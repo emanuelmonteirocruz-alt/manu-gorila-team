@@ -546,3 +546,5 @@ a.cardio-row { color: inherit; text-decoration: none; }
   .set-card { scroll-margin-bottom: 96px; }
   .set-card > .row:last-child { padding-right: 132px; } /* o botão flutuante "Gravar" não cobre o Salvar exercício */
 }
+
+.m-item .m-paid { justify-self: start; margin-top: 6px; }

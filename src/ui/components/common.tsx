@@ -173,7 +173,7 @@ export function StudentForm({ initial, onSaved, onDeleted, withAnamnese }: { ini
                 {s.due_date < toISODate(new Date()) ? `Venceu em ${fmtBR(s.due_date)}` : `Próximo vencimento: ${fmtBR(s.due_date)}`}
               </span>
             : <span className="muted" style={{ fontWeight: 400 }}>O próximo vencimento é calculado: mesmo dia, no mês seguinte.</span>}
-          {onDeleted && s.due_date && canMarkPaid(s) && (
+          {onDeleted && canMarkPaid(s) && (
             <button type="button" className="btn sm" style={{ justifySelf: 'start' }} onClick={async () => {
               const upd = await registerPayment(latest.current)
               setS(upd)

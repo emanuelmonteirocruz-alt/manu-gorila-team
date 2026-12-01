@@ -73,6 +73,7 @@ export default function Students() {
               {s.modality === 'online' && s.next_change_date && <span>Troca {fmtBR(s.next_change_date)}</span>}
               {s.plan_value ? <span>R$ {s.plan_value.toFixed(2).replace('.', ',')}</span> : null}
             </div>
+            {showPaid(s) && <button className="btn sm m-paid" onClick={(e) => { e.preventDefault(); e.stopPropagation(); void registerPayment(s) }}><Check size={14} /> Pagou</button>}
           </Link>
         ))}
         {!shown.length && <div className="muted">Nenhum aluno neste filtro.</div>}
