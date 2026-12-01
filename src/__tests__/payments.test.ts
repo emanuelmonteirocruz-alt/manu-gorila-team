@@ -19,3 +19,11 @@ test('vencimento no mês sem baixa = a receber; vencido = atrasado', () => {
 test('aluno sem nenhum registro de pagamento segue o status Em dia', () => {
   expect(closingRow(st({ due_date: '2026-12-15' }), [], '2026-11', '2026-11-30')).toMatchObject({ state: 'em_dia', received: 200 })
 })
+
+import { dualPrimary, muscleShares } from '../engine/exerciseSeed'
+test('paralelas contam inteiras em peito e tríceps; no banco, só tríceps', () => {
+  expect(dualPrimary('Paralelas para peito', 'Peito')).toEqual(['Peito', 'Tríceps'])
+  expect(dualPrimary('Paralelas', 'Tríceps')).toEqual(['Peito', 'Tríceps'])
+  expect(dualPrimary('Tríceps banco', 'Tríceps')).toEqual(['Tríceps'])
+  expect(muscleShares('Paralelas para peito', 'Peito')).toEqual([{ group: 'Peito', share: 1 }, { group: 'Tríceps', share: 1 }])
+})

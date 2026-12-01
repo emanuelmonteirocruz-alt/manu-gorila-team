@@ -5,7 +5,7 @@
 import type {
   DailyCheckin, DietPhase, ExerciseProfile, Microcycle, RepRange, Session, SessionExercise, SessionRating, WeekContext,
 } from '../domain/types'
-import { muscleShares } from './exerciseSeed'
+import { dualPrimary, muscleShares } from './exerciseSeed'
 
 export const KCAL_PER_KG_FAT = 7700
 
@@ -189,7 +189,7 @@ export function aggregateSessions(sessions: Session[], lookup: ProfileLookup, ra
       a.lowRepSets += ch.lowRep
       a.advancedSets += ch.advanced
       const pg = p?.muscle_group ?? 'Indefinido'
-      a.primaryGroups![pg] = (a.primaryGroups![pg] ?? 0) + ex.valid_sets
+      for (const g of dualPrimary(`${ex.display_name} ${p?.name ?? ''}`, pg)) a.primaryGroups![g] = (a.primaryGroups![g] ?? 0) + ex.valid_sets
       // séries fracionadas: o músculo principal conta inteiro, os auxiliares contam uma fração
       for (const { group: g, share } of muscleShares(`${ex.display_name} ${p?.name ?? ''}`, p?.muscle_group ?? 'Indefinido')) {
         a.byGroup[g] ??= { valid: 0, heavy: 0 }

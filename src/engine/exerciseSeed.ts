@@ -153,11 +153,19 @@ const SECONDARY: [RegExp, string[], { group: string; share: number }[], RegExp?]
   // elevação pélvica: sem posterior (Plotkin 2023)
   // empurrar: o trabalho é do músculo principal; auxiliares com peso baixo (senão parece que só treinou tríceps)
   [/(supino|flexao bra|push up|\bapoio\b)/, ['Peito'], [{ group: 'Tríceps', share: 0.25 }, { group: 'Ombro', share: 0.1 }]],
-  [/(paralela|mergulho)/, ['Tríceps'], [{ group: 'Peito', share: 0.25 }]],
+  // paralelas: peito e tríceps trabalham por igual (decisão do Emanuel) — exceto no banco e no abdominal
+  [/(paralela|mergulho|dips)/, ['Tríceps', 'Peito'], [{ group: 'Peito', share: 1 }, { group: 'Tríceps', share: 1 }], /banco|bench|joelho|infra|capitao/],
   [/(desenvolv|militar|arnold|landmine)/, ['Ombro'], [{ group: 'Tríceps', share: 0.25 }]],
   // remada/puxada: costas trabalha muito mais que bíceps (no máximo 30%)
   [/(remada|puxada|pulley|barra fixa|pull up|chin|serrote)/, ['Costas'], [{ group: 'Bíceps', share: 0.3 }]],
 ]
+
+/** Exercícios com DOIS músculos principais (contam inteiros nos dois, também em "Músculos do dia"). */
+export function dualPrimary(name: string, primary: string): string[] {
+  const k = normalizeKey(name)
+  if (/(paralela|mergulho|dips)/.test(k) && !/banco|bench|joelho|infra|capitao/.test(k) && (primary === 'Peito' || primary === 'Tríceps')) return ['Peito', 'Tríceps']
+  return [primary]
+}
 
 /** Distribuição de uma série entre músculos: principal = 1, auxiliares = fração (sem repetir o principal). */
 export function muscleShares(name: string, primary: string): { group: string; share: number }[] {
