@@ -1,6 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { waLink, waNumber } from '../../domain/whatsapp'
-import { Play, UserRound, Check, ChevronLeft, Link2, PencilLine, Circle, CircleDot, Download, Droplet, Flame, Mic, Send, Square, X } from 'lucide-react'
+import { Play, UserRound, Check, ChevronLeft, Link2, PencilLine, Circle, CircleDot, Download, Droplet, Flame, Mic, Square, X, FileText, Image as ImageIcon } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { db, nowISO, save, uid } from '../../data/db'
@@ -15,7 +15,7 @@ import { isHeavy } from '../../engine/prescription'
 import { parseSpoken, type SpokenEntry, type SpokenSet } from '../../voice/spokenParser'
 import { autocorrect, type Correction } from '../../voice/autocorrect'
 import { getBrand } from '../../data/brand'
-import { sharePdf, templateD } from '../../pdf/templates'
+import { imageOf, shareImage, sharePdf, templateD } from '../../pdf/templates'
 import { drawPreview } from '../../pdf/charts'
 import { saveFile } from '../../artifact/claude'
 import type { jsPDF } from 'jspdf'
@@ -519,6 +519,7 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
     const o = { studentName: student.full_name, showName: true, showEmphasis: false, brand: await getBrand(), modality: 'presencial' as const, phase: ex.phase, challenge: ex.challenge, cardio: ex.cardio, prevSame: ex.prevSame, lastTop: ex.lastTop, monthSessions: ex.monthSessions }
     const bests = await previousBests(student.id, session)
     const make = () => templateD(session, lookup, pse, o, bests, ex.last)
+    void imageOf(make)
     setPdf({ doc: make(), make, name: `treino-${student.full_name.split(' ')[0].toLowerCase()}-${session.date}.pdf` })
   }
 
@@ -541,10 +542,11 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
           <>
             <div className="row stack-sm">
               {/* compartilha na hora (sem espera), senão o celular bloqueia a janela de envio */}
-              <button className="btn primary big" onClick={() => sharePdf(pdf.doc, pdf.name)}><Send size={16} strokeWidth={1.8} /> Enviar PDF pelo WhatsApp</button>
+              <button className="btn primary big" onClick={() => shareImage(pdf.make, pdf.name)}><ImageIcon size={16} strokeWidth={1.8} /> Enviar imagem</button>
+              <button className="btn sm" onClick={() => sharePdf(pdf.doc, pdf.name)}><FileText size={14} strokeWidth={1.8} /> PDF</button>
               {wa && <a className="btn big" href={wa} target="_blank" rel="noreferrer">Abrir conversa com {student.full_name.split(' ')[0]}</a>}
             </div>
-            <div className="muted">No celular abre a janela de compartilhar: escolha o WhatsApp e o contato do aluno. No computador o PDF é baixado{wa ? ' e você anexa na conversa' : ''}.</div>
+            <div className="muted">No celular abre a janela de compartilhar: escolha o WhatsApp e o contato do aluno. No computador a imagem é baixada{wa ? ' e você anexa na conversa' : ''}.</div>
             <canvas ref={pdfCanvas} className="pdf-preview" aria-label="Prévia do PDF do treino" />
           </>
         ) : <div className="muted">Gerando o PDF do treino…</div>}

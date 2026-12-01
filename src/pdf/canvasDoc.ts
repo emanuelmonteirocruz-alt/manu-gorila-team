@@ -8,6 +8,8 @@ type RGB = [number, number, number]
 const GAP = 14 // espaço entre páginas na prévia
 /** Páginas usadas pelo último documento desenhado (para a prévia dimensionar o canvas). */
 export let lastPageCount = 1
+/** Imagens (logo, assinatura) ainda carregando no canvas: a imagem para enviar espera por elas. */
+export const pendingImages: Promise<void>[] = []
 type Style = 'F' | 'S' | 'FD' | 'DF' | undefined
 
 export class CanvasDoc {
@@ -88,12 +90,16 @@ export class CanvasDoc {
   addImage(src: string, _fmt: string, x: number, y: number, w: number, h: number) {
     const img = new Image()
     const oy = this.oy
-    img.onload = () => {
-      this.ctx.save()
-      this.ctx.setTransform(this.scale, 0, 0, this.scale, 0, oy * this.scale)
-      this.ctx.drawImage(img, x, y, w, h)
-      this.ctx.restore()
-    }
+    pendingImages.push(new Promise<void>((done) => {
+      img.onload = () => {
+        this.ctx.save()
+        this.ctx.setTransform(this.scale, 0, 0, this.scale, 0, oy * this.scale)
+        this.ctx.drawImage(img, x, y, w, h)
+        this.ctx.restore()
+        done()
+      }
+      img.onerror = () => done()
+    }))
     img.src = src
   }
   output(): Blob { throw new Error('Prévia em canvas não gera arquivo') }

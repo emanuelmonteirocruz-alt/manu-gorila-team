@@ -10,7 +10,7 @@ import { DIET_LABEL, type Microcycle, type Session, type WeekContext } from '../
 import { aggregateSessions, challengeLevel, fmtBR, fmtNum, type Aggregate, type ProfileLookup, type WeekVerdict } from '../engine/metrics'
 import {
   C, PAGE, applyBrand, badgeRow, card, chartSeal, deltaPill, fill, header, iconFlame, iconTrend, legend, lineSeries,
-  muscleRanking, newDoc, ring, seal, sectionTitle, setSealName, signature, SIG_H, text, type MuscleRow, type PdfBrand,
+  muscleRanking, newDoc, renderImage, ring, seal, sectionTitle, setSealName, signature, SIG_H, text, type MuscleRow, type PdfBrand,
 } from './charts'
 
 export interface WeekPoint {
@@ -1019,6 +1019,31 @@ export function templateE(weekStartDate: string, items: WeekSession[], cur: Aggr
 
 // ---------------- saída ----------------
 /** Compartilha via Web Share (abre o WhatsApp no tablet/celular) ou salva o arquivo. */
+const imgCache = new WeakMap<() => unknown, Promise<Blob>>()
+/** Imagem do relatório (feita uma vez por relatório; chamar ao montar a prévia deixa o envio instantâneo). */
+export function imageOf(make: () => unknown): Promise<Blob> {
+  let p = imgCache.get(make)
+  if (!p) { p = renderImage(make); imgCache.set(make, p) }
+  return p
+}
+
+/** Envia o relatório como imagem (WhatsApp mostra na conversa, sem abrir arquivo). No computador, baixa o PNG. */
+export async function shareImage(make: () => unknown, filename: string) {
+  const name = filename.replace(/\.pdf$/i, '') + '.png'
+  const blob = await imageOf(make)
+  const file = new File([blob], name, { type: 'image/png' })
+  const nav = navigator as Navigator & { canShare?: (data: ShareData) => boolean }
+  if (nav.canShare?.({ files: [file] })) {
+    try {
+      await nav.share({ files: [file] })
+      return
+    } catch {
+      /* cancelado ou bloqueado — salva o arquivo */
+    }
+  }
+  await saveFile(name, blob)
+}
+
 export async function sharePdf(d: jsPDF, filename: string) {
   const blob = d.output('blob')
   const file = new File([blob], filename, { type: 'application/pdf' })

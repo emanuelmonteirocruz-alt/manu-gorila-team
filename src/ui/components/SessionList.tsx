@@ -1,16 +1,15 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { waLink, waNumber } from '../../domain/whatsapp'
-import { ChevronDown, ChevronRight, Download, FileText, Pencil, Send, Trash2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, FileText, Pencil, Trash2, Image as ImageIcon } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { jsPDF } from 'jspdf'
 import { db } from '../../data/db'
 import { getBrand } from '../../data/brand'
 import { deleteSession, previousBests, treinoDoDiaExtras, profileLookup, studentSessions } from '../../data/repo'
 import { ConfirmButton } from './common'
-import { saveFile } from '../../artifact/claude'
 import { challengeBase } from '../../data/reportData'
 import { drawPreview } from '../../pdf/charts'
-import { sharePdf, templateD } from '../../pdf/templates'
+import { imageOf, shareImage, sharePdf, templateD } from '../../pdf/templates'
 import type { Session, Student } from '../../domain/types'
 import { fmtBR } from '../../engine/metrics'
 import { SOURCE_LABEL } from '../format'
@@ -90,7 +89,7 @@ function SessionDetail({ student, session, pse }: { student: Student; session: S
       const ex = await treinoDoDiaExtras(student, session)
       const o2 = student.modality === 'online' ? { ...o, cardio: ex.cardio, monthSessions: ex.monthSessions } : { ...o, monthSessions: ex.monthSessions, phase: ex.phase, challenge: ex.challenge, cardio: ex.cardio, prevSame: ex.prevSame, lastTop: ex.lastTop }
       const make = () => templateD(session, lookup, pse, o2, bests, ex.last)
-      if (alive) setPdf({ doc: make(), make, name: `treino-${student.full_name.split(' ')[0].toLowerCase()}-${session.date}.pdf` })
+      if (alive) { void imageOf(make); setPdf({ doc: make(), make, name: `treino-${student.full_name.split(' ')[0].toLowerCase()}-${session.date}.pdf` }) }
     })()
     return () => { alive = false }
   }, [student, session, pse, cardioKey])
@@ -102,8 +101,8 @@ function SessionDetail({ student, session, pse }: { student: Student; session: S
   return (
     <div className="session-body grid">
       <div className="row stack-sm">
-        <button className="btn primary" disabled={!pdf} onClick={() => pdf && sharePdf(pdf.doc, pdf.name)}><Send size={16} strokeWidth={1.8} /> Enviar PDF pelo WhatsApp</button>
-        <button className="btn" disabled={!pdf} onClick={() => pdf && saveFile(pdf.name, pdf.doc.output('blob'))}><Download size={16} strokeWidth={1.8} /> Baixar PDF</button>
+        <button className="btn primary" disabled={!pdf} onClick={() => pdf && shareImage(pdf.make, pdf.name)}><ImageIcon size={16} strokeWidth={1.8} /> Enviar imagem</button>
+        <button className="btn sm" disabled={!pdf} onClick={() => pdf && sharePdf(pdf.doc, pdf.name)}><FileText size={14} strokeWidth={1.8} /> PDF</button>
         <button className="btn" disabled={!pdf} onClick={() => setPreview((v) => !v)}><FileText size={16} strokeWidth={1.8} /> {preview ? 'Esconder gráfico' : 'Ver gráfico'}</button>
         {wa && <a className="btn" href={wa} target="_blank" rel="noreferrer">Abrir conversa</a>}
       </div>

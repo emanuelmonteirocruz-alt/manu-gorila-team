@@ -1,6 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { waLink } from '../../domain/whatsapp'
-import { BookOpen, ClipboardCopy, Download, History as HistoryIcon, Save, Send } from 'lucide-react'
+import { BookOpen, ClipboardCopy, Download, History as HistoryIcon, Save, Send, Image as ImageIcon } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { db, getKV, setKV } from '../../data/db'
@@ -12,7 +12,7 @@ import { nextChangeAfter } from '../../domain/plan'
 import { effortMessage, itemPoints, techniquesOf, TECHNIQUES, ZONE_LABEL, zoneOf } from '../../engine/effortGuide'
 import { getBrand, type Brand } from '../../data/brand'
 import { drawPreview } from '../../pdf/charts'
-import { sharePdf, templateA, templateE } from '../../pdf/templates'
+import { imageOf, shareImage, sharePdf, templateA, templateE } from '../../pdf/templates'
 import type { jsPDF } from 'jspdf'
 import { buildWeek, buildWeeksCompare, challengeBase, listWeeks, suggestWeekFor } from '../../data/reportData'
 import { addDays, fmtBR, toISODate, weekStart } from '../../engine/metrics'
@@ -70,7 +70,7 @@ export default function ImportWhatsApp() {
   const graph = useMemo(() => graphSrc && { ...graphSrc, make: () => graphSrc.make(graphSrc.first && adapt) }, [graphSrc, adapt])
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   useEffect(() => {
-    if (graph && canvasRef.current) drawPreview(canvasRef.current, graph.make)
+    if (graph && canvasRef.current) { drawPreview(canvasRef.current, graph.make); void imageOf(graph.make) }
   }, [graph])
   const parsed = useMemo(() => {
     if (!readText) return []
@@ -268,7 +268,8 @@ export default function ImportWhatsApp() {
             )}
             <canvas ref={canvasRef} className="pdf-preview" aria-label="Comparação semanal" />
             <div className="row">
-              <button className="btn ok" onClick={() => sharePdf(graph.make(), graph.name)}><Download size={16} strokeWidth={1.8} /> Enviar / baixar PDF</button>
+              <button className="btn ok" onClick={() => shareImage(graph.make, graph.name)}><ImageIcon size={16} strokeWidth={1.8} /> Enviar imagem</button>
+              <button className="btn sm" onClick={() => sharePdf(graph.make(), graph.name)}><Download size={14} strokeWidth={1.8} /> PDF</button>
               {imported && student && <>
                 <Link className="btn" to={`/relatorios?aluno=${student.id}&tpl=W&semana2=${imported.wk}`}>Escolher outras semanas</Link>
                 <Link className="btn" to={`/historico?aluno=${student.id}`}><HistoryIcon size={16} strokeWidth={1.8} /> Ver no histórico</Link>

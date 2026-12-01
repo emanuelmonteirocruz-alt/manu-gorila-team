@@ -1,6 +1,6 @@
 import { topSetText } from '../format'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { ChevronDown, ChevronRight, FileText } from 'lucide-react'
+import { ChevronDown, ChevronRight, FileText, Image as ImageIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { db, softDelete } from '../../data/db'
@@ -9,7 +9,7 @@ import { previousBests, treinoDoDiaExtras, profileLookup } from '../../data/repo
 import type { Session, SessionExercise } from '../../domain/types'
 import { addDays, aggregateSessions, fmtBR, fmtNum, tonnage, toISODate } from '../../engine/metrics'
 import { isHeavy } from '../../engine/prescription'
-import { sharePdf, templateD } from '../../pdf/templates'
+import { shareImage, sharePdf, templateD } from '../../pdf/templates'
 import { ConfirmButton, StudentSelect, useStudents } from '../components/common'
 import { WeeklyTable } from '../components/WeeklyTable'
 
@@ -116,13 +116,18 @@ function HistoryRow({ s, agg, pse, showStudent, student, open, onToggle, hideKg,
             {s.exercises.map((e) => <ExerciseLine key={e.id} e={e} />)}
             {!s.exercises.length && <div className="muted">Treino sem exercícios registrados.</div>}
             <div className="row">
-              <button className="btn" onClick={async () => {
-                const st = await db.students.get(s.student_id)
-                const lookup = await profileLookup()
-                const ex = st ? await treinoDoDiaExtras(st, s) : { phase: null, challenge: undefined, last: {}, cardio: null, prevSame: null, lastTop: {}, monthSessions: undefined }
-                const d = templateD(s, lookup, pse, { studentName: st?.full_name, showName: true, showEmphasis: false, brand: await getBrand(), modality: st?.modality, phase: ex.phase, challenge: ex.challenge, cardio: ex.cardio, prevSame: ex.prevSame, lastTop: ex.lastTop, monthSessions: ex.monthSessions }, await previousBests(s.student_id, s), ex.last)
-                await sharePdf(d, `treino-${(st?.full_name ?? 'aluno').split(' ')[0].toLowerCase()}-${s.date}.pdf`)
-              }}><FileText size={16} strokeWidth={1.8} /> PDF do treino</button>
+              {([true, false] as const).map((asImage) => (
+                <button key={String(asImage)} className={asImage ? 'btn primary' : 'btn sm'} onClick={async () => {
+                  const st = await db.students.get(s.student_id)
+                  const lookup = await profileLookup()
+                  const ex = st ? await treinoDoDiaExtras(st, s) : { phase: null, challenge: undefined, last: {}, cardio: null, prevSame: null, lastTop: {}, monthSessions: undefined }
+                  const o = { studentName: st?.full_name, showName: true, showEmphasis: false, brand: await getBrand(), modality: st?.modality, phase: ex.phase, challenge: ex.challenge, cardio: ex.cardio, prevSame: ex.prevSame, lastTop: ex.lastTop, monthSessions: ex.monthSessions }
+                  const bests = await previousBests(s.student_id, s)
+                  const make = () => templateD(s, lookup, pse, o, bests, ex.last)
+                  const name = `treino-${(st?.full_name ?? 'aluno').split(' ')[0].toLowerCase()}-${s.date}.pdf`
+                  await (asImage ? shareImage(make, name) : sharePdf(make(), name))
+                }}>{asImage ? <><ImageIcon size={16} strokeWidth={1.8} /> Imagem do treino</> : <><FileText size={14} strokeWidth={1.8} /> PDF</>}</button>
+              ))}
               <ConfirmButton label="Excluir treino" confirmLabel="Confirmar exclusão do treino" onConfirm={() => softDelete(db.sessions, s.id)} />
             </div>
           </div>

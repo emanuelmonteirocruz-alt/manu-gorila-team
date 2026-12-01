@@ -4,7 +4,7 @@
  */
 import { SIGNATURE_PNG, SIGNATURE_RATIO } from './signature'
 import { jsPDF } from 'jspdf'
-import { CanvasDoc, lastPageCount } from './canvasDoc'
+import { CanvasDoc, lastPageCount, pendingImages } from './canvasDoc'
 
 /** faixa da assinatura do treinador no fim da página (somada à altura, para não apertar o conteúdo) */
 export const SIG_H = 58
@@ -61,9 +61,10 @@ function mix(a: string, b: string, t: number): string {
 
 let canvasTarget: HTMLCanvasElement | null = null
 let previewPages = 1
+let previewScale = 2
 
 export function newDoc(): jsPDF {
-  if (canvasTarget) return new CanvasDoc(canvasTarget, PAGE.w, PAGE.h, 2, previewPages) as unknown as jsPDF
+  if (canvasTarget) return new CanvasDoc(canvasTarget, PAGE.w, PAGE.h, previewScale, previewPages) as unknown as jsPDF
   return new jsPDF({ unit: 'pt', format: [PAGE.w, PAGE.h], orientation: 'portrait', compress: true })
 }
 
@@ -81,6 +82,16 @@ export function drawPreview(canvas: HTMLCanvasElement, build: () => unknown) {
     canvasTarget = null
     previewPages = 1
   }
+}
+
+/** Desenha o relatório como IMAGEM (PNG em alta resolução) para mandar no WhatsApp sem abrir PDF. */
+export async function renderImage(build: () => unknown, scale = 3): Promise<Blob> {
+  const canvas = document.createElement('canvas')
+  pendingImages.length = 0
+  previewScale = scale
+  try { drawPreview(canvas, build) } finally { previewScale = 2 }
+  await Promise.all(pendingImages.splice(0))
+  return new Promise((ok, fail) => canvas.toBlob((b) => (b ? ok(b) : fail(new Error('imagem'))), 'image/png'))
 }
 
 const hex = (h: string): [number, number, number] => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) as [number, number, number]

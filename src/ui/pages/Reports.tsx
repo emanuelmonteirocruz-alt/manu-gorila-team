@@ -5,7 +5,7 @@ import { db } from '../../data/db'
 import { getBrand } from '../../data/brand'
 import { cardioSummary, previousBests, treinoDoDiaExtras, keyLifts, profileLookup, studentSessions, weekPoints, weeksBetween } from '../../data/repo'
 import { addDays, fmtBR, toISODate, weekStart } from '../../engine/metrics'
-import { sharePdf, templateA, templateC, templateD, templateE, templateL } from '../../pdf/templates'
+import { imageOf, shareImage, sharePdf, templateA, templateC, templateD, templateE, templateL } from '../../pdf/templates'
 import { plannedCount, buildBeforeAfter, buildLoadProgress, challengeBase, buildWeek, buildWeeksCompare, listWeeks, monthRange, prevMonth, weekLabel } from '../../data/reportData'
 import { drawPreview } from '../../pdf/charts'
 import { useLiveQuery } from 'dexie-react-hooks'
@@ -65,7 +65,7 @@ export default function Reports() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   // prévia desenhada em canvas (PDF em iframe fica em branco no visualizador e no Chrome Android)
   useEffect(() => {
-    if (doc && canvasRef.current) drawPreview(canvasRef.current, doc.draw)
+    if (doc && canvasRef.current) { drawPreview(canvasRef.current, doc.draw); void imageOf(doc.draw) }
   }, [doc])
 
   async function buildReport() {
@@ -204,7 +204,8 @@ export default function Reports() {
           <label className="row"><input type="checkbox" checked={showEmphasis} onChange={(e) => setShowEmphasis(e.target.checked)} /> Especificar musculatura com mais intensidade e volume</label>
           <div className="row">
             <button className="btn primary big" disabled={!studentId || (tpl === 'L' && !isPresencial) || (tpl === 'W' && (!before || !after || before === after))} onClick={buildReport}>Gerar prévia</button>
-            <button className="btn ok big" disabled={!doc} onClick={() => doc && sharePdf(doc.d, doc.name)}>Enviar / baixar PDF</button>
+            <button className="btn ok big" disabled={!doc} onClick={() => doc && shareImage(doc.draw, doc.name)}>Enviar imagem</button>
+            <button className="btn sm" disabled={!doc} onClick={() => doc && sharePdf(doc.d, doc.name)}>PDF</button>
           </div>
         </div>
         <div className="card" style={{ minHeight: 600 }}>
