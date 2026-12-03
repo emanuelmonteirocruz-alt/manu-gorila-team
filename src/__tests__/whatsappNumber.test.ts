@@ -59,7 +59,8 @@ test('primeiro check-in do aluno novo tem perguntas de ajuste, uma vez só', () 
 import { canMarkPaid, paidUpdate } from '../domain/plan'
 test('botão Pagou aparece até 7 dias antes do vencimento e mantém o dia', () => {
   expect(canMarkPaid({ due_date: '2026-12-01', payment_status: 'em_dia' }, '2026-11-30')).toBe(true)
-  expect(canMarkPaid({ due_date: '2026-12-20', payment_status: 'em_dia' }, '2026-11-30')).toBe(false)
+  expect(canMarkPaid({ due_date: '2026-12-20', payment_status: 'em_dia' }, '2026-11-30')).toBe(true)
+  expect(canMarkPaid({ due_date: '2026-12-30', payment_status: 'em_dia' }, '2026-11-30')).toBe(false) // acabou de pagar
   expect(canMarkPaid({ due_date: '2026-12-20', payment_status: 'pendente' }, '2026-11-30')).toBe(true)
   expect(paidUpdate({ due_date: '2026-12-01', due_day: 1 }, '2026-11-30').due_date).toBe('2027-01-01')
 })

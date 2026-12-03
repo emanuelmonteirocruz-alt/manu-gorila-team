@@ -13,6 +13,11 @@ import { ChangeBadge, ConfirmButton, StudentForm, useStudents } from '../compone
 /** "Pagou" aparece a partir de 7 dias antes do vencimento (ou se pendente/atrasado) — quem já pagou o mês não tem o botão. */
 const showPaid = (s: Student) => canMarkPaid(s)
 
+/** "Pagou" discreto, ao lado do status de pagamento: dá baixa e joga o vencimento para o mês seguinte. */
+function PaidChip({ s }: { s: Student }) {
+  return <button type="button" className="paid-chip" title="Pagou: vencimento vai para o mês seguinte e o status fica Em dia" onClick={(e) => { e.preventDefault(); e.stopPropagation(); void registerPayment(s) }}><Check size={12} /> pagou</button>
+}
+
 export default function Students() {
   const students = useStudents()
   const [params0] = useSearchParams()
@@ -66,7 +71,7 @@ export default function Students() {
       <div className="m-list only-mobile">
         {shown.map((s) => (
           <Link key={s.id} className={`m-item ${s.payment_status === 'atrasado' ? 'is-late' : ''}`} to={`/alunos/${s.id}`}>
-            <div className="m-top"><span>{s.full_name} <ChangeBadge student={s} /></span><span className={`tag ${s.payment_status === 'em_dia' ? 'regenerativa' : s.payment_status === 'atrasado' ? 'pay-late' : 'warn'}`}>{s.payment_status === 'atrasado' ? 'Atrasado' : s.payment_status.replace('_', ' ')}</span></div>
+            <div className="m-top"><span>{s.full_name} <ChangeBadge student={s} /></span><span className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>{showPaid(s) && <PaidChip s={s} />}<span className={`tag ${s.payment_status === 'em_dia' ? 'regenerativa' : s.payment_status === 'atrasado' ? 'pay-late' : 'warn'}`}>{s.payment_status === 'atrasado' ? 'Atrasado' : s.payment_status.replace('_', ' ')}</span></span></div>
             <div className="m-sub">
               <span>{s.modality === 'online' ? 'Consultoria' : 'Presencial'}{s.modality === 'online' ? (s.plan_period ? ` · ${PERIOD_LABEL[s.plan_period]}` : '') : s.weekly_frequency ? ` · ${s.weekly_frequency}x/sem` : ''}</span>
               {(s.due_date || s.due_day) && <span>Venc. {s.due_date ? fmtBR(s.due_date) : `dia ${s.due_day}`}</span>}
@@ -90,9 +95,8 @@ export default function Students() {
                 <td>{s.modality === 'online' ? (s.next_change_date ? fmtBR(s.next_change_date) : '—') : ''}</td>
                 <td>{s.plan_value ? `R$ ${s.plan_value.toFixed(2).replace(".", ",")}` : '—'}</td>
                 <td>{s.modality === 'presencial' ? (s.hourly_rate ? `R$ ${s.hourly_rate.toFixed(2).replace(".", ",")}` : '—') : ''}</td>
-                <td><span className={`tag ${s.payment_status === 'em_dia' ? 'regenerativa' : s.payment_status === 'atrasado' ? 'pay-late' : 'warn'}`}>{s.payment_status === 'atrasado' ? 'Atrasado' : s.payment_status.replace('_', ' ')}</span></td>
+                <td onClick={(e) => e.stopPropagation()} style={{ whiteSpace: 'nowrap' }}><span className={`tag ${s.payment_status === 'em_dia' ? 'regenerativa' : s.payment_status === 'atrasado' ? 'pay-late' : 'warn'}`}>{s.payment_status === 'atrasado' ? 'Atrasado' : s.payment_status.replace('_', ' ')}</span>{showPaid(s) && <PaidChip s={s} />}</td>
                 <td onClick={(e) => e.stopPropagation()} style={{ whiteSpace: 'nowrap' }}>
-                  {showPaid(s) && <button className="btn sm" style={{ marginRight: 6 }} title="Vencimento vai para o mês seguinte e o status fica Em dia" onClick={() => void registerPayment(s)}><Check size={14} /> Pagou</button>}
                   <ConfirmButton label={<Trash2 size={16} strokeWidth={1.8} />} confirmLabel="Deseja realmente excluir este aluno?" className="btn danger trash-btn" onConfirm={() => deleteStudent(s.id)} />
                 </td>
               </tr>

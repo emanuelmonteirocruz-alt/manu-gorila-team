@@ -73,9 +73,11 @@ export function paidUpdate(s: Pick<Student, 'due_date' | 'due_day'>, today = toI
 }
 
 /** Botão "Pagou": status pendente/atrasado, ou vencimento a até 7 dias (pagamento adiantado também dá baixa). */
-export function canMarkPaid(s: Pick<Student, 'due_date' | 'payment_status'>, today = toISODate(new Date()), daysBefore = 7): boolean {
+export function canMarkPaid(s: Pick<Student, 'due_date' | 'payment_status'>, today = toISODate(new Date()), daysBefore = 25): boolean {
+  // "Pagou" em quase todo o mês (o aluno pode pagar assim que recebe a cobrança). Só some nos dias logo
+  // depois de dar baixa (vencimento a mais de 25 dias), para não empurrar o mês duas vezes por engano.
   if (s.payment_status !== 'em_dia') return true
-  if (!s.due_date) return false
+  if (!s.due_date) return true
   return s.due_date <= addDays(today, daysBefore)
 }
 
