@@ -1,8 +1,6 @@
 <!doctype html>
 <html lang="pt-BR">
   <head>
-    <link rel="preload" as="image" href="/splash-portrait.webp" media="(orientation: portrait)" />
-    <link rel="preload" as="image" href="/splash-landscape.webp" media="(orientation: landscape)" />
     <meta charset="UTF-8" />
     <link rel="icon" type="image/png" href="/favicon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -20,17 +18,6 @@
     <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" /></noscript>
   </head>
   <body>
-    <!-- abertura em tela cheia: a cena do gorila (versão em pé para celular, deitada para tablet/PC); toque para pular -->
-    <div id="splash" style="position:fixed;inset:0;z-index:9999;background:#000;transition:opacity .45s ease">
-      <picture>
-        <source media="(orientation: portrait)" srcset="/splash-portrait.webp" />
-        <img src="/splash-landscape.webp" alt="" fetchpriority="high" decoding="async" style="width:100%;height:100%;object-fit:cover;object-position:50% 45%;display:block" />
-      </picture>
-    </div>
-    <script>
-      // gorila só ao abrir o app: ao atualizar a página (ou o app se atualizar sozinho) a abertura não aparece de novo
-      try { if (sessionStorage.getItem('mgt_splash')) document.getElementById('splash').remove(); else sessionStorage.setItem('mgt_splash', '1') } catch (e) { /* sem armazenamento: mostra normalmente */ }
-    </script>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
