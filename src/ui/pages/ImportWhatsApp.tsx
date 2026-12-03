@@ -4,7 +4,7 @@ import { BookOpen, ClipboardCopy, Download, History as HistoryIcon, Save, Send }
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { db, getKV, setKV } from '../../data/db'
-import { anamneseTemplateText, cardioSummary, cycleDow, getAnamnese, importWhatsApp, resetTimeline, saveStudent, studentCycle, whatsappInWeeks } from '../../data/repo'
+import { anamneseTemplateText, cardioSummary, cycleDow, getAnamnese, importWhatsApp, saveStudent, studentCycle, whatsappInWeeks } from '../../data/repo'
 import { parseTemplate } from '../../consultoria/anamneseTemplate'
 import { buildTriage } from '../../consultoria/triage'
 import { exerciseAlert } from '../../consultoria/generator'
@@ -18,7 +18,7 @@ import { buildWeek, buildWeeksCompare, challengeBase, listWeeks, suggestWeekFor 
 import { addDays, fmtBR, toISODate, weekStart } from '../../engine/metrics'
 import { SendByTraining } from '../components/NextCycle'
 import { hasWhatsAppHeaders, parsePlainTrainings, parseWhatsAppTrainings, regroupByDate } from '../../parser/whatsapp'
-import { ConfirmButton, StudentSelect } from '../components/common'
+import { StudentSelect } from '../components/common'
 import { ConsultancyBar } from '../components/ConsultancyBar'
 
 const PLACEHOLDER = `Cole aqui as mensagens do WhatsApp (pode colar várias semanas de uma vez):
@@ -155,7 +155,7 @@ export default function ImportWhatsApp() {
   return (
     <>
       <div className="page-head">
-        <div><h1>Consultoria Online — colar do WhatsApp</h1><div className="muted">1 · selecione o aluno → 2 · cole e leia os treinos → 3 · confira a semana e salve (a comparação com a semana anterior sai na hora)</div></div>
+        <div><h1>Colar treino do WhatsApp</h1><div className="muted">Aluno → colar → conferir e salvar</div></div>
       </div>
       <section className="step card grid">
         <div className="step-head"><span className="step-n">1</span>Selecionar aluno</div>
@@ -166,11 +166,6 @@ export default function ImportWhatsApp() {
           </label>
         </div>
         {student && <ConsultancyBar student={student} showPaste={false} />}
-        {student && (
-          <div className="row">
-            <ConfirmButton label="Novo Aluno (Zerar Base)" confirmLabel="Confirmar: começar a linha do tempo do zero" onConfirm={async () => { await resetTimeline(student); setMsg('Base zerada: os próximos treinos salvos começam uma linha do tempo nova.') }} />
-          </div>
-        )}
       </section>
 
       <section className="step card grid">
@@ -180,7 +175,7 @@ export default function ImportWhatsApp() {
           <button className="btn primary big" disabled={!raw.trim()} onClick={() => { setReadText(raw); setBlockWeek({}); setSkip({}); setMsg(null) }}><BookOpen size={16} strokeWidth={1.8} /> Ler Treinos</button>
           {readText && raw !== readText && <span className="muted">O texto mudou — toque em Ler Treinos de novo.</span>}
         </div>
-        <div className="muted">Retroativo: no WhatsApp, toque e segure a 1ª mensagem do treino, toque nas outras (pode pegar várias semanas) e em <b>Copiar</b>. Assim vem a data de cada mensagem e o app separa as semanas sozinho. Mensagem copiada sozinha vem sem data: aí você escolhe a semana no passo 3.</div>
+<details className="more-opts"><summary>Várias semanas de uma vez</summary><div className="muted">No WhatsApp, segure a 1ª mensagem, toque nas outras e em <b>Copiar</b>: vem a data de cada mensagem e o app separa as semanas. Mensagem sozinha vem sem data: escolha a semana no passo 3.</div></details>
         {readText && !total && !blocks.length && <div className="alert warn">Nenhum treino reconhecido no texto colado. Confira se há séries (ex.: 4x10, 3x8 a 12, 15/12/10).</div>}
       </section>
 

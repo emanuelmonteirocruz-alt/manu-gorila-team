@@ -26,7 +26,7 @@ function Check1({ ok, label }: { ok: boolean; label: string }) {
 }
 
 /** RESUMO da consultoria: situação do aluno numa olhada e o próximo passo. */
-export function ConsultSummary({ student }: { student: Student; goAluno?: () => void }) {
+export function ConsultSummary({ student, bare = false }: { student: Student; goAluno?: () => void; bare?: boolean }) {
   const weeks = useLiveQuery(() => listWeeks(student), [student.id]) ?? []
   const tplText = useLiveQuery(anamneseTemplateText, []) ?? ''
   const anam = useLiveQuery(() => getAnamnese(student.id), [student.id])
@@ -47,7 +47,7 @@ export function ConsultSummary({ student }: { student: Student; goAluno?: () => 
   const days = student.next_change_date ? Math.round((new Date(student.next_change_date + 'T12:00:00').getTime() - new Date(toISODate(new Date()) + 'T12:00:00').getTime()) / 86400000) : null
 
   return (
-    <div className="card grid summary-card">
+    <div className={bare ? 'grid summary-card' : 'card grid summary-card'}>
       <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
         <span><b>Próxima troca:</b> {student.next_change_date ? `${fmtBR(student.next_change_date).slice(0, 5)}${days != null ? ` (${days < 0 ? `${-days} dias atrasada` : days === 0 ? 'hoje' : `em ${days} ${days === 1 ? 'dia' : 'dias'}`})` : ''}` : 'não definida'}</span>
         {st && <span className={`tag ${st.level === 'proximo' ? 'warn' : 'danger'}`}>{st.label}</span>}
@@ -67,7 +67,7 @@ export function ConsultSummary({ student }: { student: Student; goAluno?: () => 
 export function PasteWeekButton({ student, big = true }: { student: Student; big?: boolean }) {
   const pasted = usePastedWeeks()[student.id]
   const { next } = consultState(student, pasted)
-  return <Link className={`btn primary ${big ? 'big' : ''}`} to={`/consultoria?aluno=${student.id}&semana=${next}`}><MessageSquare size={16} strokeWidth={1.8} /> Colar treino do WhatsApp (semana de {fmtBR(next).slice(0, 5)})</Link>
+  return <Link className={`btn primary ${big ? 'big' : ''}`} to={`/consultoria?aluno=${student.id}&semana=${next}`}><MessageSquare size={16} strokeWidth={1.8} /> Colar semana de {fmtBR(next).slice(0, 5)}</Link>
 }
 
 /** TREINOS da consultoria: uma linha por semana, com enviar por mensagem, copiar para outros alunos e PDF. */
@@ -75,7 +75,7 @@ export function WeeksPanel({ student }: { student: Student }) {
   const weeks = useLiveQuery(() => listWeeks(student, true), [student.id]) ?? []
   const [open, setOpen] = useState<string | null>(null)
   const [panel, setPanel] = useState<'send' | 'copy' | null>(null)
-  if (!weeks.length) return <div className="grid"><div className="row stack-sm"><PasteWeekButton student={student} /></div><div className="card muted">Nenhum treino cadastrado ainda. Cole o treino do WhatsApp acima ou gere em Montar.</div></div>
+  if (!weeks.length) return <div className="grid"><div className="row stack-sm"><PasteWeekButton student={student} /></div><div className="card muted">Nenhum treino ainda. Cole acima ou gere em Montar.</div></div>
   return (
     <div className="grid">
       <div className="row stack-sm"><PasteWeekButton student={student} /></div>
@@ -97,11 +97,11 @@ export function WeeksPanel({ student }: { student: Student }) {
             {isOpen && (
               <>
                 <div className="week-actions">
-                  <button className={`btn sm ${panel === 'send' ? 'primary' : ''}`} onClick={() => setPanel(panel === 'send' ? null : 'send')}><Send size={15} strokeWidth={1.8} /> Enviar por mensagem</button>
-                  <button className={`btn sm ${panel === 'copy' ? 'primary' : ''}`} onClick={() => setPanel(panel === 'copy' ? null : 'copy')}><Copy size={15} strokeWidth={1.8} /> Copiar para outros alunos</button>
-                  <Link className="btn sm" to={`/relatorios?aluno=${student.id}&tpl=E&semana=${w.wk}`}><FileText size={15} strokeWidth={1.8} /> PDF da semana</Link>
-                  <Link className="btn sm" to={`/consultoria?aluno=${student.id}&semana=${w.wk}`} title="Cole o treino atualizado: substitui os treinos desta semana"><RefreshCw size={15} strokeWidth={1.8} /> Substituir semana</Link>
-                  <ConfirmButton className="btn sm danger" label={<><Trash2 size={15} strokeWidth={1.8} /> Excluir semana</>} confirmLabel={`Excluir os treinos da semana de ${fmtBR(w.wk).slice(0, 5)}? Toque de novo`} onConfirm={async () => {
+                  <button className={`btn sm ${panel === 'send' ? 'primary' : ''}`} onClick={() => setPanel(panel === 'send' ? null : 'send')}><Send size={15} strokeWidth={1.8} /> Enviar</button>
+                  <button className={`btn sm ${panel === 'copy' ? 'primary' : ''}`} onClick={() => setPanel(panel === 'copy' ? null : 'copy')}><Copy size={15} strokeWidth={1.8} /> Copiar para alunos</button>
+                  <Link className="btn sm" to={`/relatorios?aluno=${student.id}&tpl=E&semana=${w.wk}`}><FileText size={15} strokeWidth={1.8} /> PDF</Link>
+                  <Link className="btn sm" to={`/consultoria?aluno=${student.id}&semana=${w.wk}`} title="Cole o treino atualizado: substitui os treinos desta semana"><RefreshCw size={15} strokeWidth={1.8} /> Substituir</Link>
+                  <ConfirmButton className="btn sm danger icon-only" label={<Trash2 size={15} strokeWidth={1.8} aria-label="Excluir semana" />} confirmLabel={`Excluir os treinos da semana de ${fmtBR(w.wk).slice(0, 5)}? Toque de novo`} onConfirm={async () => {
                     for (const x of await studentSessions(student, w.wk, addDays(w.wk, 6), { withSkipped: true })) await deleteSession(x.id)
                   }} />
                   <label className="skip-toggle" title="Fica fora das comparações, do volume e dos PDFs">

@@ -1,10 +1,10 @@
-import { Bell, ChartLine, MessageSquare, Search, Sparkles, Trash2, UserRound, X } from 'lucide-react'
+import { Bell, ChartLine, MessageSquare, Search, Sparkles, UserRound, X } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { changeStatus, PERIOD_LABEL } from '../../domain/plan'
 import { fmtBR } from '../../engine/metrics'
-import { deleteStudent } from '../../data/repo'
-import { ChangeBadge, ConfirmButton, PayBadge, useStudents } from '../components/common'
+import { ChangeBadge, PayBadge, useStudents } from '../components/common'
+import { cycleLabel } from '../../domain/cycle'
 import { consultState, usePastedWeeks, WeekStrip } from '../components/ConsultancyBar'
 
 /** Aba Consultoria: todos os alunos online, com as semanas enviadas, a próxima a colar e atalhos. */
@@ -29,7 +29,7 @@ export default function Consultancy() {
         <div><h1>Consultoria Online</h1><div className="muted">{students.length} {students.length === 1 ? 'aluno' : 'alunos'} · {pending.length ? `${pending.length} para enviar` : 'todos em dia'}</div></div>
         <div className="row">
           <button className={`chip sm ${onlyDue ? 'on' : ''}`} onClick={() => setOnlyDue((v) => !v)}><Bell size={14} /> Para enviar ({pending.length})</button>
-          <Link className="btn" to="/alunos?novo=online">+ Novo aluno</Link>
+          <Link className="btn" to="/consultoria"><MessageSquare size={15} strokeWidth={1.8} /> Colar WhatsApp</Link>
         </div>
       </div>
       <label className="search-box" style={{ marginBottom: 12 }}>
@@ -46,9 +46,9 @@ export default function Consultancy() {
             </div>
             <div className="consult-blocks">
               <div className="consult-block">
-                <small>Treino · {s.plan_period ? PERIOD_LABEL[s.plan_period] : 'plano não definido'}</small>
-                <div>Último enviado: <b>{c.last ? `semana de ${fmtBR(c.last).slice(0, 5)}` : 'nenhum ainda'}</b></div>
-                <div>Próximo: <b>{s.next_change_date ? `até ${fmtBR(s.next_change_date).slice(0, 5)}` : 'sem data'}</b>{st ? <span className={st.level === 'vencido' ? 'late-txt' : 'muted'}> ({st.label})</span> : null}</div>
+                <small>Treino · {s.plan_period ? PERIOD_LABEL[s.plan_period] : 'plano não definido'}{c.dow != null && c.dow !== 1 ? ` · ${cycleLabel(c.dow).toLowerCase()}` : ''}</small>
+                <div>Último: <b>{c.last ? `semana de ${fmtBR(c.last).slice(0, 5)}` : 'nenhum ainda'}</b></div>
+                <div>Troca: <b>{s.next_change_date ? fmtBR(s.next_change_date).slice(0, 5) : 'sem data'}</b>{st ? <span className={st.level === 'vencido' ? 'late-txt' : 'muted'}> ({st.label})</span> : null}</div>
               </div>
               <div className="consult-block">
                 <small>Pagamento</small>
@@ -63,8 +63,7 @@ export default function Consultancy() {
             <div className="tile-actions">
               <Link className="btn sm" to={`/relatorios?aluno=${s.id}&tpl=W`} title="Semana anterior × semana nova"><ChartLine size={15} strokeWidth={1.8} /> Comparar</Link>
               <Link className="btn sm" to={`/alunos/${s.id}?aba=copiloto`}><Sparkles size={15} strokeWidth={1.8} /> Próximo ciclo</Link>
-              <Link className="btn sm" to={`/alunos/${s.id}`}><UserRound size={15} strokeWidth={1.8} /> Ficha</Link>
-              <ConfirmButton label={<Trash2 size={16} strokeWidth={1.8} />} confirmLabel="Excluir este aluno?" className="btn danger trash-btn" onConfirm={() => deleteStudent(s.id)} />
+              <Link className="btn sm" to={`/alunos/${s.id}?aba=resumo#ficha`}><UserRound size={15} strokeWidth={1.8} /> Ficha</Link>
             </div>
           </div>
         ))}

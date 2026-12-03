@@ -9,6 +9,7 @@ import { InstallApp } from '../components/InstallApp'
 import { Emblem } from '../components/Emblem'
 import SETUP_SQL from '../../../supabase/setup_completo.sql?raw'
 import { DEFAULT_BRAND, getBrand, imageToLogo, isOfficialLogo, saveBrand } from '../../data/brand'
+import { getTheme, PALETTES, paletteOf, setTheme, type Theme } from '../palette'
 import { cloudConfig, configProblem, currentTrainer, envConfigured, getSupabase, resetSupabaseClient, requestSync, signOut, syncNow } from '../../data/sync'
 import { saveTrainerProfile } from '../../engine/classifier'
 import { MUSCLE_GROUPS, type ExerciseProfile } from '../../domain/types'
@@ -66,7 +67,7 @@ export default function Settings() {
 
   return (
     <>
-      <div className="page-head"><div><h1>Configurações</h1><div className="muted">Nuvem (Supabase), perfil do treinador e caches</div></div></div>
+      <div className="page-head"><div><h1>Configurações</h1><div className="muted">Nuvem, marca e cores</div></div></div>
       <div className="grid cols-2"><BrandSection /><InstallApp /></div>
       <WritingGuide />
       <AnamneseTemplateEditor />
@@ -162,6 +163,19 @@ function CacheRow({ p, link }: { p: ExerciseProfile; link?: string }) {
   )
 }
 
+/** Claro, escuro ou automático (segue o aparelho). Fica só neste aparelho. */
+function ThemePick() {
+  const [t, setT] = useState<Theme>(getTheme)
+  return (
+    <div className="row" role="radiogroup" aria-label="Tema">
+      <span className="muted">Tema</span>
+      {([['auto', 'Automático'], ['light', 'Claro'], ['dark', 'Escuro']] as [Theme, string][]).map(([v, l]) => (
+        <button key={v} type="button" role="radio" aria-checked={t === v} className={`chip sm ${t === v ? 'on' : ''}`} onClick={() => { setTheme(v); setT(v) }}>{l}</button>
+      ))}
+    </div>
+  )
+}
+
 function BrandSection() {
   const brand = useLiveQuery(getBrand, [])
   const [err, setErr] = useState<string | null>(null)
@@ -189,15 +203,31 @@ function BrandSection() {
             <input id="brand-name" defaultValue={brand.name} placeholder="Manu Team" onBlur={(e) => saveBrand({ name: e.target.value.trim() || DEFAULT_BRAND.name })} />
           </label>
           <div className="row">
-            <label className="f">Cor principal<input id="brand-primary" type="color" value={brand.primary} onChange={(e) => saveBrand({ primary: e.target.value })} /></label>
-            <label className="f">Cor de destaque<input id="brand-accent" type="color" value={brand.accent} onChange={(e) => saveBrand({ accent: e.target.value })} /></label>
             {!isOfficialLogo(brand) && <button className="btn" onClick={() => saveBrand({ logo: null })}>Restaurar logo oficial</button>}
-            <button className="btn" onClick={() => saveBrand({ primary: DEFAULT_BRAND.primary, accent: DEFAULT_BRAND.accent })}>Cores padrão</button>
           </div>
         </div>
       </div>
+      <div className="grid" style={{ gap: 8 }}>
+        <b>Cores do app e dos PDFs</b>
+        <div className="palette-pick">
+          {PALETTES.map((p) => (
+            <button key={p.id} type="button" className={`palette-opt ${paletteOf(brand.accent)?.id === p.id ? 'on' : ''}`} onClick={() => saveBrand({ primary: p.primary, accent: p.accent })}>
+              <span className="sw">{p.swatches.map((c) => <i key={c} style={{ background: c }} />)}</span>
+              <b>{p.name}</b><small>{p.hint}</small>
+            </button>
+          ))}
+        </div>
+        <details className="more-opts">
+          <summary>Cor personalizada</summary>
+          <div className="row">
+            <label className="f">Cor principal<input id="brand-primary" type="color" value={brand.primary} onChange={(e) => saveBrand({ primary: e.target.value })} /></label>
+            <label className="f">Cor de destaque<input id="brand-accent" type="color" value={brand.accent} onChange={(e) => saveBrand({ accent: e.target.value })} /></label>
+          </div>
+        </details>
+        <ThemePick />
+      </div>
       {err && <div className="alert danger">{err}</div>}
-      <div className="muted">A logo oficial Manu Team já vem embutida no app. Toque nela para trocar; ela aparece no menu, no topo dos PDFs e dentro de cada gráfico.</div>
+      <div className="muted">Toque na logo para trocar (menu, topo dos PDFs e gráficos).</div>
     </div>
   )
 }

@@ -56,7 +56,7 @@ export default function History() {
   return (
     <>
       <div className="page-head">
-        <div><h1>Histórico de treinos</h1><div className="muted">Todos os treinos registrados, com séries, intensidade e (no presencial) cargas e tonelagem</div></div>
+        <div><h1>Histórico</h1><div className="muted">Todos os treinos registrados</div></div>
       </div>
       <div className="card grid cols-3" style={{ marginBottom: 14 }}>
         <StudentSelect value={studentId} onChange={setStudentId} placeholder="Todos os alunos" />

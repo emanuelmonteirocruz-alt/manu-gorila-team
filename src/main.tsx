@@ -6,6 +6,7 @@ import './index.css'
 import App from './App.tsx'
 import { requestPersistentStorage } from './data/storageGuard'
 import { ensureExerciseLibrary } from './data/db'
+import { applyTheme } from './ui/palette'
 
 const ARTIFACT = import.meta.env.MODE === 'artifact'
 if (!ARTIFACT) registerSW({
@@ -19,6 +20,7 @@ if (!ARTIFACT) registerSW({
   },
 })
 // guarda os dados do aparelho de forma permanente (o navegador não apaga para liberar espaço)
+applyTheme() // tema escolhido neste aparelho (claro/escuro/automático) antes de desenhar
 void requestPersistentStorage()
 void ensureExerciseLibrary()
 const Router = ARTIFACT ? MemoryRouter : BrowserRouter

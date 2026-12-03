@@ -2,9 +2,9 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { Bell, Check, ChevronRight, MessageSquare } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { db } from '../../data/db'
-import { saveStudent, setManualChange } from '../../data/repo'
+import { saveStudent, setManualChange, setStudentCycle } from '../../data/repo'
 import { PERIOD_LABEL, PERIOD_WEEKS, changeStatus, currentPasteWeek, nextWeekToPaste, recentWeeks, suggestNextChange, type PlanPeriod } from '../../domain/plan'
-import { resolveCycleDow, rememberCycleDow } from '../../domain/cycle'
+import { cycleLabel, cycleStart, resolveCycleDow, rememberCycleDow } from '../../domain/cycle'
 import type { Student } from '../../domain/types'
 import { fmtBR, toISODate, weekStart } from '../../engine/metrics'
 
@@ -74,29 +74,29 @@ const addWeeks = (wk: string, n: number) => {
  * Barra de contexto da consultoria: periodicidade (troca rápida), semanas enviadas, próxima troca
  * e o atalho principal "Colar semana de dd/mm" (abre o colar já com o aluno e a semana).
  */
-export function ConsultancyBar({ student, showPaste = true, hideName = false }: { student: Student; showPaste?: boolean; hideName?: boolean }) {
+export function ConsultancyBar({ student, showPaste = true, hideName = false, bare = false }: { student: Student; showPaste?: boolean; hideName?: boolean; bare?: boolean }) {
   const st = changeStatus(student)
   const pastedAll = usePastedWeeks()
   const pasted = pastedAll[student.id]
   const { next, span } = consultState(student, pasted)
   const upd = (patch: Partial<Student>) => saveStudent({ ...student, ...patch })
   return (
-    <div className={`card grid consult-bar ${st ? `alert-${st.level}` : ''}`}>
-      <div className="grid" style={{ gap: 8 }}>
-        {!hideName && <div className="row" style={{ justifyContent: 'space-between' }}>
+    <div className={bare ? 'grid' : `card grid consult-bar ${st ? `alert-${st.level}` : ''}`}>
+      {!hideName && <div className="grid" style={{ gap: 8 }}>
+        <div className="row" style={{ justifyContent: 'space-between' }}>
           <div style={{ minWidth: 0 }}>
             <b style={{ fontSize: 17 }}>{student.full_name}</b>
             <div className="muted">Consultoria Online{student.phone ? ` · ${student.phone}` : ''}</div>
           </div>
           {st && <span className={`tag ${st.level === 'proximo' ? 'warn' : 'danger'}`}><Bell size={12} /> {st.label}</span>}
-        </div>}
+        </div>
         <div className="chips">
           {(Object.keys(PERIOD_LABEL) as PlanPeriod[]).map((p) => (
             <button key={p} type="button" className={`chip sm ${student.plan_period === p ? 'on' : ''}`}
               onClick={() => upd({ plan_period: p, next_change_date: student.next_change_date ?? suggestNextChange(p) })}>{PERIOD_LABEL[p]}</button>
           ))}
         </div>
-      </div>
+      </div>}
 
       <WeekStrip pasted={pasted} next={next} span={span} />
 
@@ -107,8 +107,12 @@ export function ConsultancyBar({ student, showPaste = true, hideName = false }: 
       )}
 
       <div className="consult-facts">
-        <div><span className="muted">Valor</span><b>{student.plan_value ? `R$ ${student.plan_value.toFixed(2).replace('.', ',')}` : '—'}</b></div>
-        <div><span className="muted">Vencimento</span><b>{student.due_date ? fmtBR(student.due_date) : student.due_day ? `dia ${student.due_day}` : '—'}</b></div>
+        <label className="f"><span>Ciclo</span>
+          <select id="consult-cycle" value={pasted?.dow ?? ''} onChange={(e) => e.target.value !== '' && setStudentCycle(student.id, cycleStart(toISODate(new Date()), Number(e.target.value)))}>
+            {pasted?.dow == null && <option value="">Começa no 1º treino colado</option>}
+            {[1, 2, 3, 4, 5, 6, 0].map((d) => <option key={d} value={d}>{cycleLabel(d)}</option>)}
+          </select>
+        </label>
         <label className="f"><span>Próxima troca de treino</span>
           <input id="consult-change" type="date" value={student.next_change_date ?? ''} onChange={(e) => setManualChange(student, e.target.value || null)} />
         </label>

@@ -84,7 +84,7 @@ export function MissingStudents({ students }: { students: Student[] }) {
   }).sort((a, b) => b.days - a.days)
   if (!list.length) return null
   return (
-    <div className="card" style={{ marginBottom: 14 }}>
+    <div className="card">
       <div className="card-head"><h2><UserX size={16} strokeWidth={1.8} /> Alunos sumidos</h2><span className="tag warn">{list.length}</span></div>
       <div className="list-compact">
         {list.map(({ s, l, days, key }) => {

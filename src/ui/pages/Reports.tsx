@@ -133,7 +133,7 @@ export default function Reports() {
   return (
     <>
       <div className="page-head">
-        <div><h1>Relatórios em PDF vetorial</h1><div className="muted">Formato celular 9:16, modo limpo para acompanhar seu áudio no WhatsApp</div></div>
+        <div><h1>Relatórios</h1><div className="muted">PDF no formato do celular</div></div>
       </div>
       <div className="grid cols-2">
         <div className="card grid" style={{ alignContent: 'start' }}>
