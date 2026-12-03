@@ -2,14 +2,14 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { Check, ChevronDown, ChevronRight, Copy, FileText, MessageSquare, Play, RefreshCw, Send, Trash2, TrendingUp, X } from 'lucide-react'
 import { Fragment, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { anamneseTemplateText, deleteSession, getAnamnese, lastLoads, latestNutrition, setWeekSkipped, studentSessions } from '../../data/repo'
+import { anamneseTemplateText, cycleDow, deleteSession, getAnamnese, lastLoads, latestNutrition, setManualChange, setWeekSkipped, studentSessions } from '../../data/repo'
 import { listWeeks, weekLabel } from '../../data/reportData'
 import { usePastedWeeks, consultState } from './ConsultancyBar'
 import { parseTemplate } from '../../consultoria/anamneseTemplate'
 import { TRAINER_NOTES_KEY, buildTriage } from '../../consultoria/triage'
 import { levelFor } from '../../consultoria/levels'
 import { sessionsToWhatsApp } from '../../consultoria/generator'
-import { changeStatus, PERIOD_WEEKS } from '../../domain/plan'
+import { changeStatus, nextChangeAfter, PERIOD_WEEKS } from '../../domain/plan'
 import type { Student } from '../../domain/types'
 import { addDays, fmtBR, fmtNum, toISODate } from '../../engine/metrics'
 import { SessionList } from './SessionList'
@@ -108,6 +108,9 @@ export function WeeksPanel({ student }: { student: Student }) {
                     <input type="checkbox" checked={!!w.skipped} onChange={(e) => setWeekSkipped(student.id, w.wk, e.target.checked)} /> não executou
                   </label>
                 </div>
+                {i === 0 && !w.skipped && w.wk <= toISODate(new Date()) && (
+                  <ConfirmButton className="link-btn repeat-link" label="repetir por mais uma semana" confirmLabel="Toque de novo: o mesmo treino vale mais 7 dias (troca +7)" onConfirm={() => repeatOneMoreWeek(student, w.wk)} />
+                )}
                 {panel === 'send' && <WeekSend student={student} week={w.wk} />}
                 {panel === 'copy' && <CopyWeek student={student} fixedWeek={w.wk} embedded />}
                 <SessionList student={student} from={w.wk} to={addDays(w.wk, 6)} bare limit={20} withSkipped />
@@ -134,6 +137,16 @@ async function repeatWeek(student: Student, from: string, to: string) {
     const now = new Date().toISOString()
     await save(db.sessions, { ...x, id: crypto.randomUUID(), date: addDays(x.date, shift), created_at: now, updated_at: now, _deleted: 0, exercises: x.exercises.map((e) => ({ ...e, id: crypto.randomUUID() })) })
   }
+}
+
+/**
+ * O aluno fica mais um ciclo no mesmo treino (manual): o treino do ciclo `wk` se repete no ciclo seguinte
+ * e a troca anda +7 dias a partir da troca desse ciclo.
+ */
+async function repeatOneMoreWeek(student: Student, wk: string) {
+  const fresh = (await db.students.get(student.id)) ?? student
+  const base = fresh.next_change_date && fresh.next_change_date >= wk ? fresh.next_change_date : nextChangeAfter(fresh.plan_period ?? 'semanal', wk, await cycleDow(fresh))
+  await setManualChange(fresh, addDays(base, 7))
 }
 
 function WeekSend({ student, week }: { student: Student; week: string }) {

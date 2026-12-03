@@ -18,11 +18,10 @@ export function parseISODate(s: string): Date {
   const [y, m, d] = s.split('-').map(Number)
   return new Date(y, m - 1, d)
 }
-/** Segunda-feira da semana da data. */
-export function weekStart(date: string): string {
+/** Início da semana da data: segunda-feira (padrão) ou o dia do ciclo do aluno (`dow`: 0 domingo … 6 sábado). */
+export function weekStart(date: string, dow = 1): string {
   const d = parseISODate(date)
-  const dow = (d.getDay() + 6) % 7
-  d.setDate(d.getDate() - dow)
+  d.setDate(d.getDate() - ((d.getDay() - dow + 7) % 7))
   return toISODate(d)
 }
 export function addDays(date: string, n: number): string {

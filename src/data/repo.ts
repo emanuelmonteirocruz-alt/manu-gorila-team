@@ -12,6 +12,7 @@ import type { ParsedWeek } from '../parser/whatsapp'
 import type { KeyLift, WeekPoint } from '../pdf/templates'
 import { normalizeKey } from '../engine/exerciseSeed'
 import { titleCase, topSetText } from '../ui/format'
+import { rememberCycleDow, resolveCycleDow } from '../domain/cycle'
 
 export function newStudent(partial: Partial<Student> = {}): Student {
   return {
@@ -66,7 +67,35 @@ export async function registerPayment(s: Student, today = toISODate(new Date()))
   return upd
 }
 
-/** Semanas (segundas) marcadas como "não executou": ficam fora de comparações, volume e PDFs. */
+/**
+ * Dia da semana em que começa o ciclo do aluno da consultoria (0 domingo … 6 sábado): o da ficha ou o do
+ * 1º treino colado. null = ainda sem treino colado. Presencial: sempre segunda.
+ */
+export async function studentCycle(student: Pick<Student, 'id' | 'modality'>): Promise<number | null> {
+  if (student.modality !== 'online') return 1
+  const pasted = (await db.sessions.where('student_id').equals(student.id).toArray()).filter((x) => !x._deleted && x.source === 'whatsapp').map((x) => x.date)
+  const keys = (await db.followups.where('student_id').equals(student.id).toArray()).filter((f) => !f._deleted && f.key.startsWith('ciclo:'))
+  const dow = resolveCycleDow(pasted, keys)
+  rememberCycleDow(student.id, dow)
+  return dow
+}
+
+/** Ciclo do aluno para agrupar semanas (sem ciclo ainda: segunda). */
+export async function cycleDow(student: Pick<Student, 'id' | 'modality'>): Promise<number> {
+  return (await studentCycle(student)) ?? 1
+}
+
+/** Muda o dia do ciclo na ficha (a data escolhida passa a ser um início de ciclo). Os treinos já colados ficam nas datas deles. */
+export async function setStudentCycle(studentId: string, date: string) {
+  for (const f of await db.followups.where('student_id').equals(studentId).toArray()) if (!f._deleted && f.key.startsWith('ciclo:') && f.key !== `ciclo:${date}`) await softDelete(db.followups, f.id)
+  const key = `ciclo:${date}`
+  const id = await stableId(`${studentId}:${key}`)
+  const has = await db.followups.get(id)
+  await save(db.followups, { id, student_id: studentId, key, created_at: has?.created_at ?? nowISO(), updated_at: nowISO(), _deleted: 0 })
+  rememberCycleDow(studentId, new Date(date + 'T12:00:00').getDay())
+}
+
+/** Semanas (inícios do ciclo) marcadas como "não executou": ficam fora de comparações, volume e PDFs. */
 export async function skippedWeeks(studentId: string): Promise<Set<string>> {
   const rows = await db.followups.where('student_id').equals(studentId).toArray()
   return new Set(rows.filter((f) => !f._deleted && f.key.startsWith('skip:')).map((f) => f.key.slice(5)))
@@ -88,9 +117,10 @@ export async function setWeekSkipped(studentId: string, week: string, on: boolea
 export async function studentSessions(student: Student, from?: string, to?: string, opts: { withSkipped?: boolean } = {}): Promise<Session[]> {
   let list = await db.sessions.where('student_id').equals(student.id).toArray()
   list = list.filter((s) => !s._deleted)
+  const dow = await cycleDow(student)
   if (!opts.withSkipped) {
     const skip = await skippedWeeks(student.id)
-    if (skip.size) list = list.filter((s) => !skip.has(weekStart(s.date)))
+    if (skip.size) list = list.filter((s) => !skip.has(weekStart(s.date, dow)))
   }
   if (student.timeline_reset_at) list = list.filter((s) => s.created_at >= student.timeline_reset_at!)
   if (from) list = list.filter((s) => s.date >= from)
@@ -138,7 +168,8 @@ export async function weekPoints(student: Student, weeks: string[], executedTota
     const ids = new Set(all.map((x) => x.id))
     const extra = all.filter((x) => x.id.includes('#exec'))
     for (const w of weeks) perWeek.set(w, perWeek.get(w)!.filter((x) => ids.has(x.id)))
-    for (const x of extra) { const w = weekStart(x.date); perWeek.set(w, [...(perWeek.get(w) ?? []), x]) }
+    const dow = await cycleDow(student)
+    for (const x of extra) { const w = weekStart(x.date, dow); perWeek.set(w, [...(perWeek.get(w) ?? []), x]) }
   }
   // a fase de cada semana é sempre contra a semana imediatamente anterior a ela no calendário
   // (assim 23/11 tem a mesma fase em qualquer comparação ou PDF)
@@ -163,15 +194,15 @@ export async function weekPoints(student: Student, weeks: string[], executedTota
   return out
 }
 
-export function lastNWeeks(n: number, ref: Date | string = new Date()): string[] {
+export function lastNWeeks(n: number, ref: Date | string = new Date(), dow = 1): string[] {
   // data local (toISOString usa UTC e podia pular de semana perto da meia-noite)
-  const cur = weekStart(typeof ref === 'string' ? ref : toISODate(ref))
+  const cur = weekStart(typeof ref === 'string' ? ref : toISODate(ref), dow)
   return Array.from({ length: n }, (_, i) => addDays(cur, -7 * (n - 1 - i)))
 }
 
-export function weeksBetween(from: string, to: string): string[] {
+export function weeksBetween(from: string, to: string, dow = 1): string[] {
   const out: string[] = []
-  for (let w = weekStart(from); w <= to; w = addDays(w, 7)) out.push(w)
+  for (let w = weekStart(from, dow); w <= to; w = addDays(w, 7)) out.push(w)
   return out
 }
 
@@ -204,6 +235,8 @@ export async function whatsappInWeeks(student: Student, weeks: string[]): Promis
 
 export async function importWhatsApp(student: Student, weeks: ParsedWeek[], replace = false): Promise<number> {
   let n = 0
+  // 1º treino colado do aluno: o dia dele vira o início do ciclo (fica gravado; corrigir ou apagar semanas não muda a contagem)
+  if (student.modality === 'online' && weeks.length && (await studentCycle(student)) == null) await setStudentCycle(student.id, [...weeks].sort((a, b) => a.week.localeCompare(b.week))[0].week)
   if (replace) for (const old of await whatsappInWeeks(student, weeks.map((w) => w.week))) await softDelete(db.sessions, old.id)
   for (const w of weeks) {
     for (const t of w.trainings) {
@@ -286,12 +319,12 @@ export async function copyWeekTo(target: Student, text: string, week: string): P
   const { nextChangeAfter } = await import('../domain/plan')
   const trainings = parsePlainTrainings(text, week).map((t) => ({ ...t, date: week, week }))
   if (!trainings.length) return 0
-  const n = await importWhatsApp(target, regroupByDate(trainings), true)
+  const n = await importWhatsApp(target, regroupByDate(trainings, (await studentCycle(target)) ?? new Date(week + 'T12:00:00').getDay()), true)
   const fresh = await db.students.get(target.id)
   if (fresh?.plan_period) {
     const { listWeeks } = await import('./reportData')
     const latest = (await listWeeks(fresh))[0]?.wk ?? week
-    await save(db.students, { ...fresh, next_change_date: nextChangeAfter(fresh.plan_period, latest) })
+    await save(db.students, { ...fresh, next_change_date: nextChangeAfter(fresh.plan_period, latest, await cycleDow(fresh)) })
   }
   return n
 }
@@ -425,20 +458,28 @@ export async function saveNutrition(entry: Omit<NutritionEntry, 'id' | 'created_
  */
 export async function syncChangeDates(): Promise<number> {
   const { nextChangeAfter } = await import('../domain/plan')
+  const sessions = (await db.sessions.toArray()).filter((s) => !s._deleted && s.source === 'whatsapp')
+  const fups = (await db.followups.toArray()).filter((f) => !f._deleted)
+  // ciclo de cada aluno: o da ficha ou o dia do 1º treino colado (alunos antigos: segunda)
+  const dows: Record<string, number> = {}
+  for (const id of new Set(sessions.map((s) => s.student_id))) {
+    const d = resolveCycleDow(sessions.filter((s) => s.student_id === id).map((s) => s.date), fups.filter((f) => f.student_id === id && f.key.startsWith('ciclo:')))
+    dows[id] = d ?? 1
+    rememberCycleDow(id, d)
+  }
   const last: Record<string, string> = {}
-  for (const s of await db.sessions.toArray()) {
-    if (s._deleted || s.source !== 'whatsapp') continue
-    const wk = weekStart(s.date)
+  for (const s of sessions) {
+    const wk = weekStart(s.date, dows[s.student_id])
     if (wk > (last[s.student_id] ?? '')) last[s.student_id] = wk
   }
   // troca ajustada à mão (ex.: estender) vale até colar um treino novo
-  const manual = new Set((await db.followups.toArray()).filter((f) => !f._deleted && f.key.startsWith('troca:')).map((f) => `${f.student_id}|${f.key.slice(6)}`))
+  const manual = new Set(fups.filter((f) => f.key.startsWith('troca:')).map((f) => `${f.student_id}|${f.key.slice(6)}`))
   let n = 0
   for (const st of await db.students.toArray()) {
     if (st._deleted || st.modality !== 'online' || !st.plan_period || !last[st.id]) continue
     if (manual.has(`${st.id}|${last[st.id]}`)) continue
     if (st.timeline_reset_at && last[st.id] < st.timeline_reset_at.slice(0, 10)) continue
-    const due = nextChangeAfter(st.plan_period, last[st.id])
+    const due = nextChangeAfter(st.plan_period, last[st.id], dows[st.id])
     if (st.next_change_date !== due) { await save(db.students, { ...st, next_change_date: due }); n++ }
   }
   return n
@@ -452,11 +493,12 @@ export async function syncChangeDates(): Promise<number> {
  */
 export async function setManualChange(student: Student, date: string | null) {
   const mine = () => db.sessions.where('student_id').equals(student.id).toArray()
-  const lastOf = (list: Session[]) => list.filter((x) => !x._deleted && x.source === 'whatsapp').reduce((m, x) => (weekStart(x.date) > m ? weekStart(x.date) : m), '')
+  const dow = await cycleDow(student)
+  const lastOf = (list: Session[]) => list.filter((x) => !x._deleted && x.source === 'whatsapp').reduce((m, x) => (weekStart(x.date, dow) > m ? weekStart(x.date, dow) : m), '')
   let lastWk = lastOf(await mine())
   if (date && lastWk && student.plan_period) {
     const span = { semanal: 1, quinzenal: 2, mensal: 4 }[student.plan_period] ?? 1
-    const src = (await mine()).filter((x) => !x._deleted && x.source === 'whatsapp' && weekStart(x.date) === lastWk)
+    const src = (await mine()).filter((x) => !x._deleted && x.source === 'whatsapp' && weekStart(x.date, dow) === lastWk)
     for (let wk = addDays(lastWk, 7 * span); wk <= date; wk = addDays(wk, 7 * span)) {
       const shift = Math.round((new Date(wk + 'T12:00:00').getTime() - new Date(lastWk + 'T12:00:00').getTime()) / 86400000)
       for (const x of src) {

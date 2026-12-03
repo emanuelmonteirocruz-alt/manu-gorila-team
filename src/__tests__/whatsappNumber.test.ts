@@ -26,7 +26,9 @@ import { checkinOf } from '../ui/components/FollowUps'
 test('rápido no meio do ciclo, completo antes da troca', () => {
   const st = (p: Student['plan_period'], ch: string) => ({ id: 'x', full_name: 'Lia', plan_period: p, next_change_date: ch }) as Student
   expect(checkinOf(st('mensal', '2026-12-20'), '2026-11-23').full).toBe(false)
-  expect(checkinOf(st('mensal', '2026-12-06'), '2026-11-23').full).toBe(true)
+  // completo só a partir de 2 dias antes da troca (troca domingo 06/12 → sexta 04/12)
+  expect(checkinOf(st('mensal', '2026-12-06'), '2026-11-23').full).toBe(false)
+  expect(checkinOf(st('mensal', '2026-12-06'), '2026-12-04').full).toBe(true)
   expect(checkinOf(st('semanal', '2026-12-20'), '2026-11-23').full).toBe(true)
   expect(checkinOf(st('quinzenal', '2026-12-13'), '2026-11-23').text).toContain('Passando para saber')
 })

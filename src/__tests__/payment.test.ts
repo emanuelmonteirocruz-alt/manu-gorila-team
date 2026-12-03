@@ -32,7 +32,7 @@ import { consultState } from '../ui/components/ConsultancyBar'
 import type { Student } from '../domain/types'
 test('domingo: semana de 30/11 enviada conta como em dia', () => {
   const st = { plan_period: 'semanal' } as Student
-  expect(consultState(st, new Set(['2026-11-16', '2026-11-30']), '2026-11-29').covered).toBe(true)
-  expect(consultState(st, new Set(['2026-11-16', '2026-11-30']), '2026-11-29').next).toBe('2026-12-07')
-  expect(consultState(st, new Set(['2026-11-23']), '2026-11-25').covered).toBe(true) // quarta, semana atual colada
+  expect(consultState(st, { weeks: new Set(['2026-11-16', '2026-11-30']), dow: 1 }, '2026-11-29').covered).toBe(true)
+  expect(consultState(st, { weeks: new Set(['2026-11-16', '2026-11-30']), dow: 1 }, '2026-11-29').next).toBe('2026-12-07')
+  expect(consultState(st, { weeks: new Set(['2026-11-23']), dow: 1 }, '2026-11-25').covered).toBe(true) // quarta, semana atual colada
 })

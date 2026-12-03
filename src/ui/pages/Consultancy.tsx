@@ -14,8 +14,6 @@ export default function Consultancy() {
   const students = useStudents('online')
   const pasted = usePastedWeeks()
   const [onlyDue, setOnlyDue] = useState(false)
-  // sábado/domingo: falta mandar a semana que começa na segunda (não "sem treino")
-  const weekend = [0, 6].includes(new Date().getDay())
   const rows = students.map((s) => ({ s, st: changeStatus(s), c: consultState(s, pasted[s.id]) }))
   // mais urgentes primeiro: troca atrasada/hoje/próxima, depois quem está sem o treino da semana atual
   const rank = (r: (typeof rows)[number]) => r.st?.days ?? (r.c.covered ? 99 : 50)
@@ -44,7 +42,7 @@ export default function Consultancy() {
           <div key={s.id} className={`card grid consult-tile ${st ? `alert-${st.level}` : ''}`}>
             <div className="row" style={{ justifyContent: 'space-between' }}>
               <span className="row" style={{ gap: 6 }}><Link to={`/alunos/${s.id}`} className="tile-name">{s.full_name}</Link><PayBadge student={s} /></span>
-              {st ? <ChangeBadge student={s} /> : <span className={`tag ${c.covered ? 'regenerativa' : 'warn'}`}>{c.covered ? 'semana enviada' : weekend ? `enviar semana de ${fmtBR(c.next).slice(0, 5)}` : 'sem treino desta semana'}</span>}
+              {st ? <ChangeBadge student={s} /> : <span className={`tag ${c.covered ? 'regenerativa' : 'warn'}`}>{c.covered ? 'semana enviada' : c.endOfCycle ? `enviar semana de ${fmtBR(c.next).slice(0, 5)}` : 'sem treino desta semana'}</span>}
             </div>
             <div className="consult-blocks">
               <div className="consult-block">

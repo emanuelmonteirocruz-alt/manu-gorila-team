@@ -1,7 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Check, ClipboardCopy, Copy, Send } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { anamneseTemplateText, copyWeekTo, getAnamnese, studentSessions } from '../../data/repo'
+import { anamneseTemplateText, copyWeekTo, getAnamnese, studentCycle, studentSessions } from '../../data/repo'
 import { listWeeks, weekLabel } from '../../data/reportData'
 import { db } from '../../data/db'
 import { parseTemplate } from '../../consultoria/anamneseTemplate'
@@ -71,7 +71,7 @@ export function CopyWeek({ student, fixedWeek, embedded }: { student: Student; f
     const triage = an ? buildTriage(parseTemplate(tplText), an.answers) : null
     return {
       id: t.id,
-      next: nextWeekToPaste(t.plan_period, tw[0]?.wk ?? null),
+      next: nextWeekToPaste(t.plan_period, tw[0]?.wk ?? null, undefined, await studentCycle(t)),
       hasAnam: !!an,
       alerts: triage ? names.map((n) => ({ n, a: exerciseAlert([n], triage) })).filter((x) => x.a) : [],
     }

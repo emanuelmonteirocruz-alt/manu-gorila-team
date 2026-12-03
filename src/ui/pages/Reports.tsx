@@ -3,8 +3,9 @@ import { useSearchParams } from 'react-router-dom'
 import type { jsPDF } from 'jspdf'
 import { db } from '../../data/db'
 import { getBrand } from '../../data/brand'
-import { cardioSummary, previousBests, treinoDoDiaExtras, keyLifts, profileLookup, studentSessions, weekPoints, weeksBetween } from '../../data/repo'
+import { cardioSummary, cycleDow, previousBests, treinoDoDiaExtras, keyLifts, profileLookup, studentSessions, weekPoints, weeksBetween } from '../../data/repo'
 import { addDays, fmtBR, toISODate, weekStart } from '../../engine/metrics'
+import { cycleDowOf } from '../../domain/cycle'
 import { sharePdf, templateA, templateC, templateD, templateE, templateL } from '../../pdf/templates'
 import { plannedCount, buildBeforeAfter, buildLoadProgress, challengeBase, buildWeek, buildWeeksCompare, listWeeks, monthRange, prevMonth, weekLabel } from '../../data/reportData'
 import { drawPreview } from '../../pdf/charts'
@@ -41,7 +42,9 @@ export default function Reports() {
   // padrão: a semana mais recente × a anterior a ela
   const after = has(wkB) ? wkB : weeks[0]?.wk ?? ''
   const before = has(wkA) ? wkA : weeks.find((w) => w.wk < after)?.wk ?? weeks[1]?.wk ?? ''
-  const single = has(weekStart(weekRef)) ? weekStart(weekRef) : weeks[0]?.wk ?? weekStart(weekRef)
+  // semanas no ciclo do aluno (consultoria que começou numa quarta: quarta a terça)
+  const rdow = weeks.length ? cycleDowOf(studentId) : 1
+  const single = has(weekStart(weekRef, rdow)) ? weekStart(weekRef, rdow) : weeks[0]?.wk ?? weekStart(weekRef, rdow)
   const sessions = useLiveQuery(async () => {
     const st = studentId ? await db.students.get(studentId) : undefined
     return st ? (await studentSessions(st)).reverse().slice(0, 40) : []
@@ -117,7 +120,7 @@ export default function Reports() {
         to = toISODate(new Date(y, m - 1, s.due_day))
         from = toISODate(new Date(y, m - 2, s.due_day + 1))
       }
-      const pts = await weekPoints(s, weeksBetween(from, to), execOf(`m${month}`))
+      const pts = await weekPoints(s, weeksBetween(from, to, await cycleDow(s)), execOf(`m${month}`))
       const lifts = await keyLifts(s, from, to)
       const label = new Date(y, m - 1, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })
       const cardio = await cardioSummary(s.id, from, to)
