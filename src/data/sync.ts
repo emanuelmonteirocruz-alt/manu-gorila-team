@@ -213,6 +213,13 @@ async function pushExerciseCache(sb: SupabaseClient): Promise<number> {
     if (out.created_at == null) delete out.created_at
     return out
   }
+  // exercícios excluídos na revisão do catálogo (Config.)
+  const gone = await getKV<string[]>('cache_deleted', [])
+  if (gone.length) {
+    const { error } = await sb.from('exercise_cache').delete().in('key', gone)
+    if (error) throw error
+    await setKV('cache_deleted', [])
+  }
   const dirty = await db.exerciseCache.where('_dirty').equals(1).toArray()
   if (dirty.length) {
     const { error } = await sb.from('exercise_cache').upsert(dirty.map(strip), { defaultToNull: false })
@@ -339,6 +346,19 @@ async function pullAll(sb: SupabaseClient): Promise<number> {
     await db.exerciseCache.put(fromRemote(c) as unknown as ExerciseProfile)
   }
   mark('exercise_cache', cache)
+  // excluídos em outro aparelho: uma vez por dia confere as chaves da nuvem e apaga aqui o que sumiu de lá
+  // (só os criados pelo uso: IA, heurística e corrigidos; o catálogo base fica)
+  if ((await getKV<string>('cache_keys_check', '')) !== nowISO().slice(0, 10)) {
+    const { data, error } = await sb.from('exercise_cache').select('key').range(0, 4999)
+    // lista cortada pelo limite da nuvem (1000 por consulta) não serve para saber o que sumiu
+    if (!error && data && data.length < 1000) {
+      const remote = new Set(data.map((r: { key: string }) => r.key))
+      const pending = new Set(await getKV<string[]>('cache_deleted', []))
+      const stale = (await db.exerciseCache.toArray()).filter((c) => c.source !== 'seed' && !c._dirty && !remote.has(c.key) && !pending.has(c.key)).map((c) => c.key)
+      if (stale.length) await db.exerciseCache.bulkDelete(stale)
+      await setKV('cache_keys_check', nowISO().slice(0, 10))
+    }
+  }
 
   await setKV('pull_marks', marks)
   await setKV('last_pull', nowISO())

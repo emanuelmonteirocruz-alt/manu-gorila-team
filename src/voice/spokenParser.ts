@@ -4,6 +4,8 @@
  *      "supino máquina, quatro séries do máximo, começou com 20 de cada lado, foi para 30, 40, 50"
  * Cada exercício vira 1 entrada com a lista das séries executadas (carga e reps por série).
  */
+import { looksLikeChatter, tooShort } from '../domain/exerciseHygiene'
+
 export interface SpokenSet {
   kg: number | null // como ditada (por lado se perSide)
   repsMin: number | null
@@ -193,7 +195,8 @@ export function parseSpoken(transcript: string): SpokenEntry[] {
         needsReview: series.length === 0 || (!anyDeclared && main.loads.length < 2 && !mods.bodyweight && main.reps.length < 2) || (main.rMin == null && !main.failure),
       }
     })
-    .filter((e) => e.name.length > 1)
+    // conversa gravada sem querer (sem séries, com cara de frase) não vira exercício
+    .filter((e) => e.name.length > 1 && !(e.series.length === 0 && (looksLikeChatter(e.name) || tooShort(e.name))))
 }
 
 /** Um bloco de séries ("3 séries de 8 com 90 kg"); aquecimento vale só para o próprio bloco. */

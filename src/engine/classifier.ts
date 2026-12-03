@@ -2,7 +2,7 @@
  * Classificação dinâmica: Cache → IA (Edge Function) → heurística offline.
  * Resultado da IA é salvo no cache para reuso instantâneo.
  */
-import { db, nowISO } from '../data/db'
+import { db, getKV, nowISO, setKV } from '../data/db'
 import { getSupabase } from '../data/sync'
 import type { ExerciseProfile } from '../domain/types'
 import { heuristicProfile, normalizeKey } from './exerciseSeed'
@@ -82,4 +82,17 @@ export async function resolveProfiles(names: string[], activeGroups: string[], t
 /** Correção manual do treinador (vence IA e heurística). */
 export async function saveTrainerProfile(p: ExerciseProfile) {
   await db.exerciseCache.put({ ...p, source: 'trainer', updated_at: nowISO(), _dirty: 1 })
+}
+
+/**
+ * Excluir exercícios do catálogo (trechos de conversa, nomes quebrados). Sai deste aparelho na hora e da nuvem
+ * na próxima sincronização; os outros aparelhos apagam ao sincronizar. Os do catálogo base voltam sozinhos.
+ */
+export async function deleteProfiles(keys: string[]) {
+  if (!keys.length) return
+  await db.exerciseCache.bulkDelete(keys)
+  const links = (await db.links.toArray()).filter((l) => keys.includes(l.exercise_key))
+  if (links.length) await db.links.bulkDelete(links.map((l) => l.id))
+  const pending = await getKV<string[]>('cache_deleted', [])
+  await setKV('cache_deleted', [...new Set([...pending, ...keys])])
 }

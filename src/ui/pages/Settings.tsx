@@ -11,7 +11,9 @@ import SETUP_SQL from '../../../supabase/setup_completo.sql?raw'
 import { DEFAULT_BRAND, getBrand, imageToLogo, isOfficialLogo, saveBrand } from '../../data/brand'
 import { getTheme, PALETTES, paletteOf, setTheme, type Theme } from '../palette'
 import { cloudConfig, configProblem, currentTrainer, envConfigured, getSupabase, resetSupabaseClient, requestSync, signOut, syncNow } from '../../data/sync'
-import { saveTrainerProfile } from '../../engine/classifier'
+import { deleteProfiles, saveTrainerProfile } from '../../engine/classifier'
+import { looksLikeChatter, tooShort } from '../../domain/exerciseHygiene'
+import { ConfirmButton } from '../components/common'
 import { MUSCLE_GROUPS, type ExerciseProfile } from '../../domain/types'
 import { setTrainerLink } from '../../links/linkResolver'
 
@@ -22,6 +24,9 @@ export default function Settings() {
   const [pwd, setPwd] = useState('')
   const [msg, setMsg] = useState<string | null>(null)
   const [filter, setFilter] = useState('')
+  const [view, setView] = useState<'todos' | 'revisar' | 'sem_uso'>('todos')
+  // quantos treinos usam cada exercício (para não apagar às cegas)
+  const used = useLiveQuery(async () => { const m: Record<string, number> = {}; for (const x of await db.sessions.toArray()) if (!x._deleted) for (const e of x.exercises) m[e.exercise_key] = (m[e.exercise_key] ?? 0) + 1; return m }, []) ?? {}
   const cache = useLiveQuery(() => db.exerciseCache.toArray(), []) ?? []
   const links = useLiveQuery(() => db.links.toArray(), []) ?? []
 
@@ -63,7 +68,12 @@ export default function Settings() {
     await saveFile(`em-treino-backup-${new Date().toISOString().slice(0, 10)}.json`, blob)
   }
 
-  const shown = cache.filter((c) => !filter || c.name.toLowerCase().includes(filter.toLowerCase())).sort((a, b) => (a.source === 'heuristic' ? -1 : 0) - (b.source === 'heuristic' ? -1 : 0) || a.name.localeCompare(b.name))
+  const broken = (c: ExerciseProfile) => c.source !== 'seed' && (looksLikeChatter(c.name) || tooShort(c.name))
+  const review = cache.filter(broken)
+  const unused = cache.filter((c) => c.source !== 'seed' && !used[c.key])
+  const base = view === 'revisar' ? review : view === 'sem_uso' ? unused : cache
+  const bulk = (view === 'revisar' ? review : view === 'sem_uso' ? unused : []).filter((c) => !used[c.key])
+  const shown = base.filter((c) => !filter || c.name.toLowerCase().includes(filter.toLowerCase())).sort((a, b) => (a.source === 'heuristic' ? -1 : 0) - (b.source === 'heuristic' ? -1 : 0) || a.name.localeCompare(b.name))
 
   return (
     <>
@@ -117,12 +127,18 @@ export default function Settings() {
           <div className="muted">Perfil Aluno: modelado no banco e <b>desativado</b> (Fase 2). Sem Supabase o app funciona 100% offline neste dispositivo.</div>
         </div>
         <div className="card grid" style={{ alignContent: 'start' }}>
-          <h2>Cache de exercícios ({cache.length})</h2>
-          <div className="muted">Itens "heurística" foram classificados offline — revise ou deixe a IA reclassificar quando online.</div>
+          <h2>Exercícios ({cache.length})</h2>
+          <div className="chips">
+            <button type="button" className={`chip sm ${view === 'todos' ? 'on' : ''}`} onClick={() => setView('todos')}>Todos</button>
+            <button type="button" className={`chip sm ${view === 'revisar' ? 'on' : ''}`} onClick={() => setView('revisar')}>Parecem quebrados ({review.length})</button>
+            <button type="button" className={`chip sm ${view === 'sem_uso' ? 'on' : ''}`} onClick={() => setView('sem_uso')}>Sem uso ({unused.length})</button>
+          </div>
+          <div className="muted">{view === 'revisar' ? 'Frases e nomes que não parecem exercício (ex.: conversa gravada no áudio).' : view === 'sem_uso' ? 'Criados pelo uso e que não aparecem em nenhum treino.' : 'Toque num exercício para corrigir ou excluir.'}</div>
+          {bulk.length > 0 && <ConfirmButton label={`Excluir ${bulk.length} sem uso desta lista`} confirmLabel={`Confirmar: excluir ${bulk.length}`} onConfirm={() => deleteProfiles(bulk.map((c) => c.key))} />}
           <input className="f" style={{ minHeight: 40, background: 'var(--bg)', border: '1px solid var(--line)', borderRadius: 10, padding: '0 10px' }} placeholder="Filtrar…" value={filter} onChange={(e) => setFilter(e.target.value)} />
           <div style={{ maxHeight: 520, overflow: 'auto' }}>
-            <table className="t"><tbody>
-              {shown.slice(0, 120).map((c) => <CacheRow key={c.key} p={c} link={links.find((l) => l.exercise_key === c.key)?.url} />)}
+            <table className="t cache-t"><tbody>
+              {shown.slice(0, 120).map((c) => <CacheRow key={c.key} p={c} uses={used[c.key] ?? 0} broken={broken(c)} link={links.find((l) => l.exercise_key === c.key)?.url} />)}
             </tbody></table>
           </div>
         </div>
@@ -131,14 +147,14 @@ export default function Settings() {
   )
 }
 
-function CacheRow({ p, link }: { p: ExerciseProfile; link?: string }) {
+function CacheRow({ p, link, uses, broken }: { p: ExerciseProfile; link?: string; uses: number; broken: boolean }) {
   const [edit, setEdit] = useState(false)
   const [x, setX] = useState(p)
   const [url, setUrl] = useState(link ?? '')
   if (!edit) {
     return (
       <tr className="click" onClick={() => setEdit(true)}>
-        <td><b>{p.name}</b>{p.disputed && <span className="tag warn" style={{ marginLeft: 6 }}>disputado</span>}<div className="muted">{p.muscle_group} · {p.sub_region ?? ''}</div></td>
+        <td><b>{p.name}</b>{p.disputed && <span className="tag warn" style={{ marginLeft: 6 }}>disputado</span>}{broken && <span className="tag pay-late" style={{ marginLeft: 6 }}>revisar</span>}<div className="muted">{p.muscle_group} · {uses ? `${uses} ${uses === 1 ? 'treino' : 'treinos'}` : 'sem uso'}</div></td>
         <td className="muted">{p.mechanic === 'multiarticular' ? 'Multi' : 'Mono'} · {p.implement === 'livre' ? 'Livre' : 'Máq/Cabo'}</td>
         <td><span className={`tag ${p.source === 'heuristic' ? 'warn' : ''}`}>{p.source}</span></td>
         <td className="muted">{link ? <LinkIcon size={15} /> : '[pendente de link]'}</td>
@@ -158,6 +174,7 @@ function CacheRow({ p, link }: { p: ExerciseProfile; link?: string }) {
       <div className="row" style={{ marginTop: 8 }}>
         <button className="btn primary" onClick={async () => { await saveTrainerProfile(x); if (url && url !== link) await setTrainerLink(x.name, url); setEdit(false) }}>Salvar</button>
         <button className="btn" onClick={() => setEdit(false)}>Cancelar</button>
+        {p.source !== 'seed' && <ConfirmButton label="Excluir" confirmLabel={uses ? `Excluir? Usado em ${uses} ${uses === 1 ? 'treino' : 'treinos'} (o nome fica no treino)` : 'Confirmar: excluir'} onConfirm={() => deleteProfiles([p.key])} />}
       </div>
     </td></tr>
   )
