@@ -547,4 +547,6 @@ a.cardio-row { color: inherit; text-decoration: none; }
   .set-card > .row:last-child { padding-right: 132px; } /* o botão flutuante "Gravar" não cobre o Salvar exercício */
 }
 
-.m-item .m-paid { justify-self: start; margin-top: 6px; }
+
+.paid-chip { display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--accent); font-size: 11px; font-weight: 700; cursor: pointer; }
+.m-top .paid-chip { margin-left: 0; }
