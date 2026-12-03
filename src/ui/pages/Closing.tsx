@@ -3,15 +3,18 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { db } from '../../data/db'
 import { closingRow, parsePayments, type ClosingRow, type PayState } from '../../domain/payments'
+import { markPaidOn, undoPayment } from '../../data/repo'
+import { ConfirmButton } from '../components/common'
+import type { Student } from '../../domain/types'
 import { fmtBR, toISODate } from '../../engine/metrics'
 import { titleCase } from '../format'
 
 const brl = (v: number) => `R$ ${v.toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.')}`
-const TAG: Record<PayState, string> = { pago: 'regenerativa', pago_antes: 'regenerativa', em_dia: 'regenerativa', aberto: 'warn', atrasado: 'pay-late' }
+const TAG: Record<PayState, string> = { pago: 'regenerativa', pago_antes: 'regenerativa', sem_baixa: 'warn', aberto: 'warn', atrasado: 'pay-late' }
 const label = (r: ClosingRow) =>
   r.state === 'pago' ? `Pago ${fmtBR(r.paidOn!).slice(0, 5)}`
   : r.state === 'pago_antes' ? `Pago antes (${fmtBR(r.paidOn!).slice(0, 5)})`
-  : r.state === 'em_dia' ? 'Em dia'
+  : r.state === 'sem_baixa' ? 'Sem baixa'
   : r.state === 'atrasado' ? 'Atrasado'
   : r.student.due_date ? `Vence ${fmtBR(r.student.due_date).slice(0, 5)}` : 'Pendente'
 
@@ -41,16 +44,7 @@ export default function Closing() {
       <div className="close-split"><span className="ok">Recebido {brl(g.ok)}</span><span className="open">A receber {brl(g.open)}</span></div>
       {g.semValor > 0 && <div className="muted">{g.semValor} sem valor cadastrado na ficha</div>}
       <button className="btn sm" onClick={() => setShow(show === k ? null : k)}>{show === k ? 'Esconder alunos' : 'Ver alunos'}</button>
-      {show === k && (
-        <div className="cardio-list">
-          {[...g.list].sort((a, b) => a.student.full_name.localeCompare(b.student.full_name)).map((r) => (
-            <Link key={r.student.id} to={`/alunos/${r.student.id}?aba=aluno`} className="cardio-row">
-              <span>{titleCase(r.student.full_name)}</span>
-              <span className="row" style={{ gap: 6 }}><b>{r.student.plan_value ? brl(r.student.plan_value) : '—'}</b><span className={`tag ${TAG[r.state]}`}>{label(r)}</span></span>
-            </Link>
-          ))}
-        </div>
-      )}
+      {show === k && <StudentList list={g.list} />}
     </div>
   )
 
@@ -70,8 +64,52 @@ export default function Closing() {
           <Box title="Consultoria" g={on} k="online" />
           <Box title="Presencial" g={pr} k="presencial" />
         </div>
-        <div className="muted">Recebido = pagamentos com baixa no botão "Pagou" neste mês (pelo dia em que pagou). A receber = vencimentos até o fim do mês ainda sem baixa, pendentes e atrasados. Quem pagou adiantado no mês anterior não entra de novo. Alunos sem nenhum registro de pagamento seguem o status da ficha. Inativos não entram.</div>
+        <div className="muted">Recebido = pagamentos registrados neste mês (pelo dia em que pagou). Para corrigir: Pagou ou Desfazer em "Ver alunos". Inativos não entram.</div>
       </div>
     </>
+  )
+}
+
+/** Lista do Fechamento: quem pagou neste mês × quem falta, com marcar e desfazer. */
+function StudentList({ list }: { list: ClosingRow[] }) {
+  const sorted = [...list].sort((a, b) => a.student.full_name.localeCompare(b.student.full_name))
+  const paid = sorted.filter((r) => r.state === 'pago'), before = sorted.filter((r) => r.state === 'pago_antes')
+  const missing = sorted.filter((r) => r.state !== 'pago' && r.state !== 'pago_antes')
+  return (
+    <div className="grid" style={{ gap: 10 }}>
+      <div className="cardio-list"><div className="group-title">Pagaram ({paid.length})</div>{paid.length ? paid.map((r) => <Row key={r.student.id} r={r} />) : <div className="muted">Ninguém com pagamento registrado neste mês.</div>}</div>
+      {missing.length > 0 && <div className="cardio-list"><div className="group-title">Falta pagar ({missing.length})</div>{missing.map((r) => <Row key={r.student.id} r={r} />)}</div>}
+      {before.length > 0 && <div className="cardio-list"><div className="group-title">Pagaram no mês anterior ({before.length})</div>{before.map((r) => <Row key={r.student.id} r={r} />)}</div>}
+    </div>
+  )
+}
+
+function Row({ r }: { r: ClosingRow }) {
+  const [open, setOpen] = useState(false)
+  const s = r.student
+  const value = r.state === 'pago' ? r.received : s.plan_value ?? 0
+  return (
+    <div className="cardio-row close-row">
+      <Link to={`/alunos/${s.id}?aba=aluno`}>{titleCase(s.full_name)}</Link>
+      <span className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
+        <b>{value ? brl(value) : '—'}</b><span className={`tag ${TAG[r.state]}`}>{label(r)}</span>
+        {r.state === 'pago'
+          ? <ConfirmButton label="Desfazer" confirmLabel="Desfazer?" className="btn sm" onConfirm={async () => { for (const p of r.payments) await undoPayment(s, p) }} />
+          : r.state !== 'pago_antes' && <button className="btn sm" onClick={() => setOpen(!open)}>{open ? 'Fechar' : 'Pagou'}</button>}
+      </span>
+      {open && <PayForm s={s} onDone={() => setOpen(false)} />}
+    </div>
+  )
+}
+
+function PayForm({ s, onDone }: { s: Student; onDone: () => void }) {
+  const [date, setDate] = useState(toISODate(new Date()))
+  const [val, setVal] = useState(String(s.plan_value ?? '').replace('.', ','))
+  return (
+    <div className="row pay-form">
+      <label>Dia <input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label>
+      <label>Valor <input inputMode="decimal" value={val} onChange={(e) => setVal(e.target.value)} style={{ width: 90 }} /></label>
+      <button className="btn primary sm" disabled={!date} onClick={async () => { await markPaidOn(s, date, Number(val.replace(',', '.')) || 0); onDone() }}>Confirmar</button>
+    </div>
   )
 }

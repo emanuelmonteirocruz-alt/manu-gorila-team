@@ -2,7 +2,7 @@
  * Dados dos relatórios (preparo único para a tela de Relatórios e para o gráfico pós-importação).
  */
 import { db } from './db'
-import { profileLookup, skippedWeeks, studentSessions } from './repo'
+import { cycleDow, profileLookup, skippedWeeks, studentSessions } from './repo'
 import type { Session, Student } from '../domain/types'
 import { addDays, aggregateSessions, toISODate, weekStart, type Aggregate } from '../engine/metrics'
 import type { MonthSide, PerTraining, WeekSession } from '../pdf/templates'
@@ -32,7 +32,8 @@ export async function buildBeforeAfter(student: Student, ymAfter: string, execut
     // consultoria: cada semana completa com o treino repetido (ABCDA)
     const days = await consultDays(student)
     const byWeek = new Map<string, Session[]>()
-    for (const x of raw) byWeek.set(weekStart(x.date), [...(byWeek.get(weekStart(x.date)) ?? []), x])
+    const dow = await cycleDow(student)
+    for (const x of raw) byWeek.set(weekStart(x.date, dow), [...(byWeek.get(weekStart(x.date, dow)) ?? []), x])
     const list = adjustToExecuted([...byWeek.values()].flatMap((w) => expandWeek(w, days)), n)
     const lifts: MonthSide['lifts'] = {}
     for (const s of list) for (const e of s.exercises) {
@@ -51,7 +52,7 @@ export async function buildBeforeAfter(student: Student, ymAfter: string, execut
 export async function buildWeek(student: Student, anyDay: string, executed?: number | null): Promise<{ wk: string; items: WeekSession[]; cur: Aggregate; prev?: Aggregate }> {
   const lookup = await profileLookup()
   const ratings = (await db.ratings.toArray()).filter((r) => !r._deleted)
-  const wk = weekStart(anyDay)
+  const wk = weekStart(anyDay, await cycleDow(student))
   const all = (await studentSessions(student)).sort((x, z) => (x.date + x.created_at).localeCompare(z.date + z.created_at))
   const days = await consultDays(student)
   const list = adjustToExecuted(expandWeek(all.filter((s) => s.date >= wk && s.date <= addDays(wk, 6)), days), executed)
@@ -82,7 +83,7 @@ export async function buildWeek(student: Student, anyDay: string, executed?: num
 }
 
 export interface SavedWeek {
-  wk: string // segunda-feira
+  wk: string // início do ciclo do aluno (segunda para alunos antigos e presencial)
   count: number
   labels: string[] // ["A", "B", "C", "D"]
   skipped?: boolean // marcada "não executou"
@@ -92,8 +93,9 @@ export interface SavedWeek {
 export async function listWeeks(student: Student, withSkipped = false): Promise<SavedWeek[]> {
   const map = new Map<string, Session[]>()
   const skip = withSkipped ? await skippedWeeks(student.id) : new Set<string>()
+  const dow = await cycleDow(student)
   for (const s of await studentSessions(student, undefined, undefined, { withSkipped })) {
-    const wk = weekStart(s.date)
+    const wk = weekStart(s.date, dow)
     map.set(wk, [...(map.get(wk) ?? []), s])
   }
   return [...map.entries()]
@@ -149,10 +151,14 @@ export async function buildWeeksCompare(student: Student, wkBefore: string, wkAf
   return { before: b.side, after: a.side, perTraining }
 }
 
-/** Semana que um treino colado representa: mandado no sábado ou domingo = treino da semana seguinte. */
-export function suggestWeekFor(date: string): string {
-  const d = new Date(date + 'T12:00:00')
-  return d.getDay() === 0 || d.getDay() === 6 ? addDays(weekStart(date), 7) : weekStart(date)
+/**
+ * Semana (início do ciclo) que um treino colado representa: mandado nos 2 últimos dias do ciclo = treino do
+ * ciclo seguinte (ciclo de segunda: sábado e domingo). Aluno sem ciclo ainda (`dow` null): começa no próprio dia.
+ */
+export function suggestWeekFor(date: string, dow: number | null = 1): string {
+  if (dow == null) return date
+  const wk = weekStart(date, dow)
+  return addDays(wk, 5) <= date ? addDays(wk, 7) : wk
 }
 
 // ---------------- Progressão de carga (presencial) ----------------
@@ -210,7 +216,8 @@ const sortRows = (rows: LoadRow[]) => rows.sort((a, b) => RANK[a.status] - RANK[
 export async function buildLoadProgress(student: Student, mode: 'semana' | 'mes', anyDay: string, weeks = 4): Promise<{ weeks: string[]; rows: LoadRow[] }> {
   const all = (await studentSessions(student)).filter((s) => s.source === 'presencial' || s.exercises.some((e) => e.load_kg || e.loads?.some(Boolean)))
     .sort((x, z) => (x.date + x.created_at).localeCompare(z.date + z.created_at))
-  const wk = weekStart(anyDay)
+  const dow = await cycleDow(student)
+  const wk = weekStart(anyDay, dow)
   const end = addDays(wk, 6)
   const label = (l: string) => l.replace('Treino ', '')
   if (mode === 'semana') {
@@ -240,7 +247,7 @@ export async function buildLoadProgress(student: Student, mode: 'semana' | 'mes'
   const list = Array.from({ length: weeks }, (_, i) => addDays(wk, -7 * (weeks - 1 - i)))
   const map = new Map<string, LoadRow>()
   for (const s of all.filter((x) => x.date >= list[0] && x.date <= end)) {
-    const wi = list.indexOf(weekStart(s.date))
+    const wi = list.indexOf(weekStart(s.date, dow))
     if (wi < 0) continue
     for (const e of s.exercises) {
       const b = bestSetOf(e, s.date)
@@ -264,7 +271,7 @@ export async function challengeBase(student: Student): Promise<{ baseSession: nu
   const all = await studentSessions(student)
   if (!all.length) return undefined
   const lookup = await profileLookup()
-  const first = weekStart(all.map((s) => s.date).sort()[0])
+  const first = weekStart(all.map((s) => s.date).sort()[0], await cycleDow(student))
   const list = all.filter((s) => s.date >= first && s.date <= addDays(first, 6))
   const a = aggregateSessions(list, lookup)
   if (!a.sessions || !a.challengePoints) return undefined
@@ -324,7 +331,8 @@ export async function plannedCount(student: Student, from: string, to: string): 
   const days = await consultDays(student)
   const raw = await studentSessions(student, from, to)
   const byWeek = new Map<string, Session[]>()
-  for (const x of raw) byWeek.set(weekStart(x.date), [...(byWeek.get(weekStart(x.date)) ?? []), x])
+  const dow = await cycleDow(student)
+  for (const x of raw) byWeek.set(weekStart(x.date, dow), [...(byWeek.get(weekStart(x.date, dow)) ?? []), x])
   return [...byWeek.values()].reduce((a, w) => a + expandWeek(w, days).length, 0)
 }
 

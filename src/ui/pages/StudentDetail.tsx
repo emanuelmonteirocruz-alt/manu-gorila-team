@@ -48,21 +48,31 @@ export default function StudentDetail() {
   const tabs: [Tab, string][] = online
     ? [['resumo', 'Resumo'], ['treinos', 'Treinos'], ['montar', 'Montar'], ['evolucao', 'Evolução']]
     : [['resumo', 'Resumo'], ['treinos', 'Treinos'], ['evolucao', 'Evolução']]
-  const inactiveCard = (
-    <div className="card grid">
-      <b>{student.archived ? 'Aluno inativo' : 'Aluno parou?'}</b>
-      <div className="muted">{student.archived ? 'Não aparece nas listas, no fechamento nem nos avisos. O histórico está guardado.' : 'Inative em vez de excluir: o histórico fica guardado e você reativa quando ele voltar.'}</div>
-      <div>{student.archived
-        ? <button className="btn primary" onClick={() => save(db.students, { ...student, archived: false })}>Reativar aluno</button>
-        : <ConfirmButton label="Inativar aluno" confirmLabel="Confirmar: inativar (o histórico fica guardado)" onConfirm={() => save(db.students, { ...student, archived: true })} />}</div>
-    </div>
+  // ficha recolhida (o Resumo mostra a situação primeiro); abre sozinha pelo link "Ficha" (#ficha)
+  const fichaOpen = !online || window.location.hash === '#ficha'
+  const ficha = (
+    <details className="card fold" id="ficha" open={fichaOpen}>
+      <summary><b>Ficha do aluno</b><span className="muted">plano, pagamento{online ? ', nível e ênfase' : ''}</span></summary>
+      <StudentForm key={student.id + student.modality + String(student.archived)} initial={student} onDeleted={() => nav('/alunos')} />
+    </details>
   )
-  const resetCard = (
-    <div className="card grid">
-      <b>Recomeçar a linha do tempo</b>
-      <div className="muted">Para quando o aluno volta depois de muito tempo: os treinos antigos deixam de entrar nos gráficos e comparações (não são apagados).</div>
-      <div><ConfirmButton label="Novo Aluno (Zerar Base)" confirmLabel="Confirmar: zerar linha do tempo" onConfirm={() => resetTimeline(student)} /></div>
-    </div>
+  // inativar e zerar base num cartão só (excluir fica na ficha)
+  const moreCard = (
+    <details className="card fold">
+      <summary><b>Mais opções</b><span className="muted">inativar · zerar base</span></summary>
+      <div className="grid" style={{ gap: 10 }}>
+        <div className="row" style={{ justifyContent: 'space-between' }}>
+          <span className="muted">{student.archived ? 'Inativo: fora das listas, do fechamento e dos avisos.' : 'Parou? Inative: o histórico fica guardado.'}</span>
+          {student.archived
+            ? <button className="btn primary" onClick={() => save(db.students, { ...student, archived: false })}>Reativar aluno</button>
+            : <ConfirmButton label="Inativar aluno" confirmLabel="Confirmar: inativar (o histórico fica guardado)" onConfirm={() => save(db.students, { ...student, archived: true })} />}
+        </div>
+        <div className="row" style={{ justifyContent: 'space-between' }}>
+          <span className="muted">Voltou depois de muito tempo? Os treinos antigos saem dos gráficos (não são apagados).</span>
+          <ConfirmButton label="Novo Aluno (Zerar Base)" confirmLabel="Confirmar: zerar linha do tempo" onConfirm={() => resetTimeline(student)} />
+        </div>
+      </div>
+    </details>
   )
   return (
     <>
@@ -81,21 +91,21 @@ export default function StudentDetail() {
         <div className="grid">
           {online
             ? <>
-                <ConsultSummary student={student} goAluno={() => document.getElementById('anamnese-panel')?.scrollIntoView({ behavior: 'smooth' })} />
-                <div className="card" id="ficha"><StudentForm key={student.id + student.modality + String(student.archived)} initial={student} onDeleted={() => nav('/alunos')} /></div>
-                <ConsultancyBar student={student} showPaste={false} hideName />
+                <div className="card grid situation-card">
+                  <ConsultSummary student={student} bare />
+                  <ConsultancyBar student={student} showPaste={false} hideName bare />
+                </div>
                 <StudentFeedback student={student} />
                 <div id="anamnese-panel"><AnamnesePanel student={student} onGoCycle={() => go('montar')} /></div>
                 <NutritionPanel student={student} />
-                {inactiveCard}
-                {resetCard}
+                {ficha}
+                {moreCard}
               </>
             : <>
-                <div className="card"><StudentForm key={student.id + student.modality + String(student.archived)} initial={student} onDeleted={() => nav('/alunos')} /></div>
+                {ficha}
                 <TrainerNotes student={student} />
                 <NutritionPanel student={student} />
-                {inactiveCard}
-                {resetCard}
+                {moreCard}
               </>}
         </div>
       )}

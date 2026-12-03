@@ -1,6 +1,9 @@
-import { AlertCircle, Bell, CircleCheck, UserPlus, Wallet } from 'lucide-react'
+import { AlertCircle, Bell, CircleCheck, TrendingUp, UserPlus, Wallet } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { fmtBR } from '../../engine/metrics'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { addDays, fmtBR, fmtNum, toISODate } from '../../engine/metrics'
+import { db } from '../../data/db'
+import { lastLoads } from '../../data/repo'
 import { useStudents } from '../components/common'
 import { changeStatus, dueOverdue } from '../../domain/plan'
 import { titleCase } from '../format'
@@ -9,8 +12,50 @@ import { AgendaCard } from '../components/Agenda'
 import type { Student } from '../../domain/types'
 
 /**
- * PAINEL (limpo): saudação, agenda do dia, avisos numa faixa só (atraso, vencimento, troca de treino),
- * alunos sumidos e check-in da semana. O resto fica no perfil de cada aluno.
+ * Maiores aumentos de carga dos últimos 3 dias (presencial): uma ou outra evolução todo dia no Painel,
+ * em vez de tudo junto no fim da semana.
+ */
+function RecentProgress({ students }: { students: Student[] }) {
+  const items = useLiveQuery(async () => {
+    const today = toISODate(new Date())
+    const from = addDays(today, -2)
+    const byId = new Map(students.map((s) => [s.id, s]))
+    const recent = (await db.sessions.where('date').between(from, today, true, true).toArray()).filter((x) => !x._deleted && x.source === 'presencial' && byId.has(x.student_id))
+    const out: { s: Student; name: string; kg: number; diff: number; date: string }[] = []
+    for (const x of recent) {
+      const prev = await lastLoads(x.student_id, x)
+      for (const e of x.exercises) {
+        const peak = Math.max(0, ...Array.from({ length: e.valid_sets }, (_, i) => e.loads?.[i] ?? e.load_kg ?? 0))
+        const p = prev[e.exercise_key]?.peak
+        if (p && peak > p) out.push({ s: byId.get(x.student_id)!, name: e.display_name, kg: peak, diff: peak - p, date: x.date })
+      }
+    }
+    // um por aluno (o maior), no máximo 4
+    const best = new Map<string, (typeof out)[number]>()
+    for (const o of out.sort((a, b) => b.diff / b.kg - a.diff / a.kg)) if (!best.has(o.s.id)) best.set(o.s.id, o)
+    return [...best.values()].slice(0, 4)
+  }, [students.map((s) => s.id).join()]) ?? []
+  if (!items.length) return null
+  const when = (d: string) => (d === toISODate(new Date()) ? 'hoje' : d === addDays(toISODate(new Date()), -1) ? 'ontem' : fmtBR(d).slice(0, 5))
+  const n = (v: number) => fmtNum(v, Number.isInteger(v) ? 0 : 1)
+  return (
+    <div className="card">
+      <div className="card-head"><h2><TrendingUp size={16} strokeWidth={1.8} /> Evolução recente</h2></div>
+      <div className="list-compact">
+        {items.map((o) => (
+          <Link key={o.s.id} className="li progress-li" to={`/alunos/${o.s.id}?aba=treinos`}>
+            <span style={{ minWidth: 0 }}><b>{titleCase(o.s.full_name).split(' ')[0]}</b> <span className="muted">· {o.name}</span></span>
+            <span className="progress-val"><b>{n(o.kg)} kg</b> <span className="up-txt">+{n(o.diff)}</span> <span className="muted">{when(o.date)}</span></span>
+          </Link>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * PAINEL (leve, só o que é do dia): saudação, agenda, avisos numa faixa só (atraso, vencimento, troca de treino),
+ * check-in de hoje (2 dias antes da troca de cada aluno), alunos sumidos e evolução recente.
  */
 export default function Dashboard() {
   const students = useStudents()
@@ -35,25 +80,26 @@ export default function Dashboard() {
   return (
     <>
       <div className="page-head">
-        <div><h1>{hello}, Manu!</h1><div className="muted" style={{ textTransform: 'capitalize' }}>{dateTxt}</div></div>
-        <div className="row">
-          <Link className="btn primary" to="/alunos?novo=1"><UserPlus size={16} strokeWidth={1.8} /> Novo aluno</Link>
-        </div>
+        <div><h1>{hello}, Manu</h1><div className="muted date-line">{dateTxt}</div></div>
+        <Link className="btn primary" to="/alunos?novo=1"><UserPlus size={16} strokeWidth={1.8} /> Novo aluno</Link>
       </div>
 
+      <div className="dash">
       <AgendaCard />
 
-      <div className="card grid alerts-card" style={{ marginBottom: 14 }}>
+      {!anyAlert ? <div className="all-clear"><CircleCheck size={16} /> Pagamentos e trocas em dia.</div> : (
+      <div className="card grid alerts-card">
         <h2 style={{ margin: 0 }}><Bell size={16} strokeWidth={1.8} /> Avisos</h2>
-        {!anyAlert && <div className="empty"><CircleCheck size={15} /> Nada pendente: pagamentos e trocas em dia.</div>}
         {late.length > 0 && <div className="alert-line danger"><AlertCircle size={15} strokeWidth={2} /><span><b>Mensalidade atrasada</b> · {names(late)}</span></div>}
         {overdue.length > 0 && <div className="alert-line warn"><Wallet size={15} strokeWidth={1.8} /><span><b>Vencimento passou</b> (confira se pagou) · {names(overdue, (s) => fmtBR(s.due_date!).slice(0, 5))}</span></div>}
         {dueSoon.length > 0 && <div className="alert-line"><Wallet size={15} strokeWidth={1.8} /><span><b>Vence em até 3 dias</b> · {names(dueSoon, (s) => s.due_date ? fmtBR(s.due_date).slice(0, 5) : `dia ${s.due_day}`)}</span></div>}
         {changes.length > 0 && <div className="alert-line warn"><Bell size={15} strokeWidth={1.8} /><span><b>Troca de treino</b> · {changes.map(({ s, st }, i) => <span key={s.id}>{i ? ' · ' : ''}<Link to={`/consultoria?aluno=${s.id}`}>{titleCase(s.full_name)}</Link> ({st.label})</span>)}</span></div>}
-      </div>
+      </div>)}
 
-      <MissingStudents students={students} />
       <WeeklyFeedback students={students} />
+      <MissingStudents students={students} />
+      <RecentProgress students={students} />
+      </div>
     </>
   )
 }

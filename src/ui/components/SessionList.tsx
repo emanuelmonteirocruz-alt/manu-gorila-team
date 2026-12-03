@@ -58,9 +58,10 @@ export function SessionList({ student, limit = 30, initialOpen = null, from, to,
                 {isOpen ? <ChevronDown size={18} /> : <ChevronRight size={18} />}
                 <span className="session-title">
                   <b>{s.label}</b> <span className="muted">· {day} {fmtBR(s.date).slice(0, 5)}</span>
-                  <small>{s.exercises.length} exercícios · {valid} válidas · {heavy} pesadas{pse != null ? ` · PSE ${pse}` : ''}</small>
+                  <small>{s.exercises.length} exercícios · {valid} séries{heavy ? ` · ${heavy} pesadas` : ''}{pse != null ? ` · PSE ${pse}` : ''}</small>
                 </span>
-                <span className={`tag src-${s.source}`}>{SOURCE_LABEL[s.source] ?? s.source}</span>
+                {/* origem só quando mistura (consultoria é sempre WhatsApp) */}
+                {!(student.modality === 'online' && s.source === 'whatsapp') && <span className={`tag src-${s.source}`}>{SOURCE_LABEL[s.source] ?? s.source}</span>}
               </button>
               {isOpen && <SessionDetail student={student} session={s} pse={pse} />}
             </div>

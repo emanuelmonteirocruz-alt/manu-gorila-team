@@ -17,6 +17,8 @@ O usuário escreve em português: responda em português, de forma curta.
 - Consultoria (gerador do próximo ciclo, choque, níveis, 1ª semana): `src/consultoria/`.
 - Agenda do Painel: só lê o Google Agenda (link iCal secreto, guardado no aparelho) pelo proxy `api/ics.js` (Vercel Function); leitura em `src/domain/gcal.ts`.
 - Telas: `src/ui/pages/` e `src/ui/components/` (StudentTabs, NextCycle, CopyWeek, InPerson, CardioPanel, NutritionPanel, SessionEditor).
+- Ciclo de cada aluno da consultoria: `src/domain/cycle.ts` (puro) e `studentCycle`/`cycleDow`/`setStudentCycle` em `src/data/repo.ts`. Testes em `src/__tests__/cycle.test.ts`.
+- Cores: tokens no topo de `src/index.css` (claro, escuro e as paletas Petróleo/Grafite/Azul ardósia); paletas em `src/ui/palette.ts` (a escolhida vira as cores da marca, usadas nos PDFs). Não use cor fixa (#hex) nas telas: use as variáveis.
 
 ## Regras do produto (decididas pelo Emanuel)
 - PDFs **técnicos, didáticos e clean**: o aluno precisa perceber a evolução pelo visual. O mínimo de texto, **sem frases motivacionais**.
@@ -27,4 +29,14 @@ O usuário escreve em português: responda em português, de forma curta.
 - Nomes das fases: "Fase de consolidação", "Base e controle técnico", "Pico de estímulo". Semana regenerativa deve ficar evidente ("redução planejada de volume"), sem a frase "não é perda de treino".
 - Manter o termo "mais intensidade".
 - **Pergunte antes de mudar o layout** ou propor algo grande, com exemplos de opções.
-- **Mudança visual (PDF, gráfico, tela): gere a prévia, mande a imagem e só suba depois do ok do Emanuel.**
+- **Mudança visual (PDF, gráfico, tela): gere a prévia, mande a imagem e só suba depois do ok do Emanuel.** Prévia = branch separada (a Vercel gera o link); a `main` publica direto para os alunos.
+- Telas clean: pouco texto, um caminho só para cada ação (excluir aluno só na ficha; colar WhatsApp no topo da Consultoria e em cada aluno), Painel só com o que é do dia.
+
+## Ciclo de cada aluno (consultoria)
+- A semana do aluno começa no dia do **primeiro treino colado** (ex.: começou quarta 02/12 → semanas quarta a terça). Fica gravado como `ciclo:AAAA-MM-DD` na tabela `followups` e pode ser mudado na ficha ("Ciclo"). Alunos antigos (treinos gravados na segunda) seguem de segunda a domingo. Presencial não muda (segunda).
+- Treino colado fica com a data do início do ciclo ("Semana de 02/12"). Nos 2 últimos dias do ciclo, a próxima semana a colar já é a seguinte.
+- Troca = último dia do bloco: início + 7/14/28 dias começa o treino novo, a troca é a véspera (ciclo de segunda → domingo; de quarta → terça). Avisos: faltam 2 dias, falta 1 dia, troca hoje, atrasada X dias. `syncChangeDates` atualiza sozinho pelo último treino colado.
+- **Correção não mexe na contagem**: substituir/colar de novo uma semana troca o treino, mas a data do ciclo e a troca continuam.
+- Relatórios e comparações usam o ciclo do aluno (Comparar semanas, Uma semana, Resumo do mês, Evolução semanal, fases, quadradinhos, "repetiu o de dd/mm?"). Mês × mês continua por mês do calendário.
+- Repetir treino é manual: link "repetir por mais uma semana" no ciclo atual (copia o treino para o ciclo seguinte e a troca anda +7).
+- **Check-in**: o completo aparece no Painel **2 dias antes da troca de cada aluno** (ciclo de segunda: sexta); o rápido (quinzenal/mensal) 7 dias depois da entrega. Chave por ciclo-semana (`f:`/`q:` + início da semana do ciclo).

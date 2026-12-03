@@ -110,7 +110,7 @@ export function AgendaCard() {
   }
 
   return (
-    <div className="card grid agenda-card" style={{ marginBottom: 14 }}>
+    <div className="card grid agenda-card">
       <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
         <h2 style={{ margin: 0 }}><CalendarClock size={16} strokeWidth={1.8} /> Agenda {view === 'hoje' && <span className="muted" style={{ fontWeight: 500 }}>· {todaySlots.length} {todaySlots.length === 1 ? 'aula hoje' : 'aulas hoje'}</span>}</h2>
         <span className="chips">
@@ -123,7 +123,7 @@ export function AgendaCard() {
       {gOpen && !g.url && <GoogleConnect url={g.url} state={g.state} err={g.err} at={g.at} unmatched={[]} onRefresh={g.refresh} />}
       {view === 'hoje' ? (
         todaySlots.length ? <div className="agenda-list">{todaySlots.map((s) => row(s))}</div>
-          : <div className="empty">{g.url ? 'Nenhum atendimento hoje no Google Agenda.' : 'Toque em "Conectar Google": a agenda mostra aqui os atendimentos que você marca no Google Agenda.'}</div>
+          : <div className="empty">{g.url ? 'Nenhum atendimento hoje no Google Agenda.' : 'Conecte o Google Agenda para ver os atendimentos aqui.'}</div>
       ) : (
         <>
           {/* computador / tablet deitado: 7 colunas, como a visão de semana do calendário */}

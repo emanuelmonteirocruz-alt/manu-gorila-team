@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { cardioSummary, lastNWeeks, weekPoints } from '../../data/repo'
+import { cardioSummary, cycleDow, lastNWeeks, weekPoints } from '../../data/repo'
 import { addDays } from '../../engine/metrics'
 import type { Student } from '../../domain/types'
 import { dominantGroup, fmtBR, fmtNum, fmtPct } from '../../engine/metrics'
@@ -9,7 +9,7 @@ import { MicroTag } from './common'
 export function WeeklyTable({ student, emph = false, weeks = 8 }: { student: Student; emph?: boolean; weeks?: number }) {
   // só as semanas que têm treino (sem linhas zeradas de antes do histórico)
   const points = useLiveQuery(async () => {
-    const all = await weekPoints(student, lastNWeeks(weeks))
+    const all = await weekPoints(student, lastNWeeks(weeks, new Date(), await cycleDow(student)))
     const withCardio = await Promise.all(all.map(async (p) => ({ ...p, cardio: await cardioSummary(student.id, p.week, addDays(p.week, 6)) })))
     return withCardio.filter((p) => p.agg.sessions > 0 || p.cardio.sessions > 0)
   }, [student.id, student.updated_at, weeks])

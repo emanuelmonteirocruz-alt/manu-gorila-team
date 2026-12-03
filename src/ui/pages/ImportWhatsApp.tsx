@@ -4,7 +4,7 @@ import { BookOpen, ClipboardCopy, Download, History as HistoryIcon, Save, Send, 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { db, getKV, setKV } from '../../data/db'
-import { anamneseTemplateText, cardioSummary, getAnamnese, importWhatsApp, resetTimeline, saveStudent, whatsappInWeeks } from '../../data/repo'
+import { anamneseTemplateText, cardioSummary, cycleDow, getAnamnese, importWhatsApp, saveStudent, studentCycle, whatsappInWeeks } from '../../data/repo'
 import { parseTemplate } from '../../consultoria/anamneseTemplate'
 import { buildTriage } from '../../consultoria/triage'
 import { exerciseAlert } from '../../consultoria/generator'
@@ -18,7 +18,7 @@ import { buildWeek, buildWeeksCompare, challengeBase, listWeeks, suggestWeekFor 
 import { addDays, fmtBR, toISODate, weekStart } from '../../engine/metrics'
 import { SendByTraining } from '../components/NextCycle'
 import { hasWhatsAppHeaders, parsePlainTrainings, parseWhatsAppTrainings, regroupByDate } from '../../parser/whatsapp'
-import { ConfirmButton, StudentSelect } from '../components/common'
+import { StudentSelect } from '../components/common'
 import { ConsultancyBar } from '../components/ConsultancyBar'
 
 const PLACEHOLDER = `Cole aqui as mensagens do WhatsApp (pode colar várias semanas de uma vez):
@@ -57,6 +57,11 @@ export default function ImportWhatsApp() {
     return buildTriage(parseTemplate(await anamneseTemplateText()), an.answers)
   }, [studentId])
   const today = toISODate(new Date())
+  // ciclo do aluno (dia da semana em que começa); null = 1º treino: o ciclo começa na data escolhida
+  const cyc = useLiveQuery(async () => (student ? { dow: await studentCycle(student) } : null), [student?.id])
+  const dow = cyc?.dow ?? null
+  const snap = (d: string) => (dow == null ? d : weekStart(d, dow))
+  const curWeek = dow == null ? today : weekStart(today, dow)
   const headers = useMemo(() => hasWhatsAppHeaders(readText || raw), [readText, raw])
   // cada bloco colado (uma mensagem = A, B, C, D) vai para UMA semana. Padrão: mandado no domingo = semana seguinte.
   const [blockWeek, setBlockWeek] = useState<Record<string, string>>({})
@@ -85,8 +90,8 @@ export default function ImportWhatsApp() {
     const preset = params.get('semana')
     return entries
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([msgDate, trainings]) => ({ msgDate, trainings, week: blockWeek[msgDate] ?? (preset && !headers ? weekStart(preset) : suggestWeekFor(msgDate)), on: !skip[msgDate] }))
-  }, [parsed, blockWeek, params, headers, skip])
+      .map(([msgDate, trainings]) => ({ msgDate, trainings, week: blockWeek[msgDate] ?? (preset && !headers ? snap(preset) : suggestWeekFor(msgDate, dow)), on: !skip[msgDate] }))
+  }, [parsed, blockWeek, params, headers, skip, dow])
   // todos os treinos do bloco ficam na segunda-feira da semana escolhida, na ordem A, B, C, D;
   // mensagens de dias diferentes na mesma semana continuam a sequência (A, B na seg + C, D na qua)
   const flat = useMemo(() => {
@@ -97,7 +102,7 @@ export default function ImportWhatsApp() {
       return { ...t, date: b.week, week: b.week, label: `Treino ${'ABCDEFGHIJ'[n] ?? n + 1}` }
     }))
   }, [blocks])
-  const weeks = useMemo(() => regroupByDate(flat), [flat])
+  const weeks = useMemo(() => regroupByDate(flat, dow ?? (flat[0] ? new Date(flat[0].week + 'T12:00:00').getDay() : 1)), [flat, dow])
   // orientação de esforço só do que aparece nos treinos marcados (última semana colada)
   const guide = useMemo(() => {
     if (!flat.length) return null
@@ -120,8 +125,9 @@ export default function ImportWhatsApp() {
     // treino colado = treino enviado: agenda a próxima troca pelo plano, a partir da semana MAIS RECENTE do aluno
     // (colar semanas antigas não joga a troca para o passado)
     const latest = (await listWeeks(fresh))[0]?.wk ?? wk
+    const fdow = await cycleDow(fresh)
     if (fresh.plan_period) {
-      const nextChange = nextChangeAfter(fresh.plan_period, latest)
+      const nextChange = nextChangeAfter(fresh.plan_period, latest, fdow)
       await saveStudent({ ...(await db.students.get(fresh.id))!, next_change_date: nextChange })
     }
     // na hora: semana nova × semana anterior salva (ou só a semana, se for a primeira)
@@ -138,7 +144,7 @@ export default function ImportWhatsApp() {
       setGraphSrc({ title: `Semana de ${fmtBR(wk)}`, name: `semana-${fresh.full_name.split(' ')[0].toLowerCase()}-${wk}.pdf`, first: true, make: (adaptation) => templateE(w.wk, w.items, w.cur, w.prev, { ...o, cardio: wkCardio, adaptation }) })
     }
     setImported({ n, wk, text: flat.filter((t) => t.week === wk).map((t) => `*${t.label}*\n${t.rawText.trim()}`).join('\n\n') })
-    setMsg(`${n} treinos salvos${weeks.length === 1 ? ` na semana de ${fmtBR(wk)}` : ` em ${weeks.length} semanas (${weeks.map((w) => fmtBR(w.week).slice(0, 5)).join(', ')})`}.${fresh.plan_period ? ` Próxima troca: ${fmtBR(nextChangeAfter(fresh.plan_period, latest))}.` : ''}`)
+    setMsg(`${n} treinos salvos${weeks.length === 1 ? ` na semana de ${fmtBR(wk)}` : ` em ${weeks.length} semanas (${weeks.map((w) => fmtBR(w.week).slice(0, 5)).join(', ')})`}.${fresh.plan_period ? ` Próxima troca: ${fmtBR(nextChangeAfter(fresh.plan_period, latest, fdow))}.` : ''}`)
     setGuideSaved(guide)
     setRaw('')
     setReadText('')
@@ -149,7 +155,7 @@ export default function ImportWhatsApp() {
   return (
     <>
       <div className="page-head">
-        <div><h1>Consultoria Online — colar do WhatsApp</h1><div className="muted">1 · selecione o aluno → 2 · cole e leia os treinos → 3 · confira a semana e salve (a comparação com a semana anterior sai na hora)</div></div>
+        <div><h1>Colar treino do WhatsApp</h1><div className="muted">Aluno → colar → conferir e salvar</div></div>
       </div>
       <section className="step card grid">
         <div className="step-head"><span className="step-n">1</span>Selecionar aluno</div>
@@ -160,11 +166,6 @@ export default function ImportWhatsApp() {
           </label>
         </div>
         {student && <ConsultancyBar student={student} showPaste={false} />}
-        {student && (
-          <div className="row">
-            <ConfirmButton label="Novo Aluno (Zerar Base)" confirmLabel="Confirmar: começar a linha do tempo do zero" onConfirm={async () => { await resetTimeline(student); setMsg('Base zerada: os próximos treinos salvos começam uma linha do tempo nova.') }} />
-          </div>
-        )}
       </section>
 
       <section className="step card grid">
@@ -174,7 +175,7 @@ export default function ImportWhatsApp() {
           <button className="btn primary big" disabled={!raw.trim()} onClick={() => { setReadText(raw); setBlockWeek({}); setSkip({}); setMsg(null) }}><BookOpen size={16} strokeWidth={1.8} /> Ler Treinos</button>
           {readText && raw !== readText && <span className="muted">O texto mudou — toque em Ler Treinos de novo.</span>}
         </div>
-        <div className="muted">Retroativo: no WhatsApp, toque e segure a 1ª mensagem do treino, toque nas outras (pode pegar várias semanas) e em <b>Copiar</b>. Assim vem a data de cada mensagem e o app separa as semanas sozinho. Mensagem copiada sozinha vem sem data: aí você escolhe a semana no passo 3.</div>
+<details className="more-opts"><summary>Várias semanas de uma vez</summary><div className="muted">No WhatsApp, segure a 1ª mensagem, toque nas outras e em <b>Copiar</b>: vem a data de cada mensagem e o app separa as semanas. Mensagem sozinha vem sem data: escolha a semana no passo 3.</div></details>
         {readText && !total && !blocks.length && <div className="alert warn">Nenhum treino reconhecido no texto colado. Confira se há séries (ex.: 4x10, 3x8 a 12, 15/12/10).</div>}
       </section>
 
@@ -199,14 +200,14 @@ export default function ImportWhatsApp() {
               {b.on && (
                 <div className="grid" style={{ gap: 8 }}>
                   <div className="chips">
-                    {(headers ? [suggestWeekFor(b.msgDate)] : []).concat([0, 1, 2, 3, 4, 5].map((k) => addDays(weekStart(today), -7 * k))).filter((w, i, a) => a.indexOf(w) === i).slice(0, 6).map((w) => (
+                    {(headers ? [suggestWeekFor(b.msgDate, dow)] : []).concat([0, 1, 2, 3, 4, 5].map((k) => addDays(curWeek, -7 * k))).filter((w, i, a) => a.indexOf(w) === i).slice(0, 6).map((w) => (
                       <button key={w} type="button" className={`chip sm ${b.week === w ? 'on' : ''}`} onClick={() => setBlockWeek((o) => ({ ...o, [b.msgDate]: w }))}>
-                        {headers && w === suggestWeekFor(b.msgDate) ? `${fmtBR(w).slice(0, 5)} (pela data)` : w === weekStart(today) ? `${fmtBR(w).slice(0, 5)} (atual)` : fmtBR(w).slice(0, 5)}
+                        {headers && w === suggestWeekFor(b.msgDate, dow) ? `${fmtBR(w).slice(0, 5)} (pela data)` : w === curWeek ? `${fmtBR(w).slice(0, 5)} (atual)` : fmtBR(w).slice(0, 5)}
                       </button>
                     ))}
                   </div>
-                  <label className="f">Outra semana (qualquer dia dela)
-                    <input type="date" className="wa-week" value={b.week} onChange={(e) => e.target.value && setBlockWeek((o) => ({ ...o, [b.msgDate]: weekStart(e.target.value) }))} />
+                  <label className="f">{dow == null ? 'Início do ciclo (1º treino do aluno)' : 'Outra semana (qualquer dia dela)'}
+                    <input type="date" className="wa-week" value={b.week} onChange={(e) => e.target.value && setBlockWeek((o) => ({ ...o, [b.msgDate]: snap(e.target.value) }))} />
                     <span className="muted">Semana de {fmtBR(b.week)} a {fmtBR(addDays(b.week, 6))}</span>
                   </label>
                 </div>

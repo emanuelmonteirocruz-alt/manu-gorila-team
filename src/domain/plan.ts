@@ -1,6 +1,6 @@
 /** Periodicidade da consultoria e prazos de troca de treino. */
 import type { Student } from './types'
-import { addDays, parseISODate, toISODate } from '../engine/metrics'
+import { addDays, parseISODate, toISODate, weekStart } from '../engine/metrics'
 
 export type PlanPeriod = 'mensal' | 'quinzenal' | 'semanal'
 export const PERIOD_LABEL: Record<PlanPeriod, string> = { mensal: 'Mensal', quinzenal: 'Quinzenal', semanal: 'Semanal' }
@@ -23,35 +23,40 @@ export function changeStatus(s: Pick<Student, 'modality' | 'next_change_date'>, 
   return null
 }
 
-// ---------- semanas da consultoria (o treino é montado no domingo para a semana seguinte) ----------
+// ---------- semanas da consultoria (ciclo de cada aluno: começa no dia do 1º treino colado) ----------
 /** Quantas semanas cada treino cobre. */
 export const PERIOD_WEEKS: Record<PlanPeriod, number> = { semanal: 1, quinzenal: 2, mensal: 4 }
 
-const mondayOf = (iso: string) => {
-  const d = parseISODate(iso)
-  return addDays(iso, -((d.getDay() + 6) % 7))
+/**
+ * Próxima troca depois de colar o treino que começa em `wk`: o último dia do bloco (início + 7, 14 ou 28 dias
+ * é o começo do treino novo; a troca é na véspera). Ciclo de segunda → domingo, de quarta → terça.
+ */
+export function nextChangeAfter(period: PlanPeriod, wk: string, dow = 1): string {
+  return addDays(weekStart(wk, dow), 7 * PERIOD_WEEKS[period] - 1)
 }
 
-/** Próxima troca depois de colar o treino que começa em `wk`: o domingo antes do próximo bloco. */
-export function nextChangeAfter(period: PlanPeriod, wk: string): string {
-  return addDays(mondayOf(wk), 7 * PERIOD_WEEKS[period] - 1)
+/** Nos 2 últimos dias do ciclo o treino mandado já é o do ciclo seguinte (ciclo de segunda: sábado e domingo). */
+export function currentPasteWeek(today: string, dow = 1): string {
+  const cur = weekStart(today, dow)
+  return addDays(cur, 5) <= today ? addDays(cur, 7) : cur
 }
 
 /**
- * Semana do próximo treino a colar: a seguinte à última colada (conforme o plano),
- * nunca antes da semana atual (sábado e domingo já contam como a semana que vem: o treino mandado no fim de semana é o da próxima).
+ * Semana do próximo treino a colar: a seguinte à última colada (conforme o plano), nunca antes do ciclo atual.
+ * `dow` null = aluno sem ciclo ainda (nenhum treino colado): o ciclo começa hoje.
  */
-export function nextWeekToPaste(period: PlanPeriod | null | undefined, lastWk: string | null, today = toISODate(new Date())): string {
-  const t = parseISODate(today)
-  const current = t.getDay() === 0 || t.getDay() === 6 ? addDays(mondayOf(today), 7) : mondayOf(today)
+export function nextWeekToPaste(period: PlanPeriod | null | undefined, lastWk: string | null, today = toISODate(new Date()), dow: number | null = 1): string {
+  if (dow == null && !lastWk) return today
+  const d = dow ?? parseISODate(lastWk!).getDay()
+  const current = currentPasteWeek(today, d)
   if (!lastWk) return current
-  const next = addDays(mondayOf(lastWk), 7 * PERIOD_WEEKS[period ?? 'semanal'])
+  const next = addDays(weekStart(lastWk, d), 7 * PERIOD_WEEKS[period ?? 'semanal'])
   return next > current ? next : current
 }
 
-/** Últimas `n` semanas (segundas-feiras) até a semana de referência, mais antiga primeiro. */
-export function recentWeeks(ref: string, n = 4): string[] {
-  const wk = mondayOf(ref)
+/** Últimas `n` semanas (inícios do ciclo) até a semana de referência, mais antiga primeiro. */
+export function recentWeeks(ref: string, n = 4, dow = 1): string[] {
+  const wk = weekStart(ref, dow)
   return Array.from({ length: n }, (_, i) => addDays(wk, -7 * (n - 1 - i)))
 }
 

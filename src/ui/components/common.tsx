@@ -96,7 +96,7 @@ export function StudentForm({ initial, onSaved, onDeleted, withAnamnese }: { ini
           // 1º treino: vai para a tela Colar já lido, para conferir e confirmar (mesmo leitor do Colar WhatsApp)
           let pasteWeek: string | undefined
           if (withAnamnese && cur.modality === 'online' && weekText.trim()) {
-            pasteWeek = nextWeekToPaste(saved.plan_period, null)
+            pasteWeek = nextWeekToPaste(saved.plan_period, null, undefined, null)
             try { sessionStorage.setItem('mgt_paste_prefill', weekText); sessionStorage.setItem('mgt_paste_autoread', '1') } catch { /* sem armazenamento */ }
           }
           if (withAnamnese && nutri.file) await saveNutrition({ student_id: saved.id, date: toISODate(new Date()), ...nutri.data, raw_text: nutri.raw.slice(0, 20000) || null, notes: null }, nutri.file, nutri.file.name)
@@ -203,7 +203,7 @@ export function StudentForm({ initial, onSaved, onDeleted, withAnamnese }: { ini
       {withAnamnese && s.modality === 'online' && (
         <label className="f">1º treino do WhatsApp (opcional)
           <textarea className="code" style={{ minHeight: 120 }} value={weekText} onChange={(e) => setWeekText(e.target.value)}
-            placeholder={'Cole aqui o treino que você mandou no WhatsApp (Treino A, Treino B…). Ao salvar, ele entra como a semana de ' + fmtBR(nextWeekToPaste(s.plan_period, null)).slice(0, 5) + '.'} />
+            placeholder={'Cole aqui o treino que você mandou no WhatsApp (Treino A, Treino B…). Ao salvar, ele entra como a semana de ' + fmtBR(nextWeekToPaste(s.plan_period, null, undefined, null)).slice(0, 5) + ' (o ciclo do aluno começa nesse dia).'} />
         </label>
       )}
       {withAnamnese && (

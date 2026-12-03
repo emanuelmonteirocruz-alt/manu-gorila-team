@@ -151,11 +151,11 @@ export function parsePlainTrainings(raw: string, date: string): ParsedTraining[]
  * Reagrupa treinos por semana a partir das datas escolhidas. A letra de cada treino (A, B, C…)
  * vem do bloco de origem e é mantida — assim uma semana ABCDA mostra o "Treino A" repetido.
  */
-export function regroupByDate(trainings: (ParsedTraining & { date: string })[]): ParsedWeek[] {
+export function regroupByDate(trainings: (ParsedTraining & { date: string })[], dow = 1): ParsedWeek[] {
   const weeks = new Map<string, ParsedTraining[]>()
   const sorted = trainings.map((t, i) => ({ t, i })).sort((a, b) => a.t.date.localeCompare(b.t.date) || a.i - b.i)
   for (const { t } of sorted) {
-    const wk = weekStart(t.date)
+    const wk = weekStart(t.date, dow)
     const list = weeks.get(wk) ?? []
     list.push({ ...t, week: wk, label: t.label || `Treino ${LETTERS[list.length] ?? list.length + 1}` })
     weeks.set(wk, list)

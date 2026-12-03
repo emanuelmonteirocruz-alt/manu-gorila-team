@@ -1,14 +1,14 @@
 import { useState } from 'react'
-import { Bell, Check, Search, Trash2, X } from 'lucide-react'
+import { Bell, Check, Search, UserPlus, X } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { canMarkPaid, changeStatus, dueOverdue, PERIOD_LABEL } from '../../domain/plan'
 import type { Student } from '../../domain/types'
 import { fmtBR } from '../../engine/metrics'
-import { deleteStudent, newStudent, registerPayment } from '../../data/repo'
+import { newStudent, registerPayment } from '../../data/repo'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, save } from '../../data/db'
 import { titleCase } from '../format'
-import { ChangeBadge, ConfirmButton, StudentForm, useStudents } from '../components/common'
+import { ChangeBadge, StudentForm, useStudents } from '../components/common'
 
 /** "Pagou" aparece a partir de 7 dias antes do vencimento (ou se pendente/atrasado) — quem já pagou o mês não tem o botão. */
 const showPaid = (s: Student) => canMarkPaid(s)
@@ -38,8 +38,8 @@ export default function Students() {
   return (
     <>
       <div className="page-head">
-        <div><h1>Alunos</h1><div className="muted">Cadastro nominal, financeiro e modalidade</div></div>
-        <button className="btn primary big" onClick={() => setCreating((c) => !c)}>{creating ? 'Fechar' : '+ Novo aluno'}</button>
+        <div><h1>Alunos</h1><div className="muted">{students.length} ativos</div></div>
+        <button className={`btn ${creating ? '' : 'primary'}`} onClick={() => setCreating((c) => !c)}>{creating ? 'Fechar' : <><UserPlus size={16} strokeWidth={1.8} /> Novo aluno</>}</button>
       </div>
       {creating && <div className="card" style={{ marginBottom: 14 }}><StudentForm initial={newStudent(params0.get('novo') === 'online' ? { modality: 'online' } : params0.get('novo') === 'presencial' ? { modality: 'presencial' } : {})} withAnamnese onSaved={(s, anam, pasteWeek) => nav(pasteWeek ? `/consultoria?aluno=${s.id}&semana=${pasteWeek}` : `/alunos/${s.id}${anam ? '?aba=anamnese' : ''}`)} /></div>}
       <label className="search-box" style={{ marginBottom: 10 }}>
@@ -51,13 +51,13 @@ export default function Students() {
         {([['todos', 'Todos'], ['online', 'Consultoria'], ['presencial', 'Presencial']] as const).map(([k, l]) => (
           <button key={k} className={`chip sm ${filter === k ? 'on' : ''}`} onClick={() => setFilter(k)}>{l}</button>
         ))}
-        <button className={`chip sm ${filter === 'vencer' ? 'on' : ''}`} onClick={() => setFilter('vencer')}><Bell size={14} /> Treinos a vencer ({due.length})</button>
+        <button className={`chip sm ${filter === 'vencer' ? 'on' : ''}`} onClick={() => setFilter('vencer')}><Bell size={14} /> Troca de treino ({due.length})</button>
         {inactive.length > 0 && <button className={`chip sm ${showInactive ? 'on' : ''}`} onClick={() => setShowInactive((v) => !v)}>Inativos ({inactive.length})</button>}
       </div>
       {showInactive && (
         <div className="card grid" style={{ marginBottom: 12 }}>
           <b>Alunos inativos</b>
-          <div className="muted">Histórico guardado: não aparecem nas listas, no fechamento nem nos avisos. Reative quando o aluno voltar.</div>
+          <div className="muted">Histórico guardado; fora das listas, do fechamento e dos avisos.</div>
           <div className="cardio-list">
             {inactive.map((s) => (
               <div key={s.id} className="cardio-row">
@@ -84,7 +84,7 @@ export default function Students() {
       </div>
       <div className="card scroll-x only-desktop">
         <table className="t">
-          <thead><tr><th>Nome</th><th>Modalidade</th><th>Plano</th><th>Venc.</th><th>Troca de treino</th><th>Valor</th><th>Hora/aula</th><th>Pagamento</th><th></th></tr></thead>
+          <thead><tr><th>Nome</th><th>Modalidade</th><th>Plano</th><th>Venc.</th><th>Troca de treino</th><th>Valor</th><th>Hora/aula</th><th>Pagamento</th></tr></thead>
           <tbody>
             {shown.map((s) => (
               <tr key={s.id} className="click" onClick={() => nav(`/alunos/${s.id}`)}>
@@ -96,12 +96,9 @@ export default function Students() {
                 <td>{s.plan_value ? `R$ ${s.plan_value.toFixed(2).replace(".", ",")}` : '—'}</td>
                 <td>{s.modality === 'presencial' ? (s.hourly_rate ? `R$ ${s.hourly_rate.toFixed(2).replace(".", ",")}` : '—') : ''}</td>
                 <td onClick={(e) => e.stopPropagation()} style={{ whiteSpace: 'nowrap' }}><span className={`tag ${s.payment_status === 'em_dia' ? 'regenerativa' : s.payment_status === 'atrasado' ? 'pay-late' : 'warn'}`}>{s.payment_status === 'atrasado' ? 'Atrasado' : s.payment_status.replace('_', ' ')}</span>{showPaid(s) && <PaidChip s={s} />}</td>
-                <td onClick={(e) => e.stopPropagation()} style={{ whiteSpace: 'nowrap' }}>
-                  <ConfirmButton label={<Trash2 size={16} strokeWidth={1.8} />} confirmLabel="Deseja realmente excluir este aluno?" className="btn danger trash-btn" onConfirm={() => deleteStudent(s.id)} />
-                </td>
               </tr>
             ))}
-            {!shown.length && <tr><td colSpan={9} className="muted">Nenhum aluno neste filtro.</td></tr>}
+            {!shown.length && <tr><td colSpan={8} className="muted">Nenhum aluno neste filtro.</td></tr>}
           </tbody>
         </table>
       </div>

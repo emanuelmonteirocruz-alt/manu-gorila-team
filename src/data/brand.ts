@@ -12,10 +12,10 @@ export interface Brand {
   logo: string | null // data URL PNG (redimensionada)
 }
 
-// Manu Team: grafite intenso (cabeçalhos, volume) + azul petróleo (destaque)
-export const DEFAULT_BRAND: Brand = { name: 'Manu Team', primary: '#18181B', accent: '#0F766E', logo: null }
+// Manu Team: paleta "Petróleo" — preto suave (cabeçalhos, volume) + verde-azulado calmo (destaque)
+export const DEFAULT_BRAND: Brand = { name: 'Manu Team', primary: '#14181D', accent: '#0D6E68', logo: null }
 // paletas padrão de versões anteriores — tratadas como "não personalizado"
-const OLD_COLORS = [['#2563eb', '#ea580c'], ['#3f3f46', '#e10600']]
+const OLD_COLORS = [['#2563eb', '#ea580c'], ['#3f3f46', '#e10600'], ['#18181B', '#0F766E']]
 
 export async function getBrand(): Promise<Brand> {
   const saved = { ...(await getKV<Partial<Brand>>('brand', {})) }

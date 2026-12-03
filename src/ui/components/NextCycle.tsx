@@ -13,6 +13,7 @@ import { generateWeek, missingEmphasis, splitForWhatsApp, weekToWhatsApp, type I
 import { MICRO_LABEL, MUSCLE_GROUPS, type Microcycle, type Student } from '../../domain/types'
 import { addDays, fmtBR } from '../../engine/metrics'
 import { nextWeekToPaste } from '../../domain/plan'
+import { cycleDowOf } from '../../domain/cycle'
 import { RemList } from './AnamnesePanel'
 import TrainerNotes from './TrainerNotes'
 import { LEVELS, REFERENCES, levelFor } from '../../consultoria/levels'
@@ -90,7 +91,7 @@ export default function NextCycle({ student, onOpenAnamnese }: { student: Studen
   }
   const toggle = (g: string) => setEnfases(emph.includes(g) ? emph.filter((x) => x !== g) : [...emph, g])
   const wa = waLink(student.phone, text)
-  const nextWk = nextWeekToPaste(student.plan_period, weeks[0]?.wk ?? null)
+  const nextWk = nextWeekToPaste(student.plan_period, weeks[0]?.wk ?? null, undefined, weeks[0] ? cycleDowOf(student.id) : null)
   const COND: Record<string, string> = { hipertensao: 'pressão alta', diabetes: 'diabetes', gestante: 'gestante', labirintite: 'labirintite', cirurgia: 'cirurgia', asma: 'asma', endometriose: 'endometriose', hernia: 'hérnia', cardiaco: 'condição cardíaca' }
 
   return (
