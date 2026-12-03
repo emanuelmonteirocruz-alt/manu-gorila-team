@@ -88,6 +88,20 @@ export async function undoPayment(s: Student, p: Payment, today = toISODate(new 
 }
 
 /**
+ * Juntar cadastros: o aluno da consultoria que também tinha um cadastro no Presencial. Os treinos, o sono do
+ * dia e os cardios passam para o aluno da consultoria (aparecem em "Atendimentos presenciais") e o cadastro
+ * duplicado fica inativo (fora das listas e do Fechamento; pode ser excluído depois).
+ */
+export async function mergeIntoStudent(from: Student, to: Student): Promise<number> {
+  const sessions = (await db.sessions.where('student_id').equals(from.id).toArray()).filter((x) => !x._deleted)
+  for (const x of sessions) await save(db.sessions, { ...x, student_id: to.id, source: 'presencial' as const })
+  for (const c of (await db.checkins.where('student_id').equals(from.id).toArray()).filter((x) => !x._deleted)) await save(db.checkins, { ...c, student_id: to.id })
+  for (const c of (await db.cardio.where('student_id').equals(from.id).toArray()).filter((x) => !x._deleted)) await save(db.cardio, { ...c, student_id: to.id })
+  await saveStudent({ ...from, archived: true })
+  return sessions.length
+}
+
+/**
  * Dia da semana em que começa o ciclo do aluno da consultoria (0 domingo … 6 sábado): o da ficha ou o do
  * 1º treino colado. null = ainda sem treino colado. Presencial: sempre segunda.
  */
@@ -134,9 +148,13 @@ export async function setWeekSkipped(studentId: string, week: string, on: boolea
  * Sessões ativas do aluno, respeitando "Novo Aluno (Zerar Base)".
  * Semanas marcadas "não executou" ficam de fora (menos com `withSkipped`, para a lista de treinos).
  */
-export async function studentSessions(student: Student, from?: string, to?: string, opts: { withSkipped?: boolean } = {}): Promise<Session[]> {
+export async function studentSessions(student: Student, from?: string, to?: string, opts: { withSkipped?: boolean; inPerson?: 'only' | 'include' } = {}): Promise<Session[]> {
   let list = await db.sessions.where('student_id').equals(student.id).toArray()
   list = list.filter((s) => !s._deleted)
+  // aluno da consultoria com atendimento presencial avulso: esses treinos ficam fora das semanas da consultoria
+  // (relatórios, comparações, ciclo) e aparecem só em "Atendimentos presenciais"
+  if (opts.inPerson === 'only') list = list.filter((s) => s.source === 'presencial')
+  else if (student.modality === 'online' && opts.inPerson !== 'include') list = list.filter((s) => s.source !== 'presencial')
   const dow = await cycleDow(student)
   if (!opts.withSkipped) {
     const skip = await skippedWeeks(student.id)
@@ -359,9 +377,9 @@ export interface LastLoad {
   sets: { kg: number | null; reps: string }[]
   exercise: SessionExercise
 }
-export async function lastLoads(studentId: string, session: Pick<Session, 'id' | 'date' | 'created_at'>): Promise<Record<string, LastLoad>> {
+export async function lastLoads(studentId: string, session: Pick<Session, 'id' | 'date' | 'created_at'>, onlySource?: Session['source']): Promise<Record<string, LastLoad>> {
   const all = (await db.sessions.where('student_id').equals(studentId).toArray())
-    .filter((s) => !s._deleted && s.id !== session.id && (s.date < session.date || (s.date === session.date && s.created_at < session.created_at)))
+    .filter((s) => !s._deleted && s.id !== session.id && (!onlySource || s.source === onlySource) && (s.date < session.date || (s.date === session.date && s.created_at < session.created_at)))
     .sort((a, b) => (a.date === b.date ? a.created_at.localeCompare(b.created_at) : a.date.localeCompare(b.date)))
   const out: Record<string, LastLoad> = {}
   for (const s of all) for (const e of s.exercises) {
@@ -378,8 +396,21 @@ export async function lastLoads(studentId: string, session: Pick<Session, 'id' |
 export async function treinoDoDiaExtras(student: Student, session: Session): Promise<{ phase: Session['planned_microcycle']; challenge?: { baseSession: number; baseWeek: string; byLabel: Record<string, number> }; last: Record<string, number>; cardio: CardioSummary; prevSame?: { sets: number; label: string } | null; lastTop?: Record<string, string>; monthSessions: number }> {
   const cardio = await cardioSummary(student.id, session.date, session.date)
   // quantos treinos no mês até este (este incluído): "8º treino em dezembro"
-  const monthSessions = (await studentSessions(student)).filter((x) => x.date.slice(0, 7) === session.date.slice(0, 7) && (x.date < session.date || (x.date === session.date && x.created_at <= session.created_at) || x.id === session.id)).length || 1
-  if (student.modality === 'online') return { phase: null, last: {}, cardio, monthSessions }
+  // atendimento presencial de aluno da consultoria: conta e compara só com os outros atendimentos presenciais dele
+  const avulso = student.modality === 'online' && session.source === 'presencial'
+  const sameKind = () => studentSessions(student, undefined, undefined, avulso ? { inPerson: 'only' } : {})
+  const monthSessions = (await sameKind()).filter((x) => x.date.slice(0, 7) === session.date.slice(0, 7) && (x.date < session.date || (x.date === session.date && x.created_at <= session.created_at) || x.id === session.id)).length || 1
+  if (student.modality === 'online' && !avulso) return { phase: null, last: {}, cardio, monthSessions }
+  if (avulso) {
+    const ll = await lastLoads(student.id, session, 'presencial')
+    const prev = (await sameKind()).filter((x) => x.label === session.label && x.id !== session.id && (x.date < session.date || (x.date === session.date && x.created_at < session.created_at))).pop()
+    return {
+      phase: null, cardio, monthSessions,
+      last: Object.fromEntries(Object.entries(ll).map(([k, v]) => [k, v.peak])),
+      prevSame: prev ? { sets: prev.exercises.reduce((a, e) => a + e.valid_sets, 0), label: session.label } : null,
+      lastTop: Object.fromEntries(Object.entries(ll).map(([k, v]) => [k, topSetText(v.exercise.loads ?? v.sets.map((x) => x.kg), v.exercise.reps, v.perSide)])),
+    }
+  }
   const ctx = await getWeekContext(student.id, weekStart(session.date))
   const { challengeBase } = await import('./reportData')
   const ll = await lastLoads(student.id, session)

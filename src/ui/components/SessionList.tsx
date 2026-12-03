@@ -24,18 +24,18 @@ const WEEKDAY = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb']
  * Treinos do aluno, mais recente primeiro. Tocar abre o treino (exercícios e séries)
  * com o PDF pronto para enviar pelo WhatsApp ou baixar — a qualquer momento depois da aula.
  */
-export function SessionList({ student, limit = 30, initialOpen = null, from, to, bare, withSkipped }: { student: Student; limit?: number; initialOpen?: string | null; from?: string; to?: string; bare?: boolean; withSkipped?: boolean }) {
+export function SessionList({ student, limit = 30, initialOpen = null, from, to, bare, withSkipped, inPerson }: { student: Student; limit?: number; initialOpen?: string | null; from?: string; to?: string; bare?: boolean; withSkipped?: boolean; inPerson?: 'only' }) {
   const [open, setOpen] = useState<string | null>(initialOpen)
   const [all, setAll] = useState(false)
   const data = useLiveQuery(async () => {
-    const list = (await studentSessions(student, from, to, { withSkipped })).reverse()
+    const list = (await studentSessions(student, from, to, { withSkipped, inPerson })).reverse()
     const ratings = (await db.ratings.toArray()).filter((r) => !r._deleted)
     const pseOf = (id: string) => {
       const rs = ratings.filter((r) => r.session_id === id)
       return (rs.find((r) => r.reported_by === 'student') ?? rs[0])?.pse ?? null
     }
     return list.map((s) => ({ s, pse: pseOf(s.id) }))
-  }, [student.id, from, to, withSkipped]) ?? []
+  }, [student.id, from, to, withSkipped, inPerson]) ?? []
   const shown = all ? data : data.slice(0, limit)
   return (
     <div className={bare ? 'grid' : 'card grid'}>
@@ -85,10 +85,12 @@ function SessionDetail({ student, session, pse }: { student: Student; session: S
     let alive = true
     ;(async () => {
       const lookup = await profileLookup()
-      const o = { studentName: student.full_name, showName: true, showEmphasis: false, brand: await getBrand(), modality: student.modality, challenge: student.modality === 'online' ? await challengeBase(student) : undefined }
+      // atendimento presencial de aluno da consultoria: PDF no formato do presencial
+      const online = student.modality === 'online' && session.source !== 'presencial'
+      const o = { studentName: student.full_name, showName: true, showEmphasis: false, brand: await getBrand(), modality: online ? 'online' as const : 'presencial' as const, challenge: online ? await challengeBase(student) : undefined }
       const bests = await previousBests(student.id, session)
       const ex = await treinoDoDiaExtras(student, session)
-      const o2 = student.modality === 'online' ? { ...o, cardio: ex.cardio, monthSessions: ex.monthSessions } : { ...o, monthSessions: ex.monthSessions, phase: ex.phase, challenge: ex.challenge, cardio: ex.cardio, prevSame: ex.prevSame, lastTop: ex.lastTop }
+      const o2 = online ? { ...o, cardio: ex.cardio, monthSessions: ex.monthSessions } : { ...o, monthSessions: ex.monthSessions, phase: ex.phase, challenge: ex.challenge, cardio: ex.cardio, prevSame: ex.prevSame, lastTop: ex.lastTop }
       const make = () => templateD(session, lookup, pse, o2, bests, ex.last)
       if (alive) { void imageOf(make); setPdf({ doc: make(), make, name: `treino-${student.full_name.split(' ')[0].toLowerCase()}-${session.date}.pdf` }) }
     })()
