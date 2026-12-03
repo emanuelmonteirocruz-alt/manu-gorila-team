@@ -1,9 +1,10 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { ChevronLeft, History as HistoryIcon } from 'lucide-react'
+import { ChevronLeft, Dumbbell, History as HistoryIcon } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { db, save } from '../../data/db'
-import { resetTimeline } from '../../data/repo'
+import { mergeIntoStudent, resetTimeline } from '../../data/repo'
+import type { Student } from '../../domain/types'
 import NextCycle from '../components/NextCycle'
 import { CardioPanel } from '../components/CardioPanel'
 import { NutritionPanel } from '../components/NutritionPanel'
@@ -59,7 +60,7 @@ export default function StudentDetail() {
   // inativar e zerar base num cartão só (excluir fica na ficha)
   const moreCard = (
     <details className="card fold">
-      <summary><b>Mais opções</b><span className="muted">inativar · zerar base</span></summary>
+      <summary><b>Mais opções</b><span className="muted">inativar · zerar base{online ? '' : ' · juntar'}</span></summary>
       <div className="grid" style={{ gap: 10 }}>
         <div className="row" style={{ justifyContent: 'space-between' }}>
           <span className="muted">{student.archived ? 'Inativo: fora das listas, do fechamento e dos avisos.' : 'Parou? Inative: o histórico fica guardado.'}</span>
@@ -71,6 +72,7 @@ export default function StudentDetail() {
           <span className="muted">Voltou depois de muito tempo? Os treinos antigos saem dos gráficos (não são apagados).</span>
           <ConfirmButton label="Novo Aluno (Zerar Base)" confirmLabel="Confirmar: zerar linha do tempo" onConfirm={() => resetTimeline(student)} />
         </div>
+        {!online && <MergeRow student={student} onDone={(id) => nav(`/alunos/${id}?aba=treinos`)} />}
       </div>
     </details>
   )
@@ -111,7 +113,7 @@ export default function StudentDetail() {
       )}
 
       {tab === 'treinos' && (online
-        ? <WeeksPanel student={student} />
+        ? <div className="grid"><WeeksPanel student={student} /><InPersonCard student={student} openSession={openSession} /></div>
         : <div className="grid">
             <PresencialSummary student={student} goTreinos={(sid) => setOpenSession(sid ?? null)} />
             <CardioPanel student={student} />
@@ -146,5 +148,38 @@ export default function StudentDetail() {
       )}
 
     </>
+  )
+}
+
+/** Consultoria: atendimentos presenciais avulsos (sem segundo cadastro; fora das semanas e do Fechamento). */
+function InPersonCard({ student, openSession }: { student: Student; openSession: string | null }) {
+  const n = useLiveQuery(async () => (await db.sessions.where('student_id').equals(student.id).toArray()).filter((x) => !x._deleted && x.source === 'presencial').length, [student.id]) ?? 0
+  return (
+    <div className="card grid">
+      <div className="row" style={{ justifyContent: 'space-between' }}>
+        <h2 style={{ margin: 0 }}>Atendimentos presenciais</h2>
+        <Link className="btn sm" to={`/presencial?aluno=${student.id}`}><Dumbbell size={15} strokeWidth={1.8} /> Iniciar atendimento</Link>
+      </div>
+      {n > 0 ? <SessionList key={openSession ?? ''} student={student} initialOpen={openSession} inPerson="only" bare limit={10} /> : <div className="muted">Nenhum ainda.</div>}
+    </div>
+  )
+}
+
+/** Presencial duplicado de um aluno da consultoria: passa os treinos para o cadastro da consultoria e inativa este. */
+function MergeRow({ student, onDone }: { student: Student; onDone: (id: string) => void }) {
+  const consult = useLiveQuery(async () => (await db.students.toArray()).filter((s) => !s._deleted && !s.archived && s.modality === 'online').sort((a, b) => a.full_name.localeCompare(b.full_name)), []) ?? []
+  const [to, setTo] = useState('')
+  const target = consult.find((s) => s.id === to)
+  return (
+    <div className="row" style={{ justifyContent: 'space-between' }}>
+      <span className="muted">É aluno da consultoria? Junte: os treinos vão para o perfil da consultoria e este cadastro fica inativo.</span>
+      <span className="row" style={{ gap: 6 }}>
+        <select value={to} onChange={(e) => setTo(e.target.value)} aria-label="Aluno da consultoria">
+          <option value="">Escolher aluno…</option>
+          {consult.map((s) => <option key={s.id} value={s.id}>{s.full_name}</option>)}
+        </select>
+        <ConfirmButton label="Juntar" className="btn" confirmLabel={`Confirmar: juntar com ${target?.full_name.split(' ')[0] ?? ''}`} disabled={!target} onConfirm={async () => { if (target) { await mergeIntoStudent(student, target); onDone(target.id) } }} />
+      </span>
+    </div>
   )
 }

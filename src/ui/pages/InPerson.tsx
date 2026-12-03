@@ -32,6 +32,7 @@ const LABELS = ['Treino A', 'Treino B', 'Treino C', 'Treino D', 'Treino E', 'Tre
 
 export default function InPerson() {
   const students = useStudents('presencial')
+  const consult = useStudents('online')
   const [student, setStudent] = useState<Student | null>(null)
   const [menuFor, setMenuFor] = useState<string | null>(null) // aluno tocado: escolher Começar treino ou Perfil
   const nav = useNavigate()
@@ -88,7 +89,7 @@ export default function InPerson() {
 
   const lastByLabel = useLiveQuery(async () => {
     if (!student) return {} as Record<string, Session>
-    const all = await studentSessions(student)
+    const all = await studentSessions(student, undefined, undefined, student.modality === 'online' ? { inPerson: 'only' } : {})
     const m: Record<string, Session> = {}
     for (const s of all) m[s.label] = s
     return m
@@ -96,7 +97,7 @@ export default function InPerson() {
   // treino anterior do mesmo rótulo, sem contar a sessão em andamento (ela vira a "última" assim que é criada)
   const previousOf = useLiveQuery(async () => {
     if (!student || !session) return undefined
-    const all = await studentSessions(student)
+    const all = await studentSessions(student, undefined, undefined, student.modality === 'online' ? { inPerson: 'only' } : {})
     return all.filter((s) => s.label === session.label && s.id !== session.id && s.exercises.length && (s.date < session.date || (s.date === session.date && s.created_at < session.created_at))).pop()
   }, [student?.id, session?.id, session?.label])
 
@@ -134,7 +135,7 @@ export default function InPerson() {
           <b>Treino em andamento</b>
           {open.map((x) => (
             <div key={x.id} className="row" style={{ justifyContent: 'space-between' }}>
-              <span>{titleCaseName(students.find((st) => st.id === x.student_id)?.full_name)} · {x.label} · {fmtBR(x.date)} <span className="muted">({x.exercises.length} exercícios{loadDrafts(x.id).length ? ` + ${loadDrafts(x.id).length} no rascunho` : ''})</span></span>
+              <span>{titleCaseName([...students, ...consult].find((st) => st.id === x.student_id)?.full_name)} · {x.label} · {fmtBR(x.date)} <span className="muted">({x.exercises.length} exercícios{loadDrafts(x.id).length ? ` + ${loadDrafts(x.id).length} no rascunho` : ''})</span></span>
               <span className="row" style={{ gap: 8 }}>
                 <ConfirmButton label="Descartar" confirmLabel="Toque de novo para descartar" className="btn danger sm" onConfirm={async () => { await deleteSession(x.id); if (getActive() === x.id) setActive(null) }} />
                 <button className="btn primary" onClick={() => resume(x)}>Continuar</button>
@@ -158,6 +159,14 @@ export default function InPerson() {
           ))}
           {!students.length && <div className="muted">Cadastre alunos com modalidade Presencial.</div>}
         </div>
+      )}
+      {step === 1 && consult.length > 0 && (
+        <details className="card fold consult-pick">
+          <summary><b>Aluno da consultoria</b><span className="muted">atendimento presencial (fica no perfil da consultoria)</span></summary>
+          <div className="chips">
+            {consult.map((s) => <button key={s.id} className="chip sm" onClick={() => setStudent(s)}>{titleCaseName(s.full_name)}</button>)}
+          </div>
+        </details>
       )}
 
       {step === 2 && (
