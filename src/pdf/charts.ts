@@ -91,7 +91,32 @@ export async function renderImage(build: () => unknown, scale = 3): Promise<Blob
   previewScale = scale
   try { drawPreview(canvas, build) } finally { previewScale = 2 }
   await Promise.all(pendingImages.splice(0))
-  return new Promise((ok, fail) => canvas.toBlob((b) => (b ? ok(b) : fail(new Error('imagem'))), 'image/png'))
+  const out = lastPageCount === 1 ? trimGap(canvas, scale) : canvas
+  return new Promise((ok, fail) => out.toBlob((b) => (b ? ok(b) : fail(new Error('imagem'))), 'image/png'))
+}
+
+/** Imagem: tira o espaço em branco entre o fim do conteúdo e a assinatura (treino curto não fica com meia tela vazia). */
+function trimGap(canvas: HTMLCanvasElement, scale: number): HTMLCanvasElement {
+  const ctx = canvas.getContext('2d')!
+  const w = canvas.width, sigTop = Math.round((PAGE.h - SIG_H - 16) * scale) // a assinatura sobe um pouco acima da faixa
+  const data = ctx.getImageData(0, 0, w, sigTop).data
+  let last = 0
+  for (let y = sigTop - 1; y > 0 && !last; y--) {
+    for (let x = 0; x < w; x += 2) {
+      const i = (y * w + x) * 4
+      if (data[i] < 245 || data[i + 1] < 245 || data[i + 2] < 245) { last = y; break }
+    }
+  }
+  const gap = Math.round(18 * scale)
+  if (!last || sigTop - last <= gap) return canvas
+  const sigH = canvas.height - sigTop
+  const out = document.createElement('canvas')
+  out.width = w; out.height = last + gap + sigH
+  const o = out.getContext('2d')!
+  o.fillStyle = '#ffffff'; o.fillRect(0, 0, w, out.height)
+  o.drawImage(canvas, 0, 0, w, last + gap, 0, 0, w, last + gap)
+  o.drawImage(canvas, 0, sigTop, w, sigH, 0, last + gap, w, sigH)
+  return out
 }
 
 const hex = (h: string): [number, number, number] => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) as [number, number, number]
