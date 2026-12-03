@@ -170,7 +170,8 @@ export function AgendaCard() {
               <label key={k} className="agenda-link-row"><b>{t}</b>
                 <select value="" onChange={async (e) => { if (e.target.value) await setKV(KEY_ALIAS, { ...aliases, [k]: e.target.value }) }}>
                   <option value="">Escolha o aluno…</option>
-                  {presencial.map((s) => <option key={s.id} value={s.id}>{titleCase(s.full_name)}</option>)}
+                  <optgroup label="Presencial">{presencial.map((s) => <option key={s.id} value={s.id}>{titleCase(s.full_name)}</option>)}</optgroup>
+                  <optgroup label="Consultoria (atendimento presencial)">{everyone.filter((s) => s.modality === 'online').map((s) => <option key={s.id} value={s.id}>{titleCase(s.full_name)}</option>)}</optgroup>
                   <option value="none">Não é aluno (esconder)</option>
                 </select>
               </label>

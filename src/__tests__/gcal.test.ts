@@ -64,3 +64,10 @@ test('reconhece o aluno pelo nome do evento', () => {
   expect(matchStudent('Gabi', st, { gabi: 'g1' })).toBe('g1') // vínculo salvo pelo treinador
   expect(matchStudent('Body Health', st, { 'body health': 'none' })).toBeUndefined()
 })
+
+test('nome com grafia diferente: Jonathan = Jhonatan = Johnatan', () => {
+  const st = [{ id: 'j', full_name: 'Jhonatan Teste' }, { id: 'o', full_name: 'Joana Exemplo' }]
+  expect(matchStudent('Jonathan', st)).toBe('j')
+  expect(matchStudent('Personal Johnatan', st)).toBe('j')
+  expect(matchStudent('Joana', st)).toBe('o')
+})

@@ -58,11 +58,13 @@ export function matchStudent(title: string, students: { id: string; full_name: s
   const key = titleKey(title)
   if (aliases[key]) return aliases[key] === 'none' ? undefined : aliases[key]
   if (NOT_CLASS.test(key)) return undefined
-  const t = ' ' + key.replace(/\b(personal|treino|aula|atendimento|presencial|com)\b/g, ' ').replace(/\s+/g, ' ') + ' '
+  // grafia solta: "Jonathan" = "Jhonatan" = "Johnatan" (sem h e sem letra dobrada)
+  const loose = (w: string) => w.replace(/h/g, '').replace(/(.)\1/g, '$1')
+  const t = ' ' + key.replace(/\b(personal|treino|aula|atendimento|presencial|com)\b/g, ' ').replace(/\s+/g, ' ').trim().split(' ').map(loose).join(' ') + ' '
   let best: { id: string; score: number } | undefined
   let tie = false
   for (const s of students) {
-    const parts = normalizeKey(s.full_name).split(' ').filter((p) => p.length >= 3)
+    const parts = normalizeKey(s.full_name).split(' ').filter((p) => p.length >= 3).map(loose).filter((p) => p.length >= 3)
     if (!parts.length) continue
     const hits = parts.filter((p) => t.includes(' ' + p + ' ')).length
     if (!hits) continue
