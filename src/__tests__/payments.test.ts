@@ -16,8 +16,9 @@ test('vencimento no mês sem baixa = a receber; vencido = atrasado', () => {
   expect(closingRow(st({ due_date: '2026-12-05' }), [], '2026-12', '2026-12-01')).toMatchObject({ state: 'aberto', open: 200 })
 })
 
-test('aluno sem nenhum registro de pagamento segue o status Em dia', () => {
-  expect(closingRow(st({ due_date: '2026-12-15' }), [], '2026-11', '2026-11-30')).toMatchObject({ state: 'em_dia', received: 200 })
+test('sem registro de pagamento não conta como recebido (nem presencial sem vencimento)', () => {
+  expect(closingRow(st({ due_date: '2026-12-15' }), [], '2026-11', '2026-11-30')).toMatchObject({ state: 'sem_baixa', received: 0, open: 200 })
+  expect(closingRow(st({ modality: 'presencial', due_date: undefined }), [], '2026-12', '2026-12-03')).toMatchObject({ state: 'sem_baixa', received: 0, open: 200 })
 })
 
 import { dualPrimary, muscleShares } from '../engine/exerciseSeed'

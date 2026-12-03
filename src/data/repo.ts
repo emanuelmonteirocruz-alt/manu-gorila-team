@@ -2,8 +2,8 @@
  * Repositório de alto nível — junta banco local + motor de cálculo.
  */
 import { db, getKV, LOCAL_TRAINER_ID, nowISO, save, softDelete, stableId, uid } from './db'
-import { paidUpdate } from '../domain/plan'
-import { paymentKey } from '../domain/payments'
+import { nextMonthSameDay, paidUpdate } from '../domain/plan'
+import { paymentKey, type Payment } from '../domain/payments'
 import type { Anamnese, CardioEntry, NutritionEntry, ExerciseProfile, Session, SessionExercise, SleepQuality, Student, WeekContext } from '../domain/types'
 import { aggregateSessions, setSessionDuration, setStudentWeight, addDays, toISODate, computeHourlyRate, weekStart, weekVerdict } from '../engine/metrics'
 import { resolveProfiles } from '../engine/classifier'
@@ -65,6 +65,26 @@ export async function registerPayment(s: Student, today = toISODate(new Date()))
   const upd = { ...s, ...paidUpdate(s, today) }
   await saveStudent(upd)
   return upd
+}
+
+/**
+ * Fechamento: marcar que o aluno pagou numa data e valor. Se o vencimento é até o fim daquele mês (ou está
+ * pendente/atrasado), dá baixa como o "Pagou" (vencimento vai para o mês seguinte); se o vencimento já está
+ * mais à frente, só registra o pagamento (corrige quem pagou antes de existir o registro).
+ */
+export async function markPaidOn(s: Student, paidOn: string, value: number): Promise<void> {
+  const monthEnd = `${paidOn.slice(0, 7)}-31`
+  const advance = !s.due_date || s.due_date <= monthEnd || s.payment_status !== 'em_dia'
+  const due = advance ? s.due_date ?? paidOn : paidOn
+  const id = await stableId(`${s.id}:pago:${due}`)
+  await save(db.followups, { id, student_id: s.id, key: paymentKey(due, paidOn, value), created_at: nowISO(), updated_at: nowISO(), _deleted: 0 })
+  if (advance) await saveStudent({ ...s, ...paidUpdate(s, paidOn) })
+}
+
+/** Desfaz um pagamento registrado; se ele tinha empurrado o vencimento, o vencimento volta. */
+export async function undoPayment(s: Student, p: Payment, today = toISODate(new Date())): Promise<void> {
+  await softDelete(db.followups, p.id)
+  if (s.due_date && s.due_date === nextMonthSameDay(p.due)) await saveStudent({ ...s, due_date: p.due, payment_status: p.due < today ? 'atrasado' : 'pendente' })
 }
 
 /**
