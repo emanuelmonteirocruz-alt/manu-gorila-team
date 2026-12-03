@@ -6,6 +6,9 @@ import type { FollowUp, Student } from './types'
  */
 export interface Payment { id: string; studentId: string; due: string; paidOn: string; value: number }
 
+/** Fechamento zerado: registros feitos antes desta data (lógica antiga) não contam mais. */
+export const PAYMENTS_START = '2026-12-01'
+
 export const paymentKey = (due: string, paidOn: string, value: number) => `pago:${due}|${paidOn}|${value}`
 
 export function parsePayments(rows: FollowUp[]): Payment[] {
@@ -13,7 +16,7 @@ export function parsePayments(rows: FollowUp[]): Payment[] {
   for (const r of rows) {
     if (r._deleted || !r.key.startsWith('pago:')) continue
     const [due, paidOn, value] = r.key.slice(5).split('|')
-    if (due && paidOn) out.push({ id: r.id, studentId: r.student_id, due, paidOn, value: Number(value) || 0 })
+    if (due && paidOn && paidOn >= PAYMENTS_START) out.push({ id: r.id, studentId: r.student_id, due, paidOn, value: Number(value) || 0 })
   }
   return out
 }
