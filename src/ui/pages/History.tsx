@@ -1,6 +1,6 @@
 import { topSetText } from '../format'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { ChevronDown, ChevronRight, FileText, Image as ImageIcon } from 'lucide-react'
+import { ChevronDown, ChevronRight, FileText, Image as ImageIcon, Smartphone } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { db, softDelete } from '../../data/db'
@@ -10,6 +10,7 @@ import type { Session, SessionExercise } from '../../domain/types'
 import { addDays, aggregateSessions, fmtBR, fmtNum, tonnage, toISODate } from '../../engine/metrics'
 import { isHeavy } from '../../engine/prescription'
 import { shareImage, sharePdf, templateD } from '../../pdf/templates'
+import { makeStory, shareStory } from '../../pdf/story'
 import { ConfirmButton, StudentSelect, useStudents } from '../components/common'
 import { WeeklyTable } from '../components/WeeklyTable'
 
@@ -128,6 +129,10 @@ function HistoryRow({ s, agg, pse, showStudent, student, open, onToggle, hideKg,
                   await (asImage ? shareImage(make, name) : sharePdf(make(), name))
                 }}>{asImage ? <><ImageIcon size={16} strokeWidth={1.8} /> Imagem do treino</> : <><FileText size={14} strokeWidth={1.8} /> PDF</>}</button>
               ))}
+              <button className="btn sm" onClick={async () => {
+                const st = await db.students.get(s.student_id)
+                await shareStory(makeStory(s, await profileLookup(), pse, st?.full_name ?? 'Aluno', await getBrand()), `treino-${(st?.full_name ?? 'aluno').split(' ')[0].toLowerCase()}-${s.date}`)
+              }}><Smartphone size={14} strokeWidth={1.8} /> Story Insta</button>
               <ConfirmButton label="Excluir treino" confirmLabel="Confirmar exclusão do treino" onConfirm={() => softDelete(db.sessions, s.id)} />
             </div>
           </div>

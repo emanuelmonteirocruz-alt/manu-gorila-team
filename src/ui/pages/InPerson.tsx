@@ -1,7 +1,7 @@
 import { presencialNext } from '../../domain/presencialWeek'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { waLink, waNumber } from '../../domain/whatsapp'
-import { Play, UserRound, Check, ChevronLeft, Link2, PencilLine, Circle, CircleDot, Download, Droplet, Flame, Mic, Square, X, FileText, Image as ImageIcon } from 'lucide-react'
+import { Play, UserRound, Check, ChevronLeft, Link2, PencilLine, Circle, CircleDot, Download, Droplet, Flame, Mic, Square, X, FileText, Image as ImageIcon, Smartphone } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { db, nowISO, save, uid } from '../../data/db'
@@ -17,6 +17,7 @@ import { parseSpoken, type SpokenEntry, type SpokenSet } from '../../voice/spoke
 import { autocorrect, type Correction } from '../../voice/autocorrect'
 import { getBrand } from '../../data/brand'
 import { imageOf, shareImage, sharePdf, templateD } from '../../pdf/templates'
+import { makeStory, shareStory } from '../../pdf/story'
 import { drawPreview } from '../../pdf/charts'
 import { saveFile } from '../../artifact/claude'
 import type { jsPDF } from 'jspdf'
@@ -361,7 +362,7 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
   const [ending, setEnding] = useState(false)
   const [pse, setPse] = useState<number | null>(null)
   const [result, setResult] = useState<{ level: SessionLevel; alert: DivergenceAlert | null; kcal: number; fatGrams: number } | null>(null)
-  const [pdf, setPdf] = useState<{ doc: jsPDF; make: () => jsPDF; name: string } | null>(null)
+  const [pdf, setPdf] = useState<{ doc: jsPDF; make: () => jsPDF; name: string; story: Promise<Blob> } | null>(null)
   const pdfCanvas = useRef<HTMLCanvasElement | null>(null)
   useEffect(() => {
     if (pdf && pdfCanvas.current) drawPreview(pdfCanvas.current, pdf.make)
@@ -541,11 +542,12 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
     setResult({ level: classifySessionLevel(pse, agg, c), alert: divergenceAlert(session.planned_microcycle, pse, c), kcal: agg.kcal, fatGrams: agg.fatGrams })
     // PDF do treino já pronto ao encerrar: o aluno está na sua frente
     const ex = await treinoDoDiaExtras(student, session)
-    const o = { studentName: student.full_name, showName: true, showEmphasis: false, brand: await getBrand(), modality: 'presencial' as const, phase: ex.phase, challenge: ex.challenge, cardio: ex.cardio, prevSame: ex.prevSame, lastTop: ex.lastTop, monthSessions: ex.monthSessions, weekDone: ex.weekDone }
+    const brand = await getBrand()
+    const o = { studentName: student.full_name, showName: true, showEmphasis: false, brand, modality: 'presencial' as const, phase: ex.phase, challenge: ex.challenge, cardio: ex.cardio, prevSame: ex.prevSame, lastTop: ex.lastTop, monthSessions: ex.monthSessions, weekDone: ex.weekDone }
     const bests = await previousBests(student.id, session)
     const make = () => templateD(session, lookup, pse, o, bests, ex.last)
     void imageOf(make)
-    setPdf({ doc: make(), make, name: `treino-${student.full_name.split(' ')[0].toLowerCase()}-${session.date}.pdf` })
+    setPdf({ doc: make(), make, name: `treino-${student.full_name.split(' ')[0].toLowerCase()}-${session.date}.pdf`, story: makeStory(session, lookup, pse, student.full_name, brand) })
   }
 
   const upd = (k: string, patch: Partial<Draft>) => setDrafts((d) => d.map((x) => (x.key === k ? { ...x, ...patch } : x)))
@@ -569,6 +571,7 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
               {/* compartilha na hora (sem espera), senão o celular bloqueia a janela de envio */}
               <button className="btn primary big" onClick={() => shareImage(pdf.make, pdf.name)}><ImageIcon size={16} strokeWidth={1.8} /> Enviar imagem</button>
               <button className="btn sm" onClick={() => sharePdf(pdf.doc, pdf.name)}><FileText size={14} strokeWidth={1.8} /> PDF</button>
+              <button className="btn sm" onClick={() => shareStory(pdf.story, pdf.name)}><Smartphone size={14} strokeWidth={1.8} /> Story Insta</button>
               {wa && <a className="btn big" href={wa} target="_blank" rel="noreferrer">Abrir conversa com {student.full_name.split(' ')[0]}</a>}
             </div>
             <div className="muted">No celular abre a janela de compartilhar: escolha o WhatsApp e o contato do aluno. No computador a imagem é baixada{wa ? ' e você anexa na conversa' : ''}.</div>
