@@ -90,7 +90,7 @@ function SessionDetail({ student, session, pse }: { student: Student; session: S
       const o = { studentName: student.full_name, showName: true, showEmphasis: false, brand: await getBrand(), modality: online ? 'online' as const : 'presencial' as const, challenge: online ? await challengeBase(student) : undefined }
       const bests = await previousBests(student.id, session)
       const ex = await treinoDoDiaExtras(student, session)
-      const o2 = online ? { ...o, cardio: ex.cardio, monthSessions: ex.monthSessions } : { ...o, monthSessions: ex.monthSessions, phase: ex.phase, challenge: ex.challenge, cardio: ex.cardio, prevSame: ex.prevSame, lastTop: ex.lastTop }
+      const o2 = online ? { ...o, cardio: ex.cardio, monthSessions: ex.monthSessions } : { ...o, monthSessions: ex.monthSessions, weekDone: ex.weekDone, phase: ex.phase, challenge: ex.challenge, cardio: ex.cardio, prevSame: ex.prevSame, lastTop: ex.lastTop }
       const make = () => templateD(session, lookup, pse, o2, bests, ex.last)
       if (alive) { void imageOf(make); setPdf({ doc: make(), make, name: `treino-${student.full_name.split(' ')[0].toLowerCase()}-${session.date}.pdf` }) }
     })()

@@ -1,3 +1,4 @@
+import { presencialNext } from '../../domain/presencialWeek'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Check, ChevronDown, ChevronRight, Copy, FileText, MessageSquare, Play, RefreshCw, Send, Trash2, TrendingUp, X } from 'lucide-react'
 import { Fragment, useMemo, useState } from 'react'
@@ -161,8 +162,8 @@ export function PresencialSummary({ student, goTreinos }: { student: Student; go
     const last = all[all.length - 1]
     if (!last) return null
     const labels = [...new Set(all.map((s) => s.label))].sort()
-    const idx = labels.indexOf(last.label)
-    const nextLabel = labels.length > 1 ? labels[(idx + 1) % labels.length] : null
+    // semana do calendário: na segunda o rodízio volta para o A
+    const nextLabel = labels.length > 1 ? presencialNext(all, toISODate(new Date()), labels).next : null
     // maior evolução: maior carga do último treino × a vez anterior no mesmo exercício
     const prev = await lastLoads(student.id, last)
     let best: { name: string; diff: number } | null = null

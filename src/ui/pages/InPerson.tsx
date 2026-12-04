@@ -1,3 +1,4 @@
+import { presencialNext } from '../../domain/presencialWeek'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { waLink, waNumber } from '../../domain/whatsapp'
 import { Play, UserRound, Check, ChevronLeft, Link2, PencilLine, Circle, CircleDot, Download, Droplet, Flame, Mic, Square, X, FileText, Image as ImageIcon } from 'lucide-react'
@@ -94,6 +95,12 @@ export default function InPerson() {
     for (const s of all) m[s.label] = s
     return m
   }, [student?.id]) ?? {}
+  // semana do calendário: na segunda o rodízio zera (1º treino da semana = A)
+  const weekPlan = useLiveQuery(async () => {
+    if (!student) return null
+    const all = await studentSessions(student, undefined, undefined, student.modality === 'online' ? { inPerson: 'only' } : {})
+    return presencialNext(all.filter((x) => x.exercises.length), toISODate(new Date()), LABELS)
+  }, [student?.id])
   // treino anterior do mesmo rótulo, sem contar a sessão em andamento (ela vira a "última" assim que é criada)
   const previousOf = useLiveQuery(async () => {
     if (!student || !session) return undefined
@@ -173,12 +180,12 @@ export default function InPerson() {
         <div className="grid">
           <div className="big-tiles">
             {LABELS.map((l) => (
-              <button key={l} className="tile" onClick={() => {
+              <button key={l} className={`tile ${weekPlan?.next === l ? 'next' : ''}`} onClick={() => {
                 setLabel(l)
                 const last = lastByLabel[l]
                 if (last?.muscle_groups.length) setGroups(last.muscle_groups)
               }}>
-                {l}<small>{lastByLabel[l] ? `último: ${fmtBR(lastByLabel[l].date)} · ${lastByLabel[l].muscle_groups.map((g) => g.replace('Perna - ', '')).join(', ')}` : 'novo'}</small>
+                {l}{weekPlan?.next === l && <small><b>próximo</b></small>}{weekPlan?.doneThisWeek.includes(l) && <small>✓ feito nesta semana</small>}<small>{lastByLabel[l] ? `último: ${fmtBR(lastByLabel[l].date)} · ${lastByLabel[l].muscle_groups.map((g) => g.replace('Perna - ', '')).join(', ')}` : 'novo'}</small>
               </button>
             ))}
           </div>
@@ -525,7 +532,7 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
     setResult({ level: classifySessionLevel(pse, agg, c), alert: divergenceAlert(session.planned_microcycle, pse, c), kcal: agg.kcal, fatGrams: agg.fatGrams })
     // PDF do treino já pronto ao encerrar: o aluno está na sua frente
     const ex = await treinoDoDiaExtras(student, session)
-    const o = { studentName: student.full_name, showName: true, showEmphasis: false, brand: await getBrand(), modality: 'presencial' as const, phase: ex.phase, challenge: ex.challenge, cardio: ex.cardio, prevSame: ex.prevSame, lastTop: ex.lastTop, monthSessions: ex.monthSessions }
+    const o = { studentName: student.full_name, showName: true, showEmphasis: false, brand: await getBrand(), modality: 'presencial' as const, phase: ex.phase, challenge: ex.challenge, cardio: ex.cardio, prevSame: ex.prevSame, lastTop: ex.lastTop, monthSessions: ex.monthSessions, weekDone: ex.weekDone }
     const bests = await previousBests(student.id, session)
     const make = () => templateD(session, lookup, pse, o, bests, ex.last)
     void imageOf(make)

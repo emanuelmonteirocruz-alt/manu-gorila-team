@@ -180,6 +180,8 @@ table.t { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 .tile { min-height: 84px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); box-shadow: var(--shadow); font-size: 16px; font-weight: 700; cursor: pointer; padding: 14px; text-align: left; color: var(--ink); }
 .tile:hover { border-color: var(--accent); }
 .tile small { display: block; color: var(--sub); font-weight: 500; font-size: 12px; margin-top: 4px; }
+.tile.next { border: 2px solid var(--accent); }
+.tile.next small b { color: var(--accent); }
 .steps { display: flex; gap: 8px; margin-bottom: 16px; }
 .steps span { flex: 1; text-align: center; height: 36px; display: grid; place-items: center; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); color: var(--sub); font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 8px; }
 .steps span.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }

@@ -183,6 +183,40 @@ export function setSealName(full?: string) {
   sealName = p.length ? (p.length > 1 ? `${p[0]} ${p[p.length - 1]}` : p[0]) : undefined
 }
 
+/**
+ * Quadro da semana (presencial, semana do calendário): SEG a SÁB com a letra do treino feito em cada dia.
+ * Dia sem treino: traço; dias que ainda não chegaram: ponto. Domingo só entra se treinou.
+ */
+export function weekStrip(d: jsPDF, y: number, monday: string, done: { date: string; label: string }[], upTo: string): number {
+  const DAYS = ['SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SÁB', 'DOM']
+  const dateOf = (i: number) => { const t = new Date(monday + 'T12:00:00'); t.setDate(t.getDate() + i); return t.toISOString().slice(0, 10) }
+  const n = done.some((x) => x.date === dateOf(6)) ? 7 : 6
+  const h = 46
+  card(d, PAGE.m, y, PAGE.w - 2 * PAGE.m, h, '#FFFFFF')
+  const W0 = PAGE.w - 2 * PAGE.m
+  text(d, 'SEMANA', PAGE.m + 12, y + 18, { size: 6.3, bold: true, c: C.sub })
+  const cnt = done.filter((x) => x.date >= monday && x.date <= upTo).length
+  text(d, String(cnt), PAGE.m + 12, y + 35, { size: 15, bold: true, c: C.heavy })
+  d.setFont('helvetica', 'bold'); d.setFontSize(15)
+  text(d, cnt === 1 ? 'treino' : 'treinos', PAGE.m + 12 + d.getTextWidth(String(cnt)) + 3, y + 35, { size: 6.5, c: C.sub })
+  const x0 = PAGE.m + 70, cw = (W0 - 70 - 8) / n
+  for (let i = 0; i < n; i++) {
+    const day = dateOf(i), cx = x0 + cw * i + cw / 2
+    const lbl = done.filter((x) => x.date === day).map((x) => x.label.replace(/^Treino\s*/i, '')).join('+')
+    text(d, DAYS[i], cx, y + 15, { size: 5.6, bold: true, c: C.sub, align: 'center' })
+    if (lbl) {
+      fill(d, C.heavy); d.roundedRect(cx - 11, y + 21, 22, 16, 5, 5, 'F')
+      text(d, lbl, cx, y + 32, { size: lbl.length > 2 ? 6.5 : 8.5, bold: true, c: '#ffffff', align: 'center' })
+    } else if (day <= upTo) {
+      fill(d, C.grid); d.roundedRect(cx - 11, y + 21, 22, 16, 5, 5, 'F')
+      text(d, '—', cx, y + 32, { size: 8, c: C.sub, align: 'center' })
+    } else {
+      fill(d, C.grid); d.circle(cx, y + 29, 1.6, 'F')
+    }
+  }
+  return y + h + 8
+}
+
 /** Assinatura do treinador no fim da página, como numa prescrição: assinatura, traço, nome e CREF. */
 export function signature(d: jsPDF) {
   const cx = PAGE.w / 2, lineY = PAGE.h - 22

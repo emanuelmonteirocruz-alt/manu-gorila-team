@@ -121,7 +121,7 @@ function HistoryRow({ s, agg, pse, showStudent, student, open, onToggle, hideKg,
                   const st = await db.students.get(s.student_id)
                   const lookup = await profileLookup()
                   const ex = st ? await treinoDoDiaExtras(st, s) : { phase: null, challenge: undefined, last: {}, cardio: null, prevSame: null, lastTop: {}, monthSessions: undefined }
-                  const o = { studentName: st?.full_name, showName: true, showEmphasis: false, brand: await getBrand(), modality: st?.modality, phase: ex.phase, challenge: ex.challenge, cardio: ex.cardio, prevSame: ex.prevSame, lastTop: ex.lastTop, monthSessions: ex.monthSessions }
+                  const o = { studentName: st?.full_name, showName: true, showEmphasis: false, brand: await getBrand(), modality: st?.modality, phase: ex.phase, challenge: ex.challenge, cardio: ex.cardio, prevSame: ex.prevSame, lastTop: ex.lastTop, monthSessions: ex.monthSessions, weekDone: 'weekDone' in ex ? ex.weekDone : undefined }
                   const bests = await previousBests(s.student_id, s)
                   const make = () => templateD(s, lookup, pse, o, bests, ex.last)
                   const name = `treino-${(st?.full_name ?? 'aluno').split(' ')[0].toLowerCase()}-${s.date}.pdf`

@@ -7,10 +7,10 @@ import type { jsPDF } from 'jspdf'
 import type { BestSet, LoadRow } from '../data/reportData'
 import { saveFile } from '../artifact/claude'
 import { DIET_LABEL, type Microcycle, type Session, type WeekContext } from '../domain/types'
-import { aggregateSessions, challengeLevel, fmtBR, fmtNum, type Aggregate, type ProfileLookup, type WeekVerdict } from '../engine/metrics'
+import { aggregateSessions, challengeLevel, fmtBR, fmtNum, weekStart, type Aggregate, type ProfileLookup, type WeekVerdict } from '../engine/metrics'
 import {
-  C, PAGE, applyBrand, badgeRow, card, chartSeal, deltaPill, fill, header, iconFlame, iconTrend, legend, lineSeries,
-  muscleRanking, newDoc, renderImage, ring, seal, sectionTitle, setSealName, signature, SIG_H, text, type MuscleRow, type PdfBrand,
+  C, PAGE, applyBrand, badgeRow, card, chartSeal, deltaPill, fill, header, iconFlame, iconTrend, legend, lineSeries, stroke,
+  muscleRanking, newDoc, renderImage, ring, weekStrip, seal, sectionTitle, setSealName, signature, SIG_H, text, type MuscleRow, type PdfBrand,
 } from './charts'
 
 export interface WeekPoint {
@@ -37,6 +37,8 @@ export interface ReportOptions {
   phase?: Microcycle | null
   /** cardio do período (dia, semana ou mês do relatório): entra no quadro de calorias */
   cardio?: { kcal: number; minutes: number; sessions: number; days: number } | null
+  /** Presencial: treinos da semana do calendário (segunda a domingo) até este, para o quadro da semana */
+  weekDone?: { date: string; label: string }[]
   /** Treino do dia: nº do treino no mês (este incluído), para "8º treino em dezembro" */
   monthSessions?: number
   /** Treino do dia: séries da última vez desse mesmo treino (para "+2 vs último Treino A") */
@@ -764,26 +766,45 @@ export function templateC(month: string, lifts: KeyLift[], weeks: WeekPoint[], o
     }
   }
 
-  const liftsShown = isOnline(o) ? [] : lifts.slice(0, o.showEmphasis ? 2 : 3)
+  // quantos exercícios cabem sem apertar as semanas, o sono/dieta e as calorias embaixo
+  const roomFor = Math.floor((BOTTOM - y - 20 - weeks.length * 20 - (isOnline(o) ? 0 : 58) - 70) / 64)
+  const liftsShown = isOnline(o) ? [] : lifts.slice(0, Math.max(1, Math.min(o.showEmphasis ? 2 : 3, roomFor)))
   if (liftsShown.length) {
     sectionTitle(d, 'Evolução de carga', y + 6)
     chartSeal(d, PAGE.m + W, y + 6)
     y += 12
   }
   for (const l of liftsShown) {
-    const first = l.points[0]?.kg ?? 0
-    const lastKg = l.points[l.points.length - 1]?.kg ?? 0
-    const diff = lastKg - first
+    // maior carga de cada SEMANA do calendário (segunda): um ponto por semana, com o kg escrito
+    const byWeek = new Map<string, number>()
+    for (const p of l.points) { const w = weekStart(p.date); byWeek.set(w, Math.max(byWeek.get(w) ?? 0, p.kg)) }
+    const pts = [...byWeek.entries()].sort((a, b) => a[0].localeCompare(b[0]))
+    const first = pts[0]?.[1] ?? 0, lastKg = pts[pts.length - 1]?.[1] ?? 0, diff = lastKg - first
     const unit = l.perSide ? 'kg/lado' : 'kg'
-    card(d, PAGE.m, y, W, 32)
-    text(d, l.name, PAGE.m + 10, y + 13, { size: 8.5, bold: true })
-    const multi = l.points.length > 1
-    text(d, multi ? `${fmtNum(first)} > ${fmtNum(lastKg)} ${unit}` : `${l.points.length} registro no mês`, PAGE.m + 10, y + 25, { size: 7, c: C.sub })
-    const sb = { x: PAGE.m + 140, y: y + 6, w: 100, h: 20 }
-    if (multi) lineSeries(d, sb, l.points.map((p) => p.kg), Math.max(...l.points.map((p) => p.kg)) * 1.05, C.heavy)
-    if (multi && diff !== 0) iconTrend(d, PAGE.m + W - 72, y + 17, 8, diff > 0, diff > 0 ? C.heavy : C.sub)
-    text(d, multi ? `${diff >= 0 ? '+' : ''}${fmtNum(diff)} ${unit}` : `${fmtNum(lastKg)} ${unit}`, PAGE.m + W - 10, y + 21, { size: 11, bold: true, c: multi && diff > 0 ? C.heavy : C.ink, align: 'right' })
-    y += 36
+    const multi = pts.length > 1
+    const h = multi ? 58 : 32
+    card(d, PAGE.m, y, W, h)
+    text(d, l.name, PAGE.m + 10, y + 14, { size: 8.5, bold: true })
+    const vt = multi ? `${diff >= 0 ? '+' : ''}${fmtNum(diff, Number.isInteger(diff) ? 0 : 1)} ${unit}` : `${fmtNum(lastKg)} ${unit}`
+    text(d, vt, PAGE.m + W - 10, y + 14, { size: 10, bold: true, c: multi && diff > 0 ? C.heavy : C.ink, align: 'right' })
+    d.setFont('helvetica', 'bold'); d.setFontSize(10)
+    if (multi && diff !== 0) iconTrend(d, PAGE.m + W - 10 - d.getTextWidth(vt) - 7, y + 10.5, 6, diff > 0, diff > 0 ? C.heavy : C.sub)
+    if (multi) {
+      const box = { x: PAGE.m + 24, y: y + 27, w: W - 48, h: 12 }
+      const lo = Math.min(...pts.map((p) => p[1])), hi = Math.max(...pts.map((p) => p[1]))
+      const span = Math.max(hi - lo, hi * 0.08, 1)
+      const xs = pts.map((_, k) => box.x + (pts.length === 1 ? box.w / 2 : (box.w * k) / (pts.length - 1)))
+      const ys = pts.map((p) => box.y + box.h - ((p[1] - lo) / span) * box.h)
+      stroke(d, C.heavy); d.setLineWidth(1.6)
+      for (let k = 1; k < pts.length; k++) d.line(xs[k - 1], ys[k - 1], xs[k], ys[k])
+      pts.forEach((p, k) => {
+        const best = p[1] === hi && k === pts.findIndex((q) => q[1] === hi)
+        fill(d, best ? C.heavy : '#FFFFFF'); stroke(d, C.heavy); d.setLineWidth(1.2); d.circle(xs[k], ys[k], 2.6, 'FD')
+        text(d, `${fmtNum(p[1], Number.isInteger(p[1]) ? 0 : 1)}`, xs[k], ys[k] - 5, { size: 6.5, bold: true, c: best ? C.heavy : C.ink, align: 'center' })
+        text(d, fmtBR(p[0]).slice(0, 5), xs[k], y + h - 7, { size: 5.6, c: C.sub, align: 'center' })
+      })
+    } else text(d, '1 semana registrada no mês', PAGE.m + 10, y + 25, { size: 7, c: C.sub })
+    y += h + 6
   }
 
   const focusH = o.showEmphasis ? 54 + Math.min(5, Object.keys(monthAgg.byGroup).length) * 17 + 10 : 0
@@ -864,6 +885,7 @@ export function templateD(session: Session, lookup: ProfileLookup, pse: number |
   if (pse != null && !isOnline(o)) a.intensityReal = Math.round(0.45 * pse * 10 + 0.55 * a.intensityPrescribed)
   let y = heroCard(d, 92, o, a, undefined, `${session.exercises.length} exercícios`, pse, isOnline(o) ? levelOfTraining(session.label, a) : undefined)
   if (!isOnline(o)) y = phaseStrip(d, y, o.phase, CH_LABEL[session.label] ? levelOfTraining(session.label, a) : null, session.label)
+  if (!isOnline(o) && o.weekDone?.length) y = weekStrip(d, y, weekStart(session.date), o.weekDone, session.date)
 
   // recordes pessoais (só presencial, com carga)
   const peakOf = (e: Session['exercises'][number]) => Math.max(e.load_kg ?? 0, ...(e.loads ?? []).map((k) => k ?? 0))
@@ -965,6 +987,12 @@ export function templateE(weekStartDate: string, items: WeekSession[], cur: Aggr
     text(d, 'Adaptação inicial', PAGE.m + 12, y + 16, { size: 10.5, bold: true, c: C.zoneInk.choque })
     text(d, 'carga e volume ajustados à sua resposta ao treino', PAGE.m + 12, y + 27, { size: 7, c: C.zoneInk.choque })
     y += 44
+  }
+  // presencial: quadro da semana do calendário (letra do treino em cada dia)
+  if (!isOnline(o) && items.length) {
+    const end = new Date(weekStartDate + 'T12:00:00'); end.setDate(end.getDate() + 6)
+    const today = new Date().toISOString().slice(0, 10), endIso = end.toISOString().slice(0, 10)
+    y = weekStrip(d, y, weekStart(weekStartDate), items.map((i) => ({ date: i.session.date, label: i.session.label })), endIso < today ? endIso : today)
   }
 
   // conquistas da semana

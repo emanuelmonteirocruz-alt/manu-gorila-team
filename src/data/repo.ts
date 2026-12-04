@@ -393,7 +393,7 @@ export async function lastLoads(studentId: string, session: Pick<Session, 'id' |
 }
 
 /** Extras do PDF "Treino do Dia" presencial: fase da semana, nível de estímulo e carga da última vez por exercício. */
-export async function treinoDoDiaExtras(student: Student, session: Session): Promise<{ phase: Session['planned_microcycle']; challenge?: { baseSession: number; baseWeek: string; byLabel: Record<string, number> }; last: Record<string, number>; cardio: CardioSummary; prevSame?: { sets: number; label: string } | null; lastTop?: Record<string, string>; monthSessions: number }> {
+export async function treinoDoDiaExtras(student: Student, session: Session): Promise<{ phase: Session['planned_microcycle']; challenge?: { baseSession: number; baseWeek: string; byLabel: Record<string, number> }; last: Record<string, number>; cardio: CardioSummary; prevSame?: { sets: number; label: string } | null; lastTop?: Record<string, string>; monthSessions: number; weekDone?: { date: string; label: string }[] }> {
   const cardio = await cardioSummary(student.id, session.date, session.date)
   // quantos treinos no mês até este (este incluído): "8º treino em dezembro"
   // atendimento presencial de aluno da consultoria: conta e compara só com os outros atendimentos presenciais dele
@@ -426,6 +426,8 @@ export async function treinoDoDiaExtras(student: Student, session: Session): Pro
     })(),
     lastTop: Object.fromEntries(Object.entries(ll).map(([k, v]) => [k, topSetText(v.exercise.loads ?? v.sets.map((x) => x.kg), v.exercise.reps, v.perSide)])),
     monthSessions,
+    // quadro da semana: treinos da semana do calendário (segunda) até este
+    weekDone: (await studentSessions(student)).filter((x) => x.exercises.length && x.date >= weekStart(session.date) && (x.date < session.date || x.id === session.id || (x.date === session.date && x.created_at <= session.created_at))).map((x) => ({ date: x.date, label: x.label })),
   }
 }
 
