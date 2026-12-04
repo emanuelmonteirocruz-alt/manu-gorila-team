@@ -28,6 +28,7 @@ O usuário escreve em português: responda em português, de forma curta.
 - Consultoria: sem comparação ou lista de músculos nos PDFs (exceção: no "Treino a treino" do Semana × Semana, cada treino leva o nome dos músculos principais e é comparado com o treino da semana anterior de mesmo foco); sem gramas de gordura; sem "equivalente em caminhada".
 - Nomes das fases: "Fase de consolidação", "Base e controle técnico", "Pico de estímulo". Semana regenerativa deve ficar evidente ("redução planejada de volume"), sem a frase "não é perda de treino".
 - Manter o termo "mais intensidade".
+- **Evolução de carga = gráfico de linha** (aprovado pelo Emanuel): um ponto por semana com a maior carga escrita no ponto, data embaixo, ponto da maior carga preenchido e o ganho no canto ("▲ +8 kg"). Modelo: "Evolução de carga" do Resumo do mês presencial (`templateC`).
 - **Pergunte antes de mudar o layout** ou propor algo grande, com exemplos de opções.
 - **Mudança visual (PDF, gráfico, tela): gere a prévia, mande a imagem e só suba depois do ok do Emanuel.** Prévia = branch separada (a Vercel gera o link); a `main` publica direto para os alunos.
 - Telas clean: pouco texto, um caminho só para cada ação (excluir aluno só na ficha; colar WhatsApp no topo da Consultoria e em cada aluno), Painel só com o que é do dia.
