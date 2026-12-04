@@ -121,7 +121,7 @@ export async function renderStory(s: StoryData, brand: { primary: string; accent
   return new Promise((ok) => cv.toBlob((b) => ok(b!), 'image/png'))
 }
 
-/** Logo sem o fundo preto: o brilho vira opacidade (só o desenho branco fica). */
+/** Logo recortada no tamanho do desenho (sem a borda preta sobrando). */
 async function logoCutout(src: string): Promise<HTMLCanvasElement | null> {
   const img = await loadImg(src)
   if (!img) return null
@@ -136,10 +136,10 @@ async function logoCutout(src: string): Promise<HTMLCanvasElement | null> {
     d.data[i] = d.data[i + 1] = d.data[i + 2] = 255; d.data[i + 3] = a
     if (a > 30) { const p = i / 4, x = p % cv.width, y = (p / cv.width) | 0; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y }
   }
-  c.putImageData(d, 0, 0)
   if (x1 <= x0) return null
+  // recorte da logo ORIGINAL (fundo preto mantido): o gorila preto dentro do "A" continua aparecendo
   const out = document.createElement('canvas'); out.width = x1 - x0 + 1; out.height = y1 - y0 + 1
-  out.getContext('2d')!.drawImage(cv, -x0, -y0)
+  out.getContext('2d')!.drawImage(img, -x0, -y0)
   return out
 }
 
@@ -156,13 +156,14 @@ export async function renderSticker(s: StoryData, brand: { logo: string | null }
     : [['EXERCÍCIOS', s.exercises], ['REPETIÇÕES', s.reps], ['KCAL', s.kcal]]
   const foot = `${s.student} · ${s.date} · ${STORY_HANDLE}`
   const logo = brand.logo ? await logoCutout(brand.logo) : null
-  const LOGO_H = 110
+  const LOGO_H = 150, BP = 30 // logo maior, num selo preto arredondado (marca em evidência)
+  const logoW = logo ? LOGO_H * logo.width / logo.height : 0
   // mede para a figurinha ter só o tamanho do conteúdo
   const m = document.createElement('canvas').getContext('2d')!
   const tw = (t: string, f: string, gap = 0) => { m.font = f; return m.measureText(t).width + gap * t.length }
   const colW = stats.map(([k, v]) => Math.max(tw(k, F(19), 3), tw(fmtNum(v), F(54))) + 44)
-  const W = Math.ceil(PAD * 2 + Math.max(tw(big, F(124)), tw(s.focus, F(54)), colW.reduce((a, b) => a + b, 0) - 44, tw(foot, F(24, 500)), logo ? LOGO_H * logo.width / logo.height : 0))
-  const H = PAD * 2 + (logo ? LOGO_H + 40 : 0) + 30 + 64 + 40 + 30 + 120 + 40 + 26 + 60 + 40 + 26
+  const W = Math.ceil(PAD * 2 + Math.max(tw(big, F(124)), tw(s.focus, F(54)), colW.reduce((a, b) => a + b, 0) - 44, tw(foot, F(24, 500)), logo ? logoW + 2 * BP : 0))
+  const H = PAD * 2 + (logo ? LOGO_H + 2 * BP + 44 : 0) + 30 + 64 + 40 + 30 + 120 + 40 + 26 + 60 + 40 + 26
   const cv = document.createElement('canvas'); cv.width = W; cv.height = H
   const c = cv.getContext('2d')!
   c.shadowColor = 'rgba(0,0,0,0.55)'; c.shadowBlur = 16; c.shadowOffsetY = 2
@@ -172,7 +173,12 @@ export async function renderSticker(s: StoryData, brand: { logo: string | null }
     for (const ch of t) { c.fillText(ch, cx, y); cx += c.measureText(ch).width + gap }
   }
   let y = PAD
-  if (logo) { c.drawImage(logo, PAD, y, LOGO_H * logo.width / logo.height, LOGO_H); y += LOGO_H + 40 }
+  if (logo) {
+    c.fillStyle = '#000000'; c.beginPath(); c.roundRect(PAD, y, logoW + 2 * BP, LOGO_H + 2 * BP, 28); c.fill()
+    c.shadowColor = 'transparent'; c.drawImage(logo, PAD + BP, y + BP, logoW, LOGO_H)
+    c.shadowColor = 'rgba(0,0,0,0.55)'; c.fillStyle = '#ffffff'
+    y += LOGO_H + 2 * BP + 44
+  }
   y += 22; spaced('TREINO DE HOJE', PAD, y, 22, 4)
   y += 64; c.font = F(54); c.fillText(s.focus || 'Treino do dia', PAD, y - 8)
   y += 40 + 22; spaced(hasKg ? 'QUILOS LEVANTADOS' : 'SÉRIES DE TRABALHO', PAD, y, 22, 4)
