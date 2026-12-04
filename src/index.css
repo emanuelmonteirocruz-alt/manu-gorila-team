@@ -655,6 +655,6 @@ details.more-opts[open] > summary { margin-bottom: 8px; }
 .pay-form label { display: grid; gap: 2px; font-size: 12px; color: var(--sub); }
 
 /* Config: exercícios no celular só com nome e origem */
-@media (max-width: 600px) { .cache-t td:nth-child(2), .cache-t td:nth-child(4) { display: none; } }
+@media (max-width: 600px) { .cache-t td:nth-child(3), .cache-t td:nth-child(5) { display: none; } }
 
 .pse-card .cancel-session { justify-self: start; }

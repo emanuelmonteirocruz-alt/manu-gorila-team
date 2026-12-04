@@ -113,3 +113,11 @@ export async function mergeProfile(from: ExerciseProfile, to: ExerciseProfile): 
   await deleteProfiles([from.key])
   return n
 }
+
+/** Desfazer exclusão: o exercício volta (e volta para a nuvem na próxima sincronização). */
+export async function restoreProfiles(list: ExerciseProfile[]) {
+  if (!list.length) return
+  await db.exerciseCache.bulkPut(list.map((p) => ({ ...p, updated_at: nowISO(), _dirty: 1 as const })))
+  const keys = new Set(list.map((p) => p.key))
+  await setKV('cache_deleted', (await getKV<string[]>('cache_deleted', [])).filter((k) => !keys.has(k)))
+}
