@@ -8,6 +8,8 @@ import type { Session } from '../domain/types'
 import { saveFile } from '../artifact/claude'
 
 export const STORY_HANDLE = '@emanuelcruzz'
+/** Mensagem que vai junto com o story (legenda no WhatsApp). */
+export const STORY_TEXT = `Tenha orgulho do seu processo! Poste seu treino no Insta e me marque: ${STORY_HANDLE}`
 
 export interface StoryData {
   focus: string
@@ -130,7 +132,7 @@ export async function shareStory(blob: Promise<Blob> | Blob, filename: string) {
   const file = new File([await blob], name, { type: 'image/png' })
   const nav = navigator as Navigator & { canShare?: (data: ShareData) => boolean }
   if (nav.canShare?.({ files: [file] })) {
-    try { await nav.share({ files: [file] }); return } catch { /* cancelado: salva */ }
+    try { await nav.share({ files: [file], text: STORY_TEXT }); return } catch { /* cancelado: salva */ }
   }
   await saveFile(name, file)
 }
