@@ -103,7 +103,6 @@ export const LIBRARY: LibSeed[] = [
   ['Flexão diamante', T, 'tríceps', 'multi', 'livre', ['flexão fechada', 'diamante']],
   ['Pullover com halter', PE, 'peitoral/dorsal', 'multi', 'livre', ['pullover halter', 'pullover no banco']],
   ['Svend press', PE, 'peitoral', 'mono', 'livre', ['svend', 'aperto de anilha']],
-  ['Paralelas para peito', PE, 'peitoral inferior', 'multi', 'livre', ['mergulho peito', 'dips peito', 'paralela inclinada']],
   ['Peck deck unilateral', PE, 'peitoral', 'mono', 'maq', ['voador unilateral']],
 
   // ---------------- Costas ----------------
@@ -190,7 +189,6 @@ export const LIBRARY: LibSeed[] = [
   ['Tríceps barra V', T, 'tríceps', 'mono', 'maq', ['triceps v', 'barra v', 'triceps triangulo']],
   ['Tríceps máquina', T, 'tríceps', 'mono', 'maq', ['triceps maquina', 'triceps articulado', 'mergulho maquina']],
   ['Tríceps banco', T, 'tríceps', 'multi', 'livre', ['mergulho no banco', 'bench dips', 'triceps no banco', 'paralela no banco']],
-  ['Paralelas assistida', T, 'tríceps', 'multi', 'maq', ['paralela graviton', 'mergulho assistido']],
 
   // ---------------- Abdômen / core ----------------
   ['Abdominal infra', A, 'reto abdominal inferior', 'mono', 'livre', ['infra', 'elevação de pernas', 'abdominal inferior']],

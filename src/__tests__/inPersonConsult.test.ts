@@ -38,3 +38,20 @@ describe('juntar exercício duplicado', () => {
     expect((await db.exerciseCache.get('paralelas'))?.aliases).toContain('paralelas para triceps')
   })
 })
+
+describe('uma paralela só', () => {
+  it('paralelas para peito / assistida / livre viram "Paralelas" nos treinos e no catálogo', async () => {
+    const { consolidateDips } = await import('../engine/classifier')
+    const prof = (key: string, name: string, source: 'seed' | 'trainer') => ({ key, name, aliases: [], muscle_group: 'Tríceps', mechanic: 'multiarticular' as const, implement: 'livre' as const, disputed: false, source })
+    await db.exerciseCache.bulkPut([prof('paralelas para peito', 'Paralelas para peito', 'seed'), prof('paralelas livre', 'Paralelas livre', 'trainer'), prof('triceps banco', 'Tríceps banco', 'seed')])
+    const ex = (key: string, name: string) => ({ id: key, position: 0, exercise_key: key, display_name: name, valid_sets: 3, warmup_sets: 0, heavy_sets: 0, reps: [], drop_set: false })
+    await db.sessions.put({ ...sess('on1', '2026-12-02', 'presencial'), id: 'dp', exercises: [ex('paralelas para peito', 'Paralelas para peito'), ex('paralelas livre', 'Paralelas livre'), ex('paralela assistida', 'Paralela assistida'), ex('triceps banco', 'Tríceps banco')] })
+    await consolidateDips()
+    const keys = (await db.sessions.get('dp'))!.exercises.map((e) => e.exercise_key)
+    expect(keys).toEqual(['paralelas', 'paralelas', 'paralelas', 'triceps banco'])
+    expect(await db.exerciseCache.get('paralelas para peito')).toBeUndefined()
+    expect(await db.exerciseCache.get('paralelas livre')).toBeUndefined()
+    expect((await db.exerciseCache.get('paralelas'))?.muscle_group).toBe('Peito')
+    expect(await db.exerciseCache.get('triceps banco')).toBeDefined()
+  })
+})

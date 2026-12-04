@@ -58,7 +58,8 @@ const SEED: Seed[] = [
   ['Tríceps corda', 'Tríceps', 'tríceps', 'mono', 'maq', ['triceps corda', 'corda']],
   ['Tríceps pulley', 'Tríceps', 'tríceps', 'mono', 'maq', ['triceps barra', 'triceps polia']],
   ['Tríceps francês', 'Tríceps', 'tríceps cabeça longa', 'mono', 'livre', ['frances', 'triceps testa', 'testa']],
-  ['Paralelas', 'Tríceps', 'tríceps', 'multi', 'livre', ['paralela', 'mergulho', 'dips', 'mergulho paralela']],
+  // uma paralela só (livre, assistida, para peito, para tríceps): conta peito e tríceps inteiros (decisão do Emanuel)
+  ['Paralelas', 'Peito', 'peitoral inferior', 'multi', 'livre', ['paralela', 'mergulho', 'dips', 'mergulho paralela', 'paralelas para peito', 'paralela para peito', 'paralelas para triceps', 'paralela para triceps', 'paralelas livre', 'paralela livre', 'paralelas assistida', 'paralela assistida', 'paralela graviton', 'mergulho assistido', 'mergulho peito', 'dips peito', 'paralela inclinada']],
   ['Abdominal', 'Abdômen', 'reto abdominal', 'mono', 'livre', ['abdominal supra', 'crunch']],
   ['Prancha', 'Abdômen', 'core', 'mono', 'livre', []],
 ]
@@ -92,7 +93,7 @@ export const SEED_PROFILES: ExerciseProfile[] = (() => {
 })()
 
 /** Versão do banco: quando muda, aparelhos já instalados recebem os exercícios novos. */
-export const SEED_VERSION = 6
+export const SEED_VERSION = 7
 
 /** Heurística offline usada só quando IA indisponível (marcada como 'heuristic' para revisão). */
 export function heuristicProfile(name: string, activeGroups: string[]): ExerciseProfile {
@@ -139,7 +140,10 @@ export function heuristicProfile(name: string, activeGroups: string[]): Exercise
  */
 const Q = 'Perna - Quadríceps', P = 'Perna - Posterior', G = 'Glúteo', AD = 'Adutores'
 const PELLAND = 'Pelland et al. 2024: sinergista = 0,5 série'
-interface ShareRule { re: RegExp; primaries: string[]; synergists: string[]; except?: RegExp; source: string }
+interface ShareRule { re: RegExp; primaries: string[]; synergists: string[]; full?: string[]; except?: RegExp; source: string }
+/** Paralela que não é paralela: no banco, elevação de joelhos/abdominal na paralela. */
+export const DIPS_NOT = /banco|bench|joelho|infra|capitao|elevacao|abdom/
+export const isDips = (key: string) => /(paralela|mergulho|dips)/.test(key) && !DIPS_NOT.test(key)
 const RULES: ShareRule[] = [
   // agachar / empurrar com a perna: glúteo e adutores cresceram, posterior não (Kubo 2019; Maeo 2023 no leg press)
   { re: /(sumo|afastad|pes abertos|base larga|leg|hack|agach|squat|belt|pendul)/, primaries: [Q, G], synergists: [Q, G, AD], except: /bulgaro|afundo|passada|avanco|lunge|step|subida|pistol|extens|abdu|adut/, source: `${PELLAND} · Kubo 2019, Maeo 2023: glúteo e adutores crescem; posterior de coxa não` },
@@ -149,8 +153,9 @@ const RULES: ShareRule[] = [
   { re: /(stiff|terra|good morning|rdl|romeno|levantamento)/, primaries: [P, G], synergists: [P, G], except: /flexor|flexora/, source: `${PELLAND} · extensão de quadril (glúteo e posterior)` },
   // empurrar horizontal: tríceps (extensão do cotovelo) e ombro anterior (flexão do ombro)
   { re: /(supino|flexao bra|push up|\bapoio\b|chest press|press peito)/, primaries: ['Peito'], synergists: ['Tríceps', 'Ombro'], source: `${PELLAND} · tríceps e ombro anterior` },
-  // paralelas: o principal é o do cadastro (peito ou tríceps); o outro e o ombro anterior = 0,5. No banco: só tríceps
-  { re: /(paralela|mergulho|dips)/, primaries: ['Peito', 'Tríceps'], synergists: ['Peito', 'Tríceps', 'Ombro'], except: /banco|bench|joelho|infra|capitao/, source: `${PELLAND} · peito, tríceps e ombro anterior` },
+  // paralelas: EXCEÇÃO decidida pelo Emanuel — peito e tríceps contam inteiros (os dois são motores principais
+  // na paralela: EMG da paralela até a fadiga, 2022); ombro anterior = 0,5. No banco: só tríceps
+  { re: /(paralela|mergulho|dips)/, primaries: ['Peito', 'Tríceps'], synergists: ['Peito', 'Tríceps', 'Ombro'], full: ['Peito', 'Tríceps'], except: DIPS_NOT, source: 'Exceção (decisão do Emanuel): peito e tríceps inteiros · ombro anterior 0,5 (Pelland 2024)' },
   // empurrar vertical: tríceps
   { re: /(desenvolv|militar|arnold|landmine|press ombro)/, primaries: ['Ombro'], synergists: ['Tríceps'], source: `${PELLAND} · extensão do cotovelo` },
   // puxar: bíceps (flexão do cotovelo)
@@ -159,15 +164,16 @@ const RULES: ShareRule[] = [
 
 const ruleFor = (k: string, primary: string) => RULES.find((r) => r.primaries.includes(primary) && r.re.test(k) && !r.except?.test(k))
 
-/** Músculo principal conta a série inteira (paralelas: só o principal do cadastro; o outro é sinergista). */
-export function dualPrimary(_name: string, primary: string): string[] {
-  return [primary]
+/** Músculos que contam a série inteira (paralelas: peito e tríceps). */
+export function dualPrimary(name: string, primary: string): string[] {
+  const r = ruleFor(normalizeKey(name), primary)
+  return r?.full ? [...new Set([primary, ...r.full])] : [primary]
 }
 
 /** Distribuição de uma série entre músculos: principal = 1, sinergistas = 0,5 (sem repetir o principal). */
 export function muscleShares(name: string, primary: string): { group: string; share: number }[] {
   const r = ruleFor(normalizeKey(name), primary)
-  return [{ group: primary, share: 1 }, ...(r?.synergists ?? []).filter((g) => g !== primary).map((g) => ({ group: g, share: 0.5 }))]
+  return [{ group: primary, share: 1 }, ...(r?.synergists ?? []).filter((g) => g !== primary).map((g) => ({ group: g, share: r?.full?.includes(g) ? 1 : 0.5 }))]
 }
 
 /** Para a tela de exercícios: os músculos com o peso e a fonte da regra. */

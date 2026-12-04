@@ -18,7 +18,7 @@ describe('banco de exercícios', () => {
   })
   it('reconhece exercícios menos comuns pelo nome ou apelido', () => {
     const cases: [string, string][] = [
-      ['paralela', 'Tríceps'], ['remada cavalinho', 'Costas'], ['puxada supinada', 'Costas'], ['graviton', 'Costas'],
+      ['paralela', 'Peito'], ['paralela assistida', 'Peito'], ['remada cavalinho', 'Costas'], ['puxada supinada', 'Costas'], ['graviton', 'Costas'],
       ['face pull', 'Ombro'], ['encolhimento', 'Ombro'], ['flexão de braço', 'Peito'], ['agachamento sumô', 'Perna - Quadríceps'],
       ['nórdico', 'Perna - Posterior'], ['panturrilha sentado', 'Panturrilha'], ['kettlebell swing', 'Glúteo'], ['adutora', 'Adutores'],
       ['rosca bayesian', 'Bíceps'], ['tríceps coice', 'Tríceps'], ['elevação de pernas na barra', 'Abdômen'], ['hiperextensão lombar', 'Costas'],

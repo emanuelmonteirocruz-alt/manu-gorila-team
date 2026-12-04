@@ -22,7 +22,8 @@ if (!ARTIFACT) registerSW({
 // guarda os dados do aparelho de forma permanente (o navegador não apaga para liberar espaço)
 applyTheme() // tema escolhido neste aparelho (claro/escuro/automático) antes de desenhar
 void requestPersistentStorage()
-void ensureExerciseLibrary()
+// banco de exercícios atualizado e, depois, as paralelas juntadas numa só
+void ensureExerciseLibrary().then(() => import('./engine/classifier')).then((m) => m.consolidateDips()).catch(() => {})
 const Router = ARTIFACT ? MemoryRouter : BrowserRouter
 
 createRoot(document.getElementById('root')!).render(

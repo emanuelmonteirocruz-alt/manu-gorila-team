@@ -5,7 +5,7 @@
 import { db, getKV, nowISO, setKV } from '../data/db'
 import { getSupabase } from '../data/sync'
 import type { ExerciseProfile } from '../domain/types'
-import { heuristicProfile, normalizeKey } from './exerciseSeed'
+import { SEED_PROFILES, heuristicProfile, isDips, normalizeKey } from './exerciseSeed'
 
 export async function findCached(name: string): Promise<ExerciseProfile | undefined> {
   const k = normalizeKey(name)
@@ -120,4 +120,26 @@ export async function restoreProfiles(list: ExerciseProfile[]) {
   await db.exerciseCache.bulkPut(list.map((p) => ({ ...p, updated_at: nowISO(), _dirty: 1 as const })))
   const keys = new Set(list.map((p) => p.key))
   await setKV('cache_deleted', (await getKV<string[]>('cache_deleted', [])).filter((k) => !keys.has(k)))
+}
+
+/**
+ * Uma paralela só: "Paralelas para peito", "Paralelas assistida", "Paralelas livre", "Paralelas para tríceps"…
+ * viram "Paralelas" (treinos e catálogo). Roda uma vez por aparelho; os treinos corrigidos sincronizam.
+ */
+export async function consolidateDips(): Promise<number> {
+  if (await getKV<boolean>('dips_merged_v1', false)) return 0
+  const seed = SEED_PROFILES.find((p) => p.key === 'paralelas')!
+  const cur = await db.exerciseCache.get('paralelas')
+  const target: ExerciseProfile = { ...seed, ...(cur && cur.source !== 'seed' ? { name: cur.name } : {}), aliases: [...new Set([...seed.aliases, ...(cur?.aliases ?? [])])], muscle_group: 'Peito' }
+  await db.exerciseCache.put({ ...target, updated_at: nowISO(), _dirty: 1 })
+  let n = 0
+  for (const c of await db.exerciseCache.toArray()) if (c.key !== 'paralelas' && isDips(c.key)) n += await mergeProfile(c, target)
+  // treinos com uma paralela que nem está no catálogo
+  for (const x of await db.sessions.toArray()) {
+    if (x._deleted || !x.exercises.some((e) => e.exercise_key !== 'paralelas' && isDips(e.exercise_key))) continue
+    await db.sessions.put({ ...x, exercises: x.exercises.map((e) => (e.exercise_key !== 'paralelas' && isDips(e.exercise_key) ? { ...e, exercise_key: 'paralelas', display_name: target.name } : e)), updated_at: nowISO(), _dirty: 1 })
+    n++
+  }
+  await setKV('dips_merged_v1', true)
+  return n
 }
