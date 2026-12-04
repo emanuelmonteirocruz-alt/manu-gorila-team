@@ -220,7 +220,10 @@ export async function shareStory(blob: Promise<Blob> | Blob, filename: string) {
   const file = new File([await blob], name, { type: 'image/png' })
   const nav = navigator as Navigator & { canShare?: (data: ShareData) => boolean }
   if (nav.canShare?.({ files: [file] })) {
-    try { await nav.share({ files: [file], text: STORY_TEXT }); return } catch { /* cancelado: salva */ }
+    // só a imagem: com legenda junto o WhatsApp recomprime e a figurinha perde a transparência.
+    // a mensagem vai para a área de transferência (é só colar na conversa)
+    void navigator.clipboard?.writeText(STORY_TEXT).catch(() => {})
+    try { await nav.share({ files: [file] }); return } catch { /* cancelado: salva */ }
   }
   await saveFile(name, file)
 }
