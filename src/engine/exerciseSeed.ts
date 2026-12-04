@@ -93,7 +93,7 @@ export const SEED_PROFILES: ExerciseProfile[] = (() => {
 })()
 
 /** Versão do banco: quando muda, aparelhos já instalados recebem os exercícios novos. */
-export const SEED_VERSION = 7
+export const SEED_VERSION = 8
 
 /** Heurística offline usada só quando IA indisponível (marcada como 'heuristic' para revisão). */
 export function heuristicProfile(name: string, activeGroups: string[]): ExerciseProfile {
@@ -147,11 +147,15 @@ export const isDips = (key: string) => /(paralela|mergulho|dips)/.test(key) && !
 const RULES: ShareRule[] = [
   // agachar / empurrar com a perna: glúteo e adutores cresceram, posterior não (Kubo 2019; Maeo 2023 no leg press)
   { re: /(sumo|afastad|pes abertos|base larga|leg|hack|agach|squat|belt|pendul)/, primaries: [Q, G], synergists: [Q, G, AD], except: /bulgaro|afundo|passada|avanco|lunge|step|subida|pistol|extens|abdu|adut|sissy/, source: `${PELLAND} · Kubo 2019, Maeo 2023: glúteo e adutores crescem; posterior de coxa não` },
-  // unilaterais: glúteo auxilia a extensão do quadril
-  { re: /(bulgaro|afundo|passada|avanco|lunge|step|subida|pistol)/, primaries: [Q, G], synergists: [Q, G], source: `${PELLAND} · extensão de joelho e de quadril` },
-  // dobradiça de quadril: glúteo e adutor magno são extensores do quadril
-  { re: /(stiff|terra|good morning|rdl|romeno|levantamento)/, primaries: [P, G], synergists: [P, G], except: /flexor|flexora/, source: `${PELLAND} · extensão de quadril (glúteo e posterior)` },
-  // empurrar horizontal: tríceps (extensão do cotovelo) e ombro anterior (flexão do ombro)
+  // búlgaro (decisão do Emanuel): quadríceps e glúteo inteiros, adutores 0,5
+  { re: /bulgaro/, primaries: [Q, G], synergists: [Q, G, AD], full: [Q, G], source: 'Decisão do Emanuel: quadríceps 1 · glúteo 1 · adutores 0,5' },
+  // afundo, passada, avanço, subida (decisão do Emanuel): quadríceps 1, glúteo 0,5, adutores 0,5
+  { re: /(afundo|passada|avanco|lunge|step|subida|pistol)/, primaries: [Q, G], synergists: [Q, G, AD], source: `${PELLAND} · decisão do Emanuel: glúteo 0,5 · adutores 0,5` },
+  // levantamento terra (convencional, sumô, trap bar, halteres): extensão de quadril e de joelho + eretores da coluna
+  // (revisão sistemática de EMG: eretores e quadríceps mais ativos que glúteo e posterior — Martín-Fuentes 2020)
+  { re: /(terra|trap bar|deadlift)/, primaries: [P, G, 'Costas'], synergists: [P, G, Q, 'Costas'], except: /romeno|stiff|rdl|flexor|flexora/, source: `${PELLAND} · glúteo, quadríceps e lombar (eretores) 0,5 — Martín-Fuentes 2020` },
+  // dobradiça de quadril com joelho quase estendido (stiff, RDL, good morning): glúteo
+  { re: /(stiff|good morning|rdl|romeno)/, primaries: [P, G], synergists: [P, G], except: /flexor|flexora/, source: `${PELLAND} · extensão de quadril (glúteo e posterior)` },
   // empurrar horizontal (supino, flexões, supino fechado/diamante): os três trabalham; o principal é o do cadastro
   { re: /(supino|flexao|push up|\bapoio\b|chest press|press peito)/, primaries: ['Peito', 'Tríceps'], synergists: ['Peito', 'Tríceps', 'Ombro'], except: /nordica|punho|flexora/, source: `${PELLAND} · peito, tríceps e ombro anterior` },
   // paralelas: EXCEÇÃO decidida pelo Emanuel — peito e tríceps contam inteiros (os dois são motores principais
@@ -159,8 +163,12 @@ const RULES: ShareRule[] = [
   { re: /(paralela|mergulho|dips)/, primaries: ['Peito', 'Tríceps'], synergists: ['Peito', 'Tríceps', 'Ombro'], full: ['Peito', 'Tríceps'], except: DIPS_NOT, source: 'Exceção (decisão do Emanuel): peito e tríceps inteiros · ombro anterior 0,5 (Pelland 2024)' },
   // empurrar vertical: tríceps
   { re: /(desenvolv|militar|arnold|landmine|press ombro)/, primaries: ['Ombro'], synergists: ['Tríceps'], source: `${PELLAND} · extensão do cotovelo` },
-  // puxar: bíceps (flexão do cotovelo)
-  { re: /(remada|puxada|pulley|barra fixa|pull up|chin|serrote)/, primaries: ['Costas'], synergists: ['Bíceps'], except: /tricep|biceps|rosca|bracos estendidos|pulldown|pullover/, source: `${PELLAND} · flexão do cotovelo` },
+  // remada (puxar na horizontal): bíceps e deltoide posterior (decisão do Emanuel)
+  { re: /(remada|serrote)/, primaries: ['Costas'], synergists: ['Bíceps', 'Ombro'], except: /tricep|biceps|rosca|remada alta/, source: `${PELLAND} · bíceps e deltoide posterior` },
+  // puxada / barra fixa (puxar na vertical): bíceps (flexão do cotovelo)
+  { re: /(puxada|pulley|barra fixa|pull up|chin)/, primaries: ['Costas'], synergists: ['Bíceps'], except: /tricep|biceps|rosca|bracos estendidos|pulldown|pullover/, source: `${PELLAND} · flexão do cotovelo` },
+  // pullover com halter: peito e grande dorsal (decisão do Emanuel)
+  { re: /pullover/, primaries: ['Peito'], synergists: ['Costas'], source: `${PELLAND} · grande dorsal (extensão do ombro)` },
 ]
 
 const ruleFor = (k: string, primary: string) => RULES.find((r) => r.primaries.includes(primary) && r.re.test(k) && !r.except?.test(k))

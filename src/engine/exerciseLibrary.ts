@@ -136,7 +136,7 @@ export const LIBRARY: LibSeed[] = [
   ['Encolhimento com barra', O, 'trapézio', 'mono', 'livre', ['encolhimento', 'shrug', 'encolhimento barra']],
   ['Encolhimento com halteres', O, 'trapézio', 'mono', 'livre', ['encolhimento halteres', 'encolhimento halter']],
   ['Encolhimento no Smith', O, 'trapézio', 'mono', 'maq', ['encolhimento smith']],
-  ['Levantamento terra com halteres', C, 'posterior/lombar', 'multi', 'livre', ['terra halteres']],
+  ['Levantamento terra com halteres', P, 'posterior/lombar', 'multi', 'livre', ['terra halteres']],
 
   // ---------------- Ombro ----------------
   ['Desenvolvimento com barra', O, 'deltoide anterior', 'multi', 'livre', ['desenvolvimento barra', 'desenvolvimento militar', 'militar', 'press militar']],
