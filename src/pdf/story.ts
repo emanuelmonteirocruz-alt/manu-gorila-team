@@ -32,7 +32,7 @@ export function storyData(session: Session, lookup: ProfileLookup, studentName: 
   const a = aggregateSessions([session], lookup, pse != null ? [{ id: 'x', session_id: session.id, pse, reported_by: 'trainer', created_at: '', updated_at: '' }] : [])
   const list = session.exercises.filter((e) => e.valid_sets > 0)
   const reps = list.reduce((t, e) => t + e.reps.reduce((s, r) => s + (r.min + r.max) / 2, 0), 0)
-  const label = /^treino/i.test(session.label) ? session.label.toLowerCase() : `treino ${session.label}`
+  const label = /^treino/i.test(session.label) ? `treino${session.label.slice(6)}` : `treino ${session.label}`
   return {
     focus: focusOf(a).name || session.muscle_groups.map((g) => g.replace('Perna - ', '')).slice(0, 2).join(' e '),
     kg: Math.round(a.tonnageKg),
@@ -121,6 +121,73 @@ export async function renderStory(s: StoryData, brand: { primary: string; accent
   return new Promise((ok) => cv.toBlob((b) => ok(b!), 'image/png'))
 }
 
+/** Logo sem o fundo preto: o brilho vira opacidade (só o desenho branco fica). */
+async function logoCutout(src: string): Promise<HTMLCanvasElement | null> {
+  const img = await loadImg(src)
+  if (!img) return null
+  const cv = document.createElement('canvas'); cv.width = img.width; cv.height = img.height
+  const c = cv.getContext('2d')!
+  c.drawImage(img, 0, 0)
+  const d = c.getImageData(0, 0, cv.width, cv.height)
+  let x0 = cv.width, y0 = cv.height, x1 = 0, y1 = 0
+  for (let i = 0; i < d.data.length; i += 4) {
+    const l = Math.max(d.data[i], d.data[i + 1], d.data[i + 2])
+    const a = l < 40 ? 0 : Math.min(255, (l - 40) * 1.25)
+    d.data[i] = d.data[i + 1] = d.data[i + 2] = 255; d.data[i + 3] = a
+    if (a > 30) { const p = i / 4, x = p % cv.width, y = (p / cv.width) | 0; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y }
+  }
+  c.putImageData(d, 0, 0)
+  if (x1 <= x0) return null
+  const out = document.createElement('canvas'); out.width = x1 - x0 + 1; out.height = y1 - y0 + 1
+  out.getContext('2d')!.drawImage(cv, -x0, -y0)
+  return out
+}
+
+/**
+ * Figurinha transparente (estilo Strava): logo e números em branco, com sombra leve, sem fundo.
+ * O aluno cola em cima da própria foto no story (figurinhas → Galeria).
+ */
+export async function renderSticker(s: StoryData, brand: { logo: string | null }): Promise<Blob> {
+  const PAD = 40, F = (px: number, w = 800) => `${w} ${px}px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif`
+  const hasKg = s.kg > 0
+  const big = hasKg ? `${fmtNum(s.kg)} kg` : String(s.sets)
+  const stats: [string, number][] = hasKg
+    ? [['SÉRIES', s.sets], ['EXERCÍCIOS', s.exercises], ['REPETIÇÕES', s.reps], ['KCAL', s.kcal]]
+    : [['EXERCÍCIOS', s.exercises], ['REPETIÇÕES', s.reps], ['KCAL', s.kcal]]
+  const foot = `${s.student} · ${s.date} · ${STORY_HANDLE}`
+  const logo = brand.logo ? await logoCutout(brand.logo) : null
+  const LOGO_H = 110
+  // mede para a figurinha ter só o tamanho do conteúdo
+  const m = document.createElement('canvas').getContext('2d')!
+  const tw = (t: string, f: string, gap = 0) => { m.font = f; return m.measureText(t).width + gap * t.length }
+  const colW = stats.map(([k, v]) => Math.max(tw(k, F(19), 3), tw(fmtNum(v), F(54))) + 44)
+  const W = Math.ceil(PAD * 2 + Math.max(tw(big, F(124)), tw(s.focus, F(54)), colW.reduce((a, b) => a + b, 0) - 44, tw(foot, F(24, 500)), logo ? LOGO_H * logo.width / logo.height : 0))
+  const H = PAD * 2 + (logo ? LOGO_H + 40 : 0) + 30 + 64 + 40 + 30 + 120 + 40 + 26 + 60 + 40 + 26
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H
+  const c = cv.getContext('2d')!
+  c.shadowColor = 'rgba(0,0,0,0.55)'; c.shadowBlur = 16; c.shadowOffsetY = 2
+  c.fillStyle = '#ffffff'
+  const spaced = (t: string, x: number, y: number, px: number, gap: number) => {
+    c.font = F(px, 700); let cx = x
+    for (const ch of t) { c.fillText(ch, cx, y); cx += c.measureText(ch).width + gap }
+  }
+  let y = PAD
+  if (logo) { c.drawImage(logo, PAD, y, LOGO_H * logo.width / logo.height, LOGO_H); y += LOGO_H + 40 }
+  y += 22; spaced('TREINO DE HOJE', PAD, y, 22, 4)
+  y += 64; c.font = F(54); c.fillText(s.focus || 'Treino do dia', PAD, y - 8)
+  y += 40 + 22; spaced(hasKg ? 'QUILOS LEVANTADOS' : 'SÉRIES DE TRABALHO', PAD, y, 22, 4)
+  y += 120; c.font = F(124); c.fillText(big, PAD - 4, y - 6)
+  y += 40 + 19
+  let x = PAD
+  stats.forEach(([k, v], i) => {
+    spaced(k, x, y, 19, 3)
+    c.font = F(54); c.fillText(fmtNum(v), x, y + 60)
+    x += colW[i]
+  })
+  y += 60 + 40 + 24; c.font = F(24, 500); c.fillText(foot, PAD, y)
+  return new Promise((ok) => cv.toBlob((b) => ok(b!), 'image/png'))
+}
+
 /** Momento de mandar o story (botão em destaque): 1º treino ou recorde de carga. null = dia comum (botão discreto). */
 export function storyMoment(session: Session, bests: Record<string, number>, first: boolean): string | null {
   if (first) return '1º treino'
@@ -133,7 +200,8 @@ export function storyMoment(session: Session, bests: Record<string, number>, fir
 
 /** Story pronto do treino (gera a imagem já ao abrir: o botão compartilha na hora). */
 export function makeStory(session: Session, lookup: ProfileLookup, pse: number | null, studentName: string, brand: { primary: string; accent: string; logo: string | null }): Promise<Blob> {
-  return renderStory(storyData(session, lookup, studentName, pse), brand)
+  // figurinha transparente; para voltar ao story preenchido: renderStory(storyData(...), brand)
+  return renderSticker(storyData(session, lookup, studentName, pse), brand)
 }
 
 /** Envia o story (no celular abre o compartilhar: escolha o Instagram). No computador baixa o PNG. */
