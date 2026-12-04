@@ -656,3 +656,5 @@ details.more-opts[open] > summary { margin-bottom: 8px; }
 
 /* Config: exercícios no celular só com nome e origem */
 @media (max-width: 600px) { .cache-t td:nth-child(2), .cache-t td:nth-child(4) { display: none; } }
+
+.pse-card .cancel-session { justify-self: start; }

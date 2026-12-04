@@ -520,6 +520,15 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
     await persist(session.exercises.filter((e) => e.id !== id))
   }
 
+  /** Aluno faltou / treino iniciado por engano: apaga o treino e o rascunho, sem PSE. */
+  async function cancel() {
+    if (sp.recording) sp.stop()
+    saveDrafts(session.id, [])
+    await deleteSession(session.id)
+    setActive(null)
+    onDone()
+  }
+
   async function finish() {
     if (pse == null) return
     await saveRating(session.id, pse)
@@ -598,9 +607,16 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
         {/* PSE logo abaixo do Encerrar treino, só quando ele é tocado */}
         {ending && (
           <div className="card grid pse-card">
-            <h2 style={{ margin: 0 }}>Como o aluno respondeu hoje? (PSE 0–10)</h2>
-            <div className="pse">{Array.from({ length: 11 }, (_, i) => <button key={i} className={pse === i ? 'on' : ''} onClick={() => setPse(i)}>{i}</button>)}</div>
-            <button className="btn primary big" disabled={pse == null} onClick={finish}>Salvar avaliação e encerrar</button>
+            {session.exercises.length || drafts.length ? <>
+              <h2 style={{ margin: 0 }}>Como o aluno respondeu hoje? (PSE 0–10)</h2>
+              <div className="pse">{Array.from({ length: 11 }, (_, i) => <button key={i} className={pse === i ? 'on' : ''} onClick={() => setPse(i)}>{i}</button>)}</div>
+              <button className="btn primary big" disabled={pse == null} onClick={finish}>Salvar avaliação e encerrar</button>
+              <ConfirmButton label="Cancelar treino (não salva)" confirmLabel="Confirmar: apagar este treino" className="btn danger sm cancel-session" onConfirm={cancel} />
+            </> : <>
+              <h2 style={{ margin: 0 }}>Nenhum exercício registrado</h2>
+              <div className="muted">O aluno não veio? Cancele: o treino não fica salvo.</div>
+              <button className="btn danger big" onClick={cancel}>Cancelar treino</button>
+            </>}
           </div>
         )}
 
