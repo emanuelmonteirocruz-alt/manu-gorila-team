@@ -131,50 +131,47 @@ export function heuristicProfile(name: string, activeGroups: string[]): Exercise
 }
 
 /**
- * Músculos que AJUDAM no exercício (séries fracionadas): o principal conta a série inteira,
- * os auxiliares contam uma fração. Assim leg press, agachamento, búlgaro e afundo também
- * somam glúteo; supino soma tríceps; remada soma bíceps.
+ * SÉRIES FRACIONADAS (decisão do Emanuel, opção A): músculo principal = 1 série; cada sinergista = 0,5.
+ * Base: Pelland et al. 2024 (meta-regressão de dose-resposta): contar a série indireta como 0,5 explicou
+ * melhor a hipertrofia do que 0 ou 1. Sinergista = músculo que faz a mesma ação articular no movimento.
+ * Exceções vêm de estudos de hipertrofia (não de EMG: amplitude de EMG não prevê crescimento — Vigotsky 2018/2022).
+ * Isolados (extensora, flexora, rosca, tríceps, elevação lateral, crucifixo, panturrilha, abdômen) contam só o principal.
  */
 const Q = 'Perna - Quadríceps', P = 'Perna - Posterior', G = 'Glúteo', AD = 'Adutores'
-// [nome, músculos principais em que vale, auxiliares, exceto quando o nome tiver]
-// Base: Kubo 2019 (agachamento: adutores e glúteo cresceram, posterior não), Maeo et al. (leg press:
-// adutor magno +6,2% e glúteo máximo), Plotkin 2023 (hip thrust/agachamento: posterior ~0;
-// agachamento > hip thrust em adutores), base larga/sumô ↑ adutor longo (EMG).
-const SECONDARY: [RegExp, string[], { group: string; share: number }[], RegExp?][] = [
-  // sumô / base larga: amplitude maior (glúteo abaixo de 90°) e mais adutores
-  [/(sumo|afastad|pes abertos|base larga)/, [Q, P], [{ group: G, share: 1 }, { group: AD, share: 0.75 }]],
-  // búlgaro: quadríceps e glúteo por igual (sem dado de adutores)
-  [/bulgaro/, [Q], [{ group: G, share: 1 }]],
-  // agachamento, leg press, hack: glúteo e adutores auxiliares
-  [/(leg|hack|agach|squat|belt|pendul)/, [Q], [{ group: G, share: 0.5 }, { group: AD, share: 0.5 }], /bulgaro|afundo|passada|avanco|lunge/],
-  // afundo/passada/avanço/subida: mais quadríceps que glúteo
-  [/(afundo|passada|avanco|lunge|step|subida|pistol)/, [Q], [{ group: G, share: 0.5 }]],
-  [/(stiff|terra|good morning|rdl|romeno)/, [P], [{ group: G, share: 0.5 }]],
-  // elevação pélvica: sem posterior (Plotkin 2023)
-  // empurrar: o trabalho é do músculo principal; auxiliares com peso baixo (senão parece que só treinou tríceps)
-  [/(supino|flexao bra|push up|\bapoio\b)/, ['Peito'], [{ group: 'Tríceps', share: 0.25 }, { group: 'Ombro', share: 0.1 }]],
-  // paralelas: peito e tríceps trabalham por igual (decisão do Emanuel) — exceto no banco e no abdominal
-  [/(paralela|mergulho|dips)/, ['Tríceps', 'Peito'], [{ group: 'Peito', share: 1 }, { group: 'Tríceps', share: 1 }], /banco|bench|joelho|infra|capitao/],
-  [/(desenvolv|militar|arnold|landmine)/, ['Ombro'], [{ group: 'Tríceps', share: 0.25 }]],
-  // remada/puxada: costas trabalha muito mais que bíceps (no máximo 30%)
-  [/(remada|puxada|pulley|barra fixa|pull up|chin|serrote)/, ['Costas'], [{ group: 'Bíceps', share: 0.3 }]],
+const PELLAND = 'Pelland et al. 2024: sinergista = 0,5 série'
+interface ShareRule { re: RegExp; primaries: string[]; synergists: string[]; except?: RegExp; source: string }
+const RULES: ShareRule[] = [
+  // agachar / empurrar com a perna: glúteo e adutores cresceram, posterior não (Kubo 2019; Maeo 2023 no leg press)
+  { re: /(sumo|afastad|pes abertos|base larga|leg|hack|agach|squat|belt|pendul)/, primaries: [Q, G], synergists: [Q, G, AD], except: /bulgaro|afundo|passada|avanco|lunge|step|subida|pistol|extens|abdu|adut/, source: `${PELLAND} · Kubo 2019, Maeo 2023: glúteo e adutores crescem; posterior de coxa não` },
+  // unilaterais: glúteo auxilia a extensão do quadril
+  { re: /(bulgaro|afundo|passada|avanco|lunge|step|subida|pistol)/, primaries: [Q, G], synergists: [Q, G], source: `${PELLAND} · extensão de joelho e de quadril` },
+  // dobradiça de quadril: glúteo e adutor magno são extensores do quadril
+  { re: /(stiff|terra|good morning|rdl|romeno|levantamento)/, primaries: [P, G], synergists: [P, G], except: /flexor|flexora/, source: `${PELLAND} · extensão de quadril (glúteo e posterior)` },
+  // empurrar horizontal: tríceps (extensão do cotovelo) e ombro anterior (flexão do ombro)
+  { re: /(supino|flexao bra|push up|\bapoio\b|chest press|press peito)/, primaries: ['Peito'], synergists: ['Tríceps', 'Ombro'], source: `${PELLAND} · tríceps e ombro anterior` },
+  // paralelas: o principal é o do cadastro (peito ou tríceps); o outro e o ombro anterior = 0,5. No banco: só tríceps
+  { re: /(paralela|mergulho|dips)/, primaries: ['Peito', 'Tríceps'], synergists: ['Peito', 'Tríceps', 'Ombro'], except: /banco|bench|joelho|infra|capitao/, source: `${PELLAND} · peito, tríceps e ombro anterior` },
+  // empurrar vertical: tríceps
+  { re: /(desenvolv|militar|arnold|landmine|press ombro)/, primaries: ['Ombro'], synergists: ['Tríceps'], source: `${PELLAND} · extensão do cotovelo` },
+  // puxar: bíceps (flexão do cotovelo)
+  { re: /(remada|puxada|pulley|barra fixa|pull up|pulldown|chin|serrote)/, primaries: ['Costas'], synergists: ['Bíceps'], except: /tricep|biceps|rosca/, source: `${PELLAND} · flexão do cotovelo` },
 ]
 
-/** Exercícios com DOIS músculos principais (contam inteiros nos dois, também em "Músculos do dia"). */
-export function dualPrimary(name: string, primary: string): string[] {
-  const k = normalizeKey(name)
-  if (/(paralela|mergulho|dips)/.test(k) && !/banco|bench|joelho|infra|capitao/.test(k) && (primary === 'Peito' || primary === 'Tríceps')) return ['Peito', 'Tríceps']
+const ruleFor = (k: string, primary: string) => RULES.find((r) => r.primaries.includes(primary) && r.re.test(k) && !r.except?.test(k))
+
+/** Músculo principal conta a série inteira (paralelas: só o principal do cadastro; o outro é sinergista). */
+export function dualPrimary(_name: string, primary: string): string[] {
   return [primary]
 }
 
-/** Distribuição de uma série entre músculos: principal = 1, auxiliares = fração (sem repetir o principal). */
+/** Distribuição de uma série entre músculos: principal = 1, sinergistas = 0,5 (sem repetir o principal). */
 export function muscleShares(name: string, primary: string): { group: string; share: number }[] {
-  const k = normalizeKey(name)
-  const out: { group: string; share: number }[] = [{ group: primary, share: 1 }]
-  for (const [re, primaries, list, except] of SECONDARY) {
-    if (!primaries.includes(primary) || !re.test(k) || except?.test(k)) continue
-    // cada músculo entra uma vez: no sumô/búlgaro o glúteo já entrou inteiro (não soma os 0,5 do leg/agachamento)
-    for (const x of list) if (x.group !== primary && !out.some((o) => o.group === x.group)) out.push(x)
-  }
-  return out
+  const r = ruleFor(normalizeKey(name), primary)
+  return [{ group: primary, share: 1 }, ...(r?.synergists ?? []).filter((g) => g !== primary).map((g) => ({ group: g, share: 0.5 }))]
+}
+
+/** Para a tela de exercícios: os músculos com o peso e a fonte da regra. */
+export function sharesWithSource(name: string, primary: string): { shares: { group: string; share: number }[]; source: string } {
+  const r = ruleFor(normalizeKey(name), primary)
+  return { shares: muscleShares(name, primary), source: r?.source ?? 'Isolado: conta só o músculo principal' }
 }

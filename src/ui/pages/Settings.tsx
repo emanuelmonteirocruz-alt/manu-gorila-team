@@ -11,7 +11,8 @@ import SETUP_SQL from '../../../supabase/setup_completo.sql?raw'
 import { DEFAULT_BRAND, getBrand, imageToLogo, isOfficialLogo, saveBrand } from '../../data/brand'
 import { getTheme, PALETTES, paletteOf, setTheme, type Theme } from '../palette'
 import { cloudConfig, configProblem, currentTrainer, envConfigured, getSupabase, resetSupabaseClient, requestSync, signOut, syncNow } from '../../data/sync'
-import { deleteProfiles, saveTrainerProfile } from '../../engine/classifier'
+import { deleteProfiles, mergeProfile, saveTrainerProfile } from '../../engine/classifier'
+import { sharesWithSource } from '../../engine/exerciseSeed'
 import { looksLikeChatter, tooShort } from '../../domain/exerciseHygiene'
 import { ConfirmButton } from '../components/common'
 import { MUSCLE_GROUPS, type ExerciseProfile } from '../../domain/types'
@@ -26,7 +27,7 @@ export default function Settings() {
   const [filter, setFilter] = useState('')
   const [view, setView] = useState<'todos' | 'revisar' | 'sem_uso'>('todos')
   // quantos treinos usam cada exercício (para não apagar às cegas)
-  const used = useLiveQuery(async () => { const m: Record<string, number> = {}; for (const x of await db.sessions.toArray()) if (!x._deleted) for (const e of x.exercises) m[e.exercise_key] = (m[e.exercise_key] ?? 0) + 1; return m }, []) ?? {}
+  const used = useLiveQuery(async () => { const m: Record<string, number> = {}; for (const x of await db.sessions.toArray()) if (!x._deleted) for (const k of new Set(x.exercises.map((e) => e.exercise_key))) m[k] = (m[k] ?? 0) + 1; return m }, []) ?? {}
   const cache = useLiveQuery(() => db.exerciseCache.toArray(), []) ?? []
   const links = useLiveQuery(() => db.links.toArray(), []) ?? []
 
@@ -138,7 +139,7 @@ export default function Settings() {
           <input className="f" style={{ minHeight: 40, background: 'var(--bg)', border: '1px solid var(--line)', borderRadius: 10, padding: '0 10px' }} placeholder="Filtrar…" value={filter} onChange={(e) => setFilter(e.target.value)} />
           <div style={{ maxHeight: 520, overflow: 'auto' }}>
             <table className="t cache-t"><tbody>
-              {shown.slice(0, 120).map((c) => <CacheRow key={c.key} p={c} uses={used[c.key] ?? 0} broken={broken(c)} link={links.find((l) => l.exercise_key === c.key)?.url} />)}
+              {shown.slice(0, 120).map((c) => <CacheRow key={c.key} p={c} all={cache} uses={used[c.key] ?? 0} broken={broken(c)} link={links.find((l) => l.exercise_key === c.key)?.url} />)}
             </tbody></table>
           </div>
         </div>
@@ -147,14 +148,17 @@ export default function Settings() {
   )
 }
 
-function CacheRow({ p, link, uses, broken }: { p: ExerciseProfile; link?: string; uses: number; broken: boolean }) {
+function CacheRow({ p, link, uses, broken, all }: { p: ExerciseProfile; link?: string; uses: number; broken: boolean; all: ExerciseProfile[] }) {
+  const [into, setInto] = useState('')
+  const sh = sharesWithSource(p.name, p.muscle_group)
+  const sharesTxt = sh.shares.map((x) => `${x.group.replace('Perna - ', '')} ${String(x.share).replace('.', ',')}`).join(' · ')
   const [edit, setEdit] = useState(false)
   const [x, setX] = useState(p)
   const [url, setUrl] = useState(link ?? '')
   if (!edit) {
     return (
       <tr className="click" onClick={() => setEdit(true)}>
-        <td><b>{p.name}</b>{p.disputed && <span className="tag warn" style={{ marginLeft: 6 }}>disputado</span>}{broken && <span className="tag pay-late" style={{ marginLeft: 6 }}>revisar</span>}<div className="muted">{p.muscle_group} · {uses ? `${uses} ${uses === 1 ? 'treino' : 'treinos'}` : 'sem uso'}</div></td>
+        <td><b>{p.name}</b>{p.disputed && <span className="tag warn" style={{ marginLeft: 6 }}>disputado</span>}{broken && <span className="tag pay-late" style={{ marginLeft: 6 }}>revisar</span>}<div className="muted">{sharesTxt} · {uses ? `${uses} ${uses === 1 ? 'treino' : 'treinos'}` : 'sem uso'}</div></td>
         <td className="muted">{p.mechanic === 'multiarticular' ? 'Multi' : 'Mono'} · {p.implement === 'livre' ? 'Livre' : 'Máq/Cabo'}</td>
         <td><span className={`tag ${p.source === 'heuristic' ? 'warn' : ''}`}>{p.source}</span></td>
         <td className="muted">{link ? <LinkIcon size={15} /> : '[pendente de link]'}</td>
@@ -171,6 +175,17 @@ function CacheRow({ p, link, uses, broken }: { p: ExerciseProfile; link?: string
         <label className="f">Link verificado (https)<input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="[pendente de link]" /></label>
         <label className="row"><input type="checkbox" checked={x.disputed} onChange={(e) => setX({ ...x, disputed: e.target.checked })} /> Aparelho disputado (fila)</label>
       </div>
+      <div className="muted" style={{ marginTop: 8 }}><b>Séries por músculo:</b> {sharesTxt}<br />{sh.source}</div>
+      {(
+        <div className="row" style={{ marginTop: 8, gap: 6 }}>
+          <span className="muted">Duplicado? Juntar com</span>
+          <select value={into} onChange={(e) => setInto(e.target.value)} aria-label="Juntar com">
+            <option value="">escolha o exercício…</option>
+            {all.filter((c) => c.key !== p.key).sort((a, b) => a.name.localeCompare(b.name)).map((c) => <option key={c.key} value={c.key}>{c.name}</option>)}
+          </select>
+          <ConfirmButton label="Juntar" className="btn" disabled={!into} confirmLabel={`Confirmar: ${uses} ${uses === 1 ? 'treino passa' : 'treinos passam'} para ${all.find((c) => c.key === into)?.name ?? ''}`} onConfirm={async () => { const to = all.find((c) => c.key === into); if (to) await mergeProfile(p, to) }} />
+        </div>
+      )}
       <div className="row" style={{ marginTop: 8 }}>
         <button className="btn primary" onClick={async () => { await saveTrainerProfile(x); if (url && url !== link) await setTrainerLink(x.name, url); setEdit(false) }}>Salvar</button>
         <button className="btn" onClick={() => setEdit(false)}>Cancelar</button>

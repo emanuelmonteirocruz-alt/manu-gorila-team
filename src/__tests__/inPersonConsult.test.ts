@@ -23,3 +23,18 @@ describe('consultoria com atendimento presencial', () => {
     expect((await db.students.get('pr1'))?.archived).toBe(true)
   })
 })
+
+describe('juntar exercício duplicado', () => {
+  it('treinos passam para o exercício certo, o nome antigo vira apelido e o duplicado some', async () => {
+    const { mergeProfile } = await import('../engine/classifier')
+    const prof = (key: string, name: string) => ({ key, name, aliases: [], muscle_group: 'Tríceps', mechanic: 'multiarticular' as const, implement: 'livre' as const, disputed: false, source: 'ai' as const })
+    const a = prof('paralelas para triceps', 'Paralelas para tríceps'), b = prof('paralelas', 'Paralelas')
+    await db.exerciseCache.bulkPut([a, b])
+    const ex = { id: 'e', position: 0, exercise_key: a.key, display_name: a.name, valid_sets: 3, warmup_sets: 0, heavy_sets: 0, reps: [], drop_set: false }
+    await db.sessions.put({ ...sess('on1', '2026-12-01', 'presencial'), id: 'mx', exercises: [ex] })
+    expect(await mergeProfile(a, b)).toBe(1)
+    expect((await db.sessions.get('mx'))?.exercises[0]).toMatchObject({ exercise_key: 'paralelas', display_name: 'Paralelas' })
+    expect(await db.exerciseCache.get(a.key)).toBeUndefined()
+    expect((await db.exerciseCache.get('paralelas'))?.aliases).toContain('paralelas para triceps')
+  })
+})

@@ -27,9 +27,9 @@ test('sem registro de pagamento não conta como recebido (nem presencial sem ven
 })
 
 import { dualPrimary, muscleShares } from '../engine/exerciseSeed'
-test('paralelas contam inteiras em peito e tríceps; no banco, só tríceps', () => {
-  expect(dualPrimary('Paralelas para peito', 'Peito')).toEqual(['Peito', 'Tríceps'])
-  expect(dualPrimary('Paralelas', 'Tríceps')).toEqual(['Peito', 'Tríceps'])
-  expect(dualPrimary('Tríceps banco', 'Tríceps')).toEqual(['Tríceps'])
-  expect(muscleShares('Paralelas para peito', 'Peito')).toEqual([{ group: 'Peito', share: 1 }, { group: 'Tríceps', share: 1 }])
+test('paralelas: principal do cadastro = 1; o outro e o ombro = 0,5; no banco só tríceps', () => {
+  expect(dualPrimary('Paralelas para peito', 'Peito')).toEqual(['Peito'])
+  expect(muscleShares('Paralelas para peito', 'Peito')).toEqual([{ group: 'Peito', share: 1 }, { group: 'Tríceps', share: 0.5 }, { group: 'Ombro', share: 0.5 }])
+  expect(muscleShares('Paralelas', 'Tríceps')).toEqual([{ group: 'Tríceps', share: 1 }, { group: 'Peito', share: 0.5 }, { group: 'Ombro', share: 0.5 }])
+  expect(muscleShares('Tríceps banco', 'Tríceps')).toEqual([{ group: 'Tríceps', share: 1 }])
 })

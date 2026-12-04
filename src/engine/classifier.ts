@@ -96,3 +96,20 @@ export async function deleteProfiles(keys: string[]) {
   const pending = await getKV<string[]>('cache_deleted', [])
   await setKV('cache_deleted', [...new Set([...pending, ...keys])])
 }
+
+/**
+ * Juntar exercício duplicado ("Paralelas para tríceps" → "Paralelas"): os treinos passam para o exercício
+ * certo (nome e classificação), o nome antigo vira apelido dele e o duplicado sai do catálogo.
+ */
+export async function mergeProfile(from: ExerciseProfile, to: ExerciseProfile): Promise<number> {
+  let n = 0
+  for (const x of await db.sessions.toArray()) {
+    if (x._deleted || !x.exercises.some((e) => e.exercise_key === from.key)) continue
+    const exercises = x.exercises.map((e) => (e.exercise_key === from.key ? { ...e, exercise_key: to.key, display_name: to.name } : e))
+    await db.sessions.put({ ...x, exercises, updated_at: nowISO(), _dirty: 1 })
+    n++
+  }
+  await db.exerciseCache.put({ ...to, aliases: [...new Set([...to.aliases, from.key, ...from.aliases])].filter((a) => a !== to.key), updated_at: nowISO(), _dirty: 1 })
+  await deleteProfiles([from.key])
+  return n
+}
