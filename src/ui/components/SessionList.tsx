@@ -5,12 +5,12 @@ import { useEffect, useRef, useState } from 'react'
 import type { jsPDF } from 'jspdf'
 import { db } from '../../data/db'
 import { getBrand } from '../../data/brand'
-import { deleteSession, previousBests, treinoDoDiaExtras, profileLookup, studentSessions } from '../../data/repo'
+import { deleteSession, previousBests, isFirstSession, treinoDoDiaExtras, profileLookup, studentSessions } from '../../data/repo'
 import { ConfirmButton } from './common'
 import { challengeBase } from '../../data/reportData'
 import { drawPreview } from '../../pdf/charts'
 import { imageOf, shareImage, sharePdf, templateD } from '../../pdf/templates'
-import { makeStory, shareStory } from '../../pdf/story'
+import { makeStory, shareStory, storyMoment } from '../../pdf/story'
 import type { Session, Student } from '../../domain/types'
 import { fmtBR } from '../../engine/metrics'
 import { SOURCE_LABEL } from '../format'
@@ -75,7 +75,7 @@ export function SessionList({ student, limit = 30, initialOpen = null, from, to,
 }
 
 function SessionDetail({ student, session, pse }: { student: Student; session: Session; pse: number | null }) {
-  const [pdf, setPdf] = useState<{ doc: jsPDF; make: () => jsPDF; name: string; story: Promise<Blob> } | null>(null)
+  const [pdf, setPdf] = useState<{ doc: jsPDF; make: () => jsPDF; name: string; story: Promise<Blob>; moment: string | null } | null>(null)
   const [preview, setPreview] = useState(false)
   const [editing, setEditing] = useState(false)
   // cardio do dia do treino: o PDF é refeito quando um cardio é registrado ou apagado
@@ -94,7 +94,7 @@ function SessionDetail({ student, session, pse }: { student: Student; session: S
       const ex = await treinoDoDiaExtras(student, session)
       const o2 = online ? { ...o, cardio: ex.cardio, monthSessions: ex.monthSessions } : { ...o, monthSessions: ex.monthSessions, weekDone: ex.weekDone, phase: ex.phase, challenge: ex.challenge, cardio: ex.cardio, prevSame: ex.prevSame, lastTop: ex.lastTop }
       const make = () => templateD(session, lookup, pse, o2, bests, ex.last)
-      if (alive) { void imageOf(make); setPdf({ doc: make(), make, name: `treino-${student.full_name.split(' ')[0].toLowerCase()}-${session.date}.pdf`, story: makeStory(session, lookup, pse, student.full_name, brand) }) }
+      if (alive) { void imageOf(make); setPdf({ doc: make(), make, name: `treino-${student.full_name.split(' ')[0].toLowerCase()}-${session.date}.pdf`, story: makeStory(session, lookup, pse, student.full_name, brand), moment: storyMoment(session, bests, await isFirstSession(student.id, session)) }) }
     })()
     return () => { alive = false }
   }, [student, session, pse, cardioKey])
@@ -108,7 +108,7 @@ function SessionDetail({ student, session, pse }: { student: Student; session: S
       <div className="row stack-sm">
         <button className="btn primary" disabled={!pdf} onClick={() => pdf && shareImage(pdf.make, pdf.name)}><ImageIcon size={16} strokeWidth={1.8} /> Enviar imagem</button>
         <button className="btn sm" disabled={!pdf} onClick={() => pdf && sharePdf(pdf.doc, pdf.name)}><FileText size={14} strokeWidth={1.8} /> PDF</button>
-        <button className="btn sm" disabled={!pdf} onClick={() => pdf && shareStory(pdf.story, pdf.name)}><Smartphone size={14} strokeWidth={1.8} /> Story Insta</button>
+        <button className={pdf?.moment ? 'btn ok' : 'btn sm'} disabled={!pdf} onClick={() => pdf && shareStory(pdf.story, pdf.name)}><Smartphone size={14} strokeWidth={1.8} /> Story Insta{pdf?.moment ? ` · ${pdf.moment}` : ''}</button>
         <button className="btn" disabled={!pdf} onClick={() => setPreview((v) => !v)}><FileText size={16} strokeWidth={1.8} /> {preview ? 'Esconder gráfico' : 'Ver gráfico'}</button>
         {wa && <a className="btn" href={wa} target="_blank" rel="noreferrer">Abrir conversa</a>}
       </div>

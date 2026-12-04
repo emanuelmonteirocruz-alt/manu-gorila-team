@@ -5,7 +5,7 @@ import { Play, UserRound, Check, ChevronLeft, Link2, PencilLine, Circle, CircleD
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { db, nowISO, save, uid } from '../../data/db'
-import { deleteSession, getCheckin, getWeekContext, lastLoads, previousBests, treinoDoDiaExtras, type LastLoad, profileLookup, saveRating, studentSessions, upsertWeekContext } from '../../data/repo'
+import { deleteSession, getCheckin, getWeekContext, lastLoads, previousBests, isFirstSession, treinoDoDiaExtras, type LastLoad, profileLookup, saveRating, studentSessions, upsertWeekContext } from '../../data/repo'
 import { resolveProfiles } from '../../engine/classifier'
 import { DIET_LABEL, MICRO_LABEL, MUSCLE_GROUPS, type Microcycle, type Session, type SessionExercise, type Student } from '../../domain/types'
 import {
@@ -17,7 +17,7 @@ import { parseSpoken, type SpokenEntry, type SpokenSet } from '../../voice/spoke
 import { autocorrect, type Correction } from '../../voice/autocorrect'
 import { getBrand } from '../../data/brand'
 import { imageOf, shareImage, sharePdf, templateD } from '../../pdf/templates'
-import { makeStory, shareStory } from '../../pdf/story'
+import { makeStory, shareStory, storyMoment } from '../../pdf/story'
 import { drawPreview } from '../../pdf/charts'
 import { saveFile } from '../../artifact/claude'
 import type { jsPDF } from 'jspdf'
@@ -362,7 +362,7 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
   const [ending, setEnding] = useState(false)
   const [pse, setPse] = useState<number | null>(null)
   const [result, setResult] = useState<{ level: SessionLevel; alert: DivergenceAlert | null; kcal: number; fatGrams: number } | null>(null)
-  const [pdf, setPdf] = useState<{ doc: jsPDF; make: () => jsPDF; name: string; story: Promise<Blob> } | null>(null)
+  const [pdf, setPdf] = useState<{ doc: jsPDF; make: () => jsPDF; name: string; story: Promise<Blob>; moment: string | null } | null>(null)
   const pdfCanvas = useRef<HTMLCanvasElement | null>(null)
   useEffect(() => {
     if (pdf && pdfCanvas.current) drawPreview(pdfCanvas.current, pdf.make)
@@ -547,7 +547,7 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
     const bests = await previousBests(student.id, session)
     const make = () => templateD(session, lookup, pse, o, bests, ex.last)
     void imageOf(make)
-    setPdf({ doc: make(), make, name: `treino-${student.full_name.split(' ')[0].toLowerCase()}-${session.date}.pdf`, story: makeStory(session, lookup, pse, student.full_name, brand) })
+    setPdf({ doc: make(), make, name: `treino-${student.full_name.split(' ')[0].toLowerCase()}-${session.date}.pdf`, story: makeStory(session, lookup, pse, student.full_name, brand), moment: storyMoment(session, bests, await isFirstSession(student.id, session)) })
   }
 
   const upd = (k: string, patch: Partial<Draft>) => setDrafts((d) => d.map((x) => (x.key === k ? { ...x, ...patch } : x)))
@@ -571,7 +571,7 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
               {/* compartilha na hora (sem espera), senão o celular bloqueia a janela de envio */}
               <button className="btn primary big" onClick={() => shareImage(pdf.make, pdf.name)}><ImageIcon size={16} strokeWidth={1.8} /> Enviar imagem</button>
               <button className="btn sm" onClick={() => sharePdf(pdf.doc, pdf.name)}><FileText size={14} strokeWidth={1.8} /> PDF</button>
-              <button className="btn sm" onClick={() => shareStory(pdf.story, pdf.name)}><Smartphone size={14} strokeWidth={1.8} /> Story Insta</button>
+              <button className={pdf.moment ? 'btn ok big' : 'btn sm'} onClick={() => shareStory(pdf.story, pdf.name)}><Smartphone size={14} strokeWidth={1.8} /> Story Insta{pdf.moment ? ` · ${pdf.moment}` : ''}</button>
               {wa && <a className="btn big" href={wa} target="_blank" rel="noreferrer">Abrir conversa com {student.full_name.split(' ')[0]}</a>}
             </div>
             <div className="muted">No celular abre a janela de compartilhar: escolha o WhatsApp e o contato do aluno. No computador a imagem é baixada{wa ? ' e você anexa na conversa' : ''}.</div>

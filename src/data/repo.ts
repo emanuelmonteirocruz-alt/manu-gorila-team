@@ -348,6 +348,12 @@ export async function previousBests(studentId: string, session: Session): Promis
   return best
 }
 
+/** Primeiro treino registrado do aluno (nenhum treino antes deste)? */
+export async function isFirstSession(studentId: string, session: Session): Promise<boolean> {
+  const all = await db.sessions.where('student_id').equals(studentId).toArray()
+  return !all.some((s) => !s._deleted && s.id !== session.id && (s.date < session.date || (s.date === session.date && s.created_at < session.created_at)))
+}
+
 /**
  * Copia uma semana (texto no padrão do WhatsApp) para outro aluno da consultoria, na semana indicada
  * (substitui o que estiver colado nela) e agenda a próxima troca pelo plano dele — igual a "Colar semana".

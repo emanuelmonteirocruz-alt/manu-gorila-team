@@ -121,6 +121,16 @@ export async function renderStory(s: StoryData, brand: { primary: string; accent
   return new Promise((ok) => cv.toBlob((b) => ok(b!), 'image/png'))
 }
 
+/** Momento de mandar o story (botão em destaque): 1º treino ou recorde de carga. null = dia comum (botão discreto). */
+export function storyMoment(session: Session, bests: Record<string, number>, first: boolean): string | null {
+  if (first) return '1º treino'
+  const pr = session.exercises.some((e) => {
+    const peak = Math.max(e.load_kg ?? 0, ...(e.loads ?? []).map((k) => k ?? 0))
+    return peak > 0 && bests[e.exercise_key] != null && peak > bests[e.exercise_key]
+  })
+  return pr ? 'recorde' : null
+}
+
 /** Story pronto do treino (gera a imagem já ao abrir: o botão compartilha na hora). */
 export function makeStory(session: Session, lookup: ProfileLookup, pse: number | null, studentName: string, brand: { primary: string; accent: string; logo: string | null }): Promise<Blob> {
   return renderStory(storyData(session, lookup, studentName, pse), brand)
