@@ -30,6 +30,12 @@ describe('músculos: classificação e séries fracionadas', () => {
     expect(shares('Cadeira extensora')).toEqual({ 'Perna - Quadríceps': 1 })
     expect(shares('Rosca direta')).toEqual({ 'Bíceps': 1 })
     expect(shares('Elevação lateral')).toEqual({ Ombro: 1 })
+    // correções da revisão: sissy é isolado; pulldown de braços estendidos não usa bíceps; flexões e supino fechado
+    expect(shares('Agachamento sissy')).toEqual({ 'Perna - Quadríceps': 1 })
+    expect(shares('Pulldown braços estendidos')).toEqual({ Costas: 1 })
+    expect(shares('Flexão de joelhos')).toEqual({ Peito: 1, 'Tríceps': 0.5, Ombro: 0.5 })
+    expect(shares('Supino fechado')).toEqual({ 'Tríceps': 1, Peito: 0.5, Ombro: 0.5 })
+    expect(shares('Flexão nórdica')).toEqual({ 'Perna - Posterior': 1 })
     expect(find('Adutor').muscle_group).toBe('Adutores')
     expect(find('Banco adutor').muscle_group).toBe('Adutores')
     expect(find('Abdutora').muscle_group).toBe('Glúteo')

@@ -164,6 +164,10 @@ export default function Settings() {
   )
 }
 
+// de onde veio a classificação, em palavras simples
+const SOURCE_TXT: Record<ExerciseProfile['source'], string> = { seed: 'Padrão', trainer: 'Editado', ai: 'Novo', heuristic: 'Conferir' }
+const SOURCE_HINT: Record<ExerciseProfile['source'], string> = { seed: 'Do banco do app (não pode ser excluído)', trainer: 'Você corrigiu', ai: 'Criado pelo uso e classificado automaticamente', heuristic: 'Criado pelo uso sem internet: confira o grupamento' }
+
 function CacheRow({ p, link, uses, broken, all, checked, onCheck, onDelete }: { p: ExerciseProfile; link?: string; uses: number; broken: boolean; all: ExerciseProfile[]; checked: boolean; onCheck: (v: boolean) => void; onDelete: () => void }) {
   const [into, setInto] = useState('')
   const sh = sharesWithSource(p.name, p.muscle_group)
@@ -177,7 +181,7 @@ function CacheRow({ p, link, uses, broken, all, checked, onCheck, onDelete }: { 
         <td onClick={(e) => e.stopPropagation()} style={{ width: 28 }}>{p.source !== 'seed' && <input type="checkbox" aria-label={`Marcar ${p.name}`} checked={checked} onChange={(e) => onCheck(e.target.checked)} />}</td>
         <td><b>{p.name}</b>{p.disputed && <span className="tag warn" style={{ marginLeft: 6 }}>disputado</span>}{broken && <span className="tag pay-late" style={{ marginLeft: 6 }}>revisar</span>}<div className="muted">{sharesTxt} · {uses ? `${uses} ${uses === 1 ? 'treino' : 'treinos'}` : 'sem uso'}</div></td>
         <td className="muted">{p.mechanic === 'multiarticular' ? 'Multi' : 'Mono'} · {p.implement === 'livre' ? 'Livre' : 'Máq/Cabo'}</td>
-        <td><span className={`tag ${p.source === 'heuristic' ? 'warn' : ''}`}>{p.source}</span></td>
+        <td><span className={`tag ${p.source === 'heuristic' ? 'warn' : ''}`} title={SOURCE_HINT[p.source]}>{SOURCE_TXT[p.source]}</span></td>
         <td className="muted">{link ? <LinkIcon size={15} /> : '[pendente de link]'}</td>
         <td onClick={(e) => e.stopPropagation()} style={{ width: 40 }}>{p.source !== 'seed' && <button type="button" className="btn icon sm trash-btn" aria-label={`Excluir ${p.name}`} title="Excluir" onClick={onDelete}><Trash2 size={15} /></button>}</td>
       </tr>

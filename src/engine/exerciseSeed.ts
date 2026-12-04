@@ -146,20 +146,21 @@ export const DIPS_NOT = /banco|bench|joelho|infra|capitao|elevacao|abdom/
 export const isDips = (key: string) => /(paralela|mergulho|dips)/.test(key) && !DIPS_NOT.test(key)
 const RULES: ShareRule[] = [
   // agachar / empurrar com a perna: glúteo e adutores cresceram, posterior não (Kubo 2019; Maeo 2023 no leg press)
-  { re: /(sumo|afastad|pes abertos|base larga|leg|hack|agach|squat|belt|pendul)/, primaries: [Q, G], synergists: [Q, G, AD], except: /bulgaro|afundo|passada|avanco|lunge|step|subida|pistol|extens|abdu|adut/, source: `${PELLAND} · Kubo 2019, Maeo 2023: glúteo e adutores crescem; posterior de coxa não` },
+  { re: /(sumo|afastad|pes abertos|base larga|leg|hack|agach|squat|belt|pendul)/, primaries: [Q, G], synergists: [Q, G, AD], except: /bulgaro|afundo|passada|avanco|lunge|step|subida|pistol|extens|abdu|adut|sissy/, source: `${PELLAND} · Kubo 2019, Maeo 2023: glúteo e adutores crescem; posterior de coxa não` },
   // unilaterais: glúteo auxilia a extensão do quadril
   { re: /(bulgaro|afundo|passada|avanco|lunge|step|subida|pistol)/, primaries: [Q, G], synergists: [Q, G], source: `${PELLAND} · extensão de joelho e de quadril` },
   // dobradiça de quadril: glúteo e adutor magno são extensores do quadril
   { re: /(stiff|terra|good morning|rdl|romeno|levantamento)/, primaries: [P, G], synergists: [P, G], except: /flexor|flexora/, source: `${PELLAND} · extensão de quadril (glúteo e posterior)` },
   // empurrar horizontal: tríceps (extensão do cotovelo) e ombro anterior (flexão do ombro)
-  { re: /(supino|flexao bra|push up|\bapoio\b|chest press|press peito)/, primaries: ['Peito'], synergists: ['Tríceps', 'Ombro'], source: `${PELLAND} · tríceps e ombro anterior` },
+  // empurrar horizontal (supino, flexões, supino fechado/diamante): os três trabalham; o principal é o do cadastro
+  { re: /(supino|flexao|push up|\bapoio\b|chest press|press peito)/, primaries: ['Peito', 'Tríceps'], synergists: ['Peito', 'Tríceps', 'Ombro'], except: /nordica|punho|flexora/, source: `${PELLAND} · peito, tríceps e ombro anterior` },
   // paralelas: EXCEÇÃO decidida pelo Emanuel — peito e tríceps contam inteiros (os dois são motores principais
   // na paralela: EMG da paralela até a fadiga, 2022); ombro anterior = 0,5. No banco: só tríceps
   { re: /(paralela|mergulho|dips)/, primaries: ['Peito', 'Tríceps'], synergists: ['Peito', 'Tríceps', 'Ombro'], full: ['Peito', 'Tríceps'], except: DIPS_NOT, source: 'Exceção (decisão do Emanuel): peito e tríceps inteiros · ombro anterior 0,5 (Pelland 2024)' },
   // empurrar vertical: tríceps
   { re: /(desenvolv|militar|arnold|landmine|press ombro)/, primaries: ['Ombro'], synergists: ['Tríceps'], source: `${PELLAND} · extensão do cotovelo` },
   // puxar: bíceps (flexão do cotovelo)
-  { re: /(remada|puxada|pulley|barra fixa|pull up|pulldown|chin|serrote)/, primaries: ['Costas'], synergists: ['Bíceps'], except: /tricep|biceps|rosca/, source: `${PELLAND} · flexão do cotovelo` },
+  { re: /(remada|puxada|pulley|barra fixa|pull up|chin|serrote)/, primaries: ['Costas'], synergists: ['Bíceps'], except: /tricep|biceps|rosca|bracos estendidos|pulldown|pullover/, source: `${PELLAND} · flexão do cotovelo` },
 ]
 
 const ruleFor = (k: string, primary: string) => RULES.find((r) => r.primaries.includes(primary) && r.re.test(k) && !r.except?.test(k))
