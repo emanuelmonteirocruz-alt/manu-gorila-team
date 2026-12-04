@@ -390,6 +390,7 @@ export interface MonthSide {
   lifts: Record<string, { name: string; kg: number; perSide: boolean }> // maior carga de cada exercício no mês
   phase?: Microcycle | null // fase da semana (Semana × Semana)
   weeks?: number // semanas com treino no mês (Mês × mês compara a média por semana)
+  liftWeeks?: Record<string, [string, number][]> // maior carga de cada exercício por semana (gráfico de linha)
   shock?: string[] // semana de choque: o que mudou, em linguagem de aluno
 }
 
@@ -604,20 +605,21 @@ export function templateA(before: MonthSide, after: MonthSide, o: ReportOptions,
   } else if (o.showEmphasis) {
     y = focusSection(d, y, a, hasBefore ? b : undefined, 4)
   } else if (!isOnline(o)) {
+    // quantos gráficos de linha cabem antes do quadro de calorias
+    const fit = Math.max(1, Math.floor((BOTTOM - 60 - y - 16) / 64))
     const evolved = Object.entries(after.lifts)
       .filter(([k, v]) => before.lifts[k] && v.kg > before.lifts[k].kg)
-      .map(([k, v]) => ({ ...v, before: before.lifts[k].kg }))
+      .map(([k, v]) => ({ ...v, key: k, before: before.lifts[k].kg }))
       .sort((x, z) => (z.kg - z.before) / z.before - (x.kg - x.before) / x.before)
-      .slice(0, 4)
+      .slice(0, Math.min(4, fit))
     if (evolved.length) {
-      sectionTitle(d, 'Cargas que evoluíram', y + 6)
+      sectionTitle(d, 'Evolução de carga', y + 6)
       chartSeal(d, PAGE.m + W, y + 6)
-      y += 16
-      const max = Math.max(...evolved.map((e) => e.kg))
+      y += 12
       for (const e of evolved) {
-        const u = e.perSide ? 'kg/lado' : 'kg'
-        pairRow(d, y, e.name.length > 22 ? e.name.slice(0, 21) + '…' : e.name, e.before, e.kg, max, `${fmtNum(e.before)} ${u}`, `${fmtNum(e.kg)} ${u}`, `+${fmtNum(e.kg - e.before)} kg`)
-        y += 24
+        // semanas dos dois meses em sequência (linha contínua do mês anterior até este)
+        const pts = [...(before.liftWeeks?.[e.key] ?? []), ...(after.liftWeeks?.[e.key] ?? [])]
+        y = liftLine(d, y, e.name, e.perSide, pts.length > 1 ? pts : [[before.label, e.before], [after.label, e.kg]]) + 6
       }
     } else y = qualitySection(d, y, b, a, hasBefore)
   } else y = qualitySection(d, y, b, a, hasBefore)
@@ -704,6 +706,38 @@ export interface KeyLift {
   perSide?: boolean
 }
 
+/**
+ * EVOLUÇÃO DE CARGA em linha (padrão aprovado): um ponto por semana com a maior carga escrita,
+ * data embaixo, ponto da maior carga preenchido e o ganho no canto ("▲ +8 kg"). Devolve o fim do cartão.
+ */
+function liftLine(d: jsPDF, y: number, name: string, perSide: boolean, pts: [string, number][]): number {
+  const first = pts[0]?.[1] ?? 0, lastKg = pts[pts.length - 1]?.[1] ?? 0, diff = lastKg - first
+  const unit = perSide ? 'kg/lado' : 'kg'
+  const multi = pts.length > 1
+  const h = multi ? 58 : 32
+  card(d, PAGE.m, y, W, h)
+  text(d, name.length > 34 ? name.slice(0, 33) + '…' : name, PAGE.m + 10, y + 14, { size: 8.5, bold: true })
+  const vt = multi ? `${diff >= 0 ? '+' : ''}${fmtNum(diff, Number.isInteger(diff) ? 0 : 1)} ${unit}` : `${fmtNum(lastKg)} ${unit}`
+  text(d, vt, PAGE.m + W - 10, y + 14, { size: 10, bold: true, c: multi && diff > 0 ? C.heavy : C.ink, align: 'right' })
+  d.setFont('helvetica', 'bold'); d.setFontSize(10)
+  if (multi && diff !== 0) iconTrend(d, PAGE.m + W - 10 - d.getTextWidth(vt) - 7, y + 10.5, 6, diff > 0, diff > 0 ? C.heavy : C.sub)
+  if (!multi) { text(d, '1 semana registrada', PAGE.m + 10, y + 25, { size: 7, c: C.sub }); return y + h }
+  const box = { x: PAGE.m + 24, y: y + 27, w: W - 48, h: 12 }
+  const lo = Math.min(...pts.map((p) => p[1])), hi = Math.max(...pts.map((p) => p[1]))
+  const span = Math.max(hi - lo, hi * 0.08, 1)
+  const xs = pts.map((_, k) => box.x + (box.w * k) / (pts.length - 1))
+  const ys = pts.map((p) => box.y + box.h - ((p[1] - lo) / span) * box.h)
+  stroke(d, C.heavy); d.setLineWidth(1.6)
+  for (let k = 1; k < pts.length; k++) d.line(xs[k - 1], ys[k - 1], xs[k], ys[k])
+  const top = pts.findIndex((q) => q[1] === hi)
+  pts.forEach((p, k) => {
+    fill(d, k === top ? C.heavy : '#FFFFFF'); stroke(d, C.heavy); d.setLineWidth(1.2); d.circle(xs[k], ys[k], 2.6, 'FD')
+    text(d, fmtNum(p[1], Number.isInteger(p[1]) ? 0 : 1), xs[k], ys[k] - 5, { size: 6.5, bold: true, c: k === top ? C.heavy : C.ink, align: 'center' })
+    text(d, /^\d{4}-/.test(p[0]) ? fmtBR(p[0]).slice(0, 5) : p[0], xs[k], y + h - 7, { size: 5.6, c: C.sub, align: 'center' })
+  })
+  return y + h
+}
+
 export function templateC(month: string, lifts: KeyLift[], weeks: WeekPoint[], o: ReportOptions): jsPDF {
   const d = start(o)
   header(d, 'Resumo do Mês', month, nm(o))
@@ -775,36 +809,10 @@ export function templateC(month: string, lifts: KeyLift[], weeks: WeekPoint[], o
     y += 12
   }
   for (const l of liftsShown) {
-    // maior carga de cada SEMANA do calendário (segunda): um ponto por semana, com o kg escrito
+    // maior carga de cada SEMANA do calendário (segunda): um ponto por semana
     const byWeek = new Map<string, number>()
     for (const p of l.points) { const w = weekStart(p.date); byWeek.set(w, Math.max(byWeek.get(w) ?? 0, p.kg)) }
-    const pts = [...byWeek.entries()].sort((a, b) => a[0].localeCompare(b[0]))
-    const first = pts[0]?.[1] ?? 0, lastKg = pts[pts.length - 1]?.[1] ?? 0, diff = lastKg - first
-    const unit = l.perSide ? 'kg/lado' : 'kg'
-    const multi = pts.length > 1
-    const h = multi ? 58 : 32
-    card(d, PAGE.m, y, W, h)
-    text(d, l.name, PAGE.m + 10, y + 14, { size: 8.5, bold: true })
-    const vt = multi ? `${diff >= 0 ? '+' : ''}${fmtNum(diff, Number.isInteger(diff) ? 0 : 1)} ${unit}` : `${fmtNum(lastKg)} ${unit}`
-    text(d, vt, PAGE.m + W - 10, y + 14, { size: 10, bold: true, c: multi && diff > 0 ? C.heavy : C.ink, align: 'right' })
-    d.setFont('helvetica', 'bold'); d.setFontSize(10)
-    if (multi && diff !== 0) iconTrend(d, PAGE.m + W - 10 - d.getTextWidth(vt) - 7, y + 10.5, 6, diff > 0, diff > 0 ? C.heavy : C.sub)
-    if (multi) {
-      const box = { x: PAGE.m + 24, y: y + 27, w: W - 48, h: 12 }
-      const lo = Math.min(...pts.map((p) => p[1])), hi = Math.max(...pts.map((p) => p[1]))
-      const span = Math.max(hi - lo, hi * 0.08, 1)
-      const xs = pts.map((_, k) => box.x + (pts.length === 1 ? box.w / 2 : (box.w * k) / (pts.length - 1)))
-      const ys = pts.map((p) => box.y + box.h - ((p[1] - lo) / span) * box.h)
-      stroke(d, C.heavy); d.setLineWidth(1.6)
-      for (let k = 1; k < pts.length; k++) d.line(xs[k - 1], ys[k - 1], xs[k], ys[k])
-      pts.forEach((p, k) => {
-        const best = p[1] === hi && k === pts.findIndex((q) => q[1] === hi)
-        fill(d, best ? C.heavy : '#FFFFFF'); stroke(d, C.heavy); d.setLineWidth(1.2); d.circle(xs[k], ys[k], 2.6, 'FD')
-        text(d, `${fmtNum(p[1], Number.isInteger(p[1]) ? 0 : 1)}`, xs[k], ys[k] - 5, { size: 6.5, bold: true, c: best ? C.heavy : C.ink, align: 'center' })
-        text(d, fmtBR(p[0]).slice(0, 5), xs[k], y + h - 7, { size: 5.6, c: C.sub, align: 'center' })
-      })
-    } else text(d, '1 semana registrada no mês', PAGE.m + 10, y + 25, { size: 7, c: C.sub })
-    y += h + 6
+    y = liftLine(d, y, l.name, !!l.perSide, [...byWeek.entries()].sort((a, b) => a[0].localeCompare(b[0]))) + 6
   }
 
   const focusH = o.showEmphasis ? 54 + Math.min(5, Object.keys(monthAgg.byGroup).length) * 17 + 10 : 0
@@ -1209,21 +1217,23 @@ export function templateL(mode: 'semana' | 'mes', weeks: string[], rows: LoadRow
     } else {
       text(d, name, PAGE.m + 10, y + 15, { size: 8.3, bold: true })
       if (r.perSide) text(d, 'kg por lado', PAGE.m + 10, y + 26, { size: 6, c: C.sub })
+      // linha (padrão da evolução de carga): um ponto por semana, kg escrito, maior carga preenchida
       const cw = (colX1 - colX0) / weeks.length
       const vals = r.points.map((p) => p?.kg).filter((v): v is number => v != null)
-      // escala a partir de perto da menor carga: a subida fica visível (60 → 75 kg não parece "igual")
-      const max = Math.max(...vals, 1)
-      const min = Math.min(...vals)
-      const base = vals.length > 1 && max > min ? Math.max(0, min - (max - min) * 0.6) : 0
-      const hMax = rowH - 26
+      const hi = Math.max(...vals, 1), lo = Math.min(...vals)
+      const span = Math.max(hi - lo, hi * 0.08, 1)
+      const top0 = y + 14, hLine = rowH - 26
+      const xy = r.points.map((p, i) => p ? [colX0 + cw * i + cw / 2, top0 + hLine - ((p.kg - lo) / span) * hLine] as const : null)
+      const ok = xy.filter((q): q is readonly [number, number] => !!q)
+      stroke(d, r.status === 'down' ? DOWN.ink : C.heavy); d.setLineWidth(1.4)
+      for (let k = 1; k < ok.length; k++) d.line(ok[k - 1][0], ok[k - 1][1], ok[k][0], ok[k][1])
+      const topI = r.points.findIndex((p) => p?.kg === hi)
       r.points.forEach((p, i) => {
-        const cx = colX0 + cw * i + cw / 2
-        if (!p) { text(d, '·', cx, y + rowH - 14, { size: 9, c: '#CBD5E1', align: 'center' }); return }
-        const h = Math.max(3, ((p.kg - base) / (max - base || 1)) * hMax)
-        const last = i === r.points.length - 1 || r.points.slice(i + 1).every((q) => !q)
-        fill(d, last ? (r.status === 'down' ? DOWN.ink : C.heavy) : '#CBD5E1')
-        d.roundedRect(cx - 7, y + rowH - 10 - h, 14, h, 2.5, 2.5, 'F')
-        text(d, kgN(p.kg), cx, y + rowH - 12 - h, { size: 5.8, bold: last, c: last ? C.ink : C.sub, align: 'center' })
+        const q = xy[i]
+        if (!p || !q) { text(d, '·', colX0 + cw * i + cw / 2, y + rowH - 14, { size: 9, c: '#CBD5E1', align: 'center' }); return }
+        const ink = r.status === 'down' ? DOWN.ink : C.heavy
+        fill(d, i === topI ? ink : '#FFFFFF'); stroke(d, ink); d.setLineWidth(1.1); d.circle(q[0], q[1], 2.3, 'FD')
+        text(d, kgN(p.kg), q[0], q[1] - 4.5, { size: 5.8, bold: i === topI, c: i === topI ? ink : C.ink, align: 'center' })
       })
     }
     statusPill(d, PAGE.m + W - 8, y + 6, r)

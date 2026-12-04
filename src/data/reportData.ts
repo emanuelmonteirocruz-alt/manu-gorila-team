@@ -36,11 +36,15 @@ export async function buildBeforeAfter(student: Student, ymAfter: string, execut
     for (const x of raw) byWeek.set(weekStart(x.date, dow), [...(byWeek.get(weekStart(x.date, dow)) ?? []), x])
     const list = adjustToExecuted([...byWeek.values()].flatMap((w) => expandWeek(w, days)), n)
     const lifts: MonthSide['lifts'] = {}
+    // maior carga de cada exercício por semana (segunda): pontos do gráfico de linha da evolução
+    const wk: Record<string, Map<string, number>> = {}
     for (const s of list) for (const e of s.exercises) {
       const kg = peakOf(e)
       if (kg > (lifts[e.exercise_key]?.kg ?? 0)) lifts[e.exercise_key] = { name: e.display_name, kg, perSide: !!e.per_side }
+      if (kg > 0) { const m = (wk[e.exercise_key] ??= new Map()); const w = weekStart(s.date); m.set(w, Math.max(m.get(w) ?? 0, kg)) }
     }
-    return { label: r.label, agg: aggregateSessions(list, lookup, ratings), lifts, weeks: byWeek.size }
+    const liftWeeks = Object.fromEntries(Object.entries(wk).map(([k, m]) => [k, [...m.entries()].sort((x, z) => x[0].localeCompare(z[0]))]))
+    return { label: r.label, agg: aggregateSessions(list, lookup, ratings), lifts, liftWeeks, weeks: byWeek.size }
   }
   return { before: await side(prevMonth(ymAfter), executed.before), after: await side(ymAfter, executed.after) }
 }
