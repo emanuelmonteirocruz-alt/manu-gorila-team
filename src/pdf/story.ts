@@ -146,3 +146,8 @@ export async function shareStory(blob: Promise<Blob> | Blob, filename: string) {
   }
   await saveFile(name, file)
 }
+
+/** Salva o story no aparelho (sem abrir o compartilhar). */
+export async function saveStory(blob: Promise<Blob> | Blob, filename: string) {
+  await saveFile(filename.replace(/\.(pdf|png)$/i, '') + '-story.png', await blob)
+}

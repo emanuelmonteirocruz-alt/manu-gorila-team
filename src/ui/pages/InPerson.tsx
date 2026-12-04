@@ -17,7 +17,7 @@ import { parseSpoken, type SpokenEntry, type SpokenSet } from '../../voice/spoke
 import { autocorrect, type Correction } from '../../voice/autocorrect'
 import { getBrand } from '../../data/brand'
 import { imageOf, shareImage, sharePdf, templateD } from '../../pdf/templates'
-import { makeStory, shareStory, storyMoment } from '../../pdf/story'
+import { makeStory, saveStory, shareStory, storyMoment } from '../../pdf/story'
 import { drawPreview } from '../../pdf/charts'
 import { saveFile } from '../../artifact/claude'
 import type { jsPDF } from 'jspdf'
@@ -572,6 +572,7 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
               <button className="btn primary big" onClick={() => shareImage(pdf.make, pdf.name)}><ImageIcon size={16} strokeWidth={1.8} /> Enviar imagem</button>
               <button className="btn sm" onClick={() => sharePdf(pdf.doc, pdf.name)}><FileText size={14} strokeWidth={1.8} /> PDF</button>
               <button className={pdf.moment ? 'btn ok big' : 'btn sm'} onClick={() => shareStory(pdf.story, pdf.name)}><Smartphone size={14} strokeWidth={1.8} /> Story Insta{pdf.moment ? ` · ${pdf.moment}` : ''}</button>
+              <button className="btn sm" onClick={() => saveStory(pdf.story, pdf.name)} aria-label="Salvar story"><Download size={14} strokeWidth={1.8} /> Salvar</button>
               {wa && <a className="btn big" href={wa} target="_blank" rel="noreferrer">Abrir conversa com {student.full_name.split(' ')[0]}</a>}
             </div>
             <div className="muted">No celular abre a janela de compartilhar: escolha o WhatsApp e o contato do aluno. No computador a imagem é baixada{wa ? ' e você anexa na conversa' : ''}.</div>

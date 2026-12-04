@@ -1,6 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { waLink, waNumber } from '../../domain/whatsapp'
-import { ChevronDown, ChevronRight, FileText, Pencil, Trash2, Image as ImageIcon, Smartphone } from 'lucide-react'
+import { ChevronDown, ChevronRight, FileText, Pencil, Trash2, Image as ImageIcon, Smartphone, Download } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { jsPDF } from 'jspdf'
 import { db } from '../../data/db'
@@ -10,7 +10,7 @@ import { ConfirmButton } from './common'
 import { challengeBase } from '../../data/reportData'
 import { drawPreview } from '../../pdf/charts'
 import { imageOf, shareImage, sharePdf, templateD } from '../../pdf/templates'
-import { makeStory, shareStory, storyMoment } from '../../pdf/story'
+import { makeStory, saveStory, shareStory, storyMoment } from '../../pdf/story'
 import type { Session, Student } from '../../domain/types'
 import { fmtBR } from '../../engine/metrics'
 import { SOURCE_LABEL } from '../format'
@@ -109,6 +109,7 @@ function SessionDetail({ student, session, pse }: { student: Student; session: S
         <button className="btn primary" disabled={!pdf} onClick={() => pdf && shareImage(pdf.make, pdf.name)}><ImageIcon size={16} strokeWidth={1.8} /> Enviar imagem</button>
         <button className="btn sm" disabled={!pdf} onClick={() => pdf && sharePdf(pdf.doc, pdf.name)}><FileText size={14} strokeWidth={1.8} /> PDF</button>
         <button className={pdf?.moment ? 'btn ok' : 'btn sm'} disabled={!pdf} onClick={() => pdf && shareStory(pdf.story, pdf.name)}><Smartphone size={14} strokeWidth={1.8} /> Story Insta{pdf?.moment ? ` · ${pdf.moment}` : ''}</button>
+        <button className="btn sm" disabled={!pdf} onClick={() => pdf && saveStory(pdf.story, pdf.name)} aria-label="Salvar story"><Download size={14} strokeWidth={1.8} /> Salvar</button>
         <button className="btn" disabled={!pdf} onClick={() => setPreview((v) => !v)}><FileText size={16} strokeWidth={1.8} /> {preview ? 'Esconder gráfico' : 'Ver gráfico'}</button>
         {wa && <a className="btn" href={wa} target="_blank" rel="noreferrer">Abrir conversa</a>}
       </div>
