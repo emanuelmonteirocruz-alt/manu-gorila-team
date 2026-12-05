@@ -632,6 +632,12 @@ details.more-opts[open] > summary { margin-bottom: 8px; }
 .situation-card .summary-card + .grid { border-top: 1px solid var(--line); padding-top: 14px; }
 
 /* repetir por mais uma semana: link discreto */
+.loads-list { gap: 8px; }
+.loads-row { display: grid; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--line); min-width: 0; }
+.loads-row:last-child { border-bottom: 0; }
+.loads-row select { width: 100%; max-width: 100%; }
+.loads-row .tag { justify-self: start; }
+.week-links { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; }
 .repeat-link { justify-self: start; background: none; border: 0; padding: 0; color: var(--accent); font-size: 13px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 
 /* paletas (Config.) */

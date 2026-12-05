@@ -109,9 +109,12 @@ export function WeeksPanel({ student }: { student: Student }) {
                     <input type="checkbox" checked={!!w.skipped} onChange={(e) => setWeekSkipped(student.id, w.wk, e.target.checked)} /> não executou
                   </label>
                 </div>
-                {i === 0 && !w.skipped && w.wk <= toISODate(new Date()) && (
-                  <ConfirmButton className="link-btn repeat-link" label="repetir por mais uma semana" confirmLabel="Toque de novo: o mesmo treino vale mais 7 dias (troca +7)" onConfirm={() => repeatOneMoreWeek(student, w.wk)} />
-                )}
+                <div className="week-links">
+                  {i === 0 && !w.skipped && w.wk <= toISODate(new Date()) && (
+                    <ConfirmButton className="link-btn repeat-link" label="repetir por mais uma semana" confirmLabel="Toque de novo: o mesmo treino vale mais 7 dias (troca +7)" onConfirm={() => repeatOneMoreWeek(student, w.wk)} />
+                  )}
+                  {!w.skipped && <Link className="repeat-link" to={`/cargas-aluno?aluno=${student.id}&semana=${w.wk}`}>colar cargas desta semana</Link>}
+                </div>
                 {panel === 'send' && <WeekSend student={student} week={w.wk} />}
                 {panel === 'copy' && <CopyWeek student={student} fixedWeek={w.wk} embedded />}
                 <SessionList student={student} from={w.wk} to={addDays(w.wk, 6)} bare limit={20} withSkipped />

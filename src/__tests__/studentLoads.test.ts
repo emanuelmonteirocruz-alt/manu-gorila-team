@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto'
 import { describe, expect, it } from 'vitest'
 import { db, uid } from '../data/db'
-import { candidateSessions, matchExercises, saveStudentLoads } from '../data/studentLoads'
+import { candidateSessions, matchExercises, saveStudentLoads, weekCandidates } from '../data/studentLoads'
 import { bestSetOf } from '../data/reportData'
 import { parseStudentLoads } from '../parser/studentLoads'
 import type { Session, SessionExercise, Student } from '../domain/types'
@@ -82,5 +82,12 @@ Rosca direta: 12×20 · 12×20 kg`
     expect(saved.exercises[0].loads).toEqual([40, 40, 45, null])
     expect(saved.exercises[0].valid_sets).toBe(4)
     expect(saved.exercises[1].loads).toBeUndefined()
+  })
+
+  it('aberta pela semana: só treinos daquela semana, a mesma letra primeiro', async () => {
+    await db.sessions.bulkPut([sess('2026-12-14', 'Treino B', []), sess('2026-12-14', 'Treino A', []), sess('2026-12-21', 'Treino A', [])])
+    const p = parseStudentLoads('*Cargas · Treino A · 15/12/2026*\nSupino reto: 10×40 kg')!
+    const c = await weekCandidates(st, p, '2026-12-14')
+    expect(c.map((x) => [x.label, x.date])).toEqual([['Treino A', '2026-12-14'], ['Treino B', '2026-12-14']])
   })
 })

@@ -5,7 +5,7 @@
 import { db, nowISO, save, uid } from './db'
 import { linesToExercises, studentSessions } from './repo'
 import { normalizeKey } from '../engine/exerciseSeed'
-import { weekStart } from '../engine/metrics'
+import { addDays, weekStart } from '../engine/metrics'
 import type { Session, SessionExercise, Student } from '../domain/types'
 import type { StudentExercise, StudentLoads } from '../parser/studentLoads'
 
@@ -15,7 +15,7 @@ export interface LoadRowMatch {
 }
 
 const tokens = (s: string) => normalizeKey(s).split(' ').filter((t) => t.length > 1)
-const labelKey = (s: string) => normalizeKey(s).replace(/^treino /, '')
+export const labelKey = (s: string) => normalizeKey(s).replace(/^treino /, '')
 
 /** Treinos candidatos: mesma letra, do mais próximo da data para trás (no máximo 6). */
 export async function candidateSessions(student: Student, p: StudentLoads): Promise<Session[]> {
@@ -26,6 +26,13 @@ export async function candidateSessions(student: Student, p: StudentLoads): Prom
   const inWeek = same.filter((s) => weekStart(s.date) === wk).sort((a, b) => dist(a) - dist(b))
   const before = same.filter((s) => s.date <= p.date && weekStart(s.date) !== wk).sort((a, b) => b.date.localeCompare(a.date))
   return [...inWeek, ...before].slice(0, 6)
+}
+
+/** Treinos de uma semana do ciclo (aberta pela ficha do aluno): mesma letra primeiro. */
+export async function weekCandidates(student: Student, p: StudentLoads, wk: string): Promise<Session[]> {
+  const ws = await studentSessions(student, wk, addDays(wk, 6))
+  const same = ws.filter((s) => labelKey(s.label) === labelKey(p.label))
+  return [...same, ...ws.filter((s) => !same.includes(s))]
 }
 
 /** Liga cada exercício da mensagem a um exercício do treino: nome igual, depois palavras em comum. */
