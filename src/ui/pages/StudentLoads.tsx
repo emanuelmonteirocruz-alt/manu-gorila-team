@@ -29,13 +29,18 @@ export default function StudentLoads() {
   useEffect(() => setTargetId(cands[0]?.id ?? 'novo'), [cands.map((c) => c.id).join()])
   const target: Session | null = cands.find((c) => c.id === targetId) ?? null
   const rows = parsed ? matchExercises(target, parsed) : []
+  // ligação de cada exercício da mensagem a um exercício do treino ('' = ignorar); começa pela automática
+  const [links, setLinks] = useState<string[]>([])
+  const autoKey = rows.map((r) => r.target?.id ?? '').join()
+  useEffect(() => setLinks(rows.map((r) => r.target?.id ?? '')), [autoKey, targetId])
+  const linkOf = (i: number) => links[i] ?? rows[i]?.target?.id ?? ''
 
   async function onSave() {
     if (!student || !parsed) return
     setBusy(true)
     try {
-      const r = await saveStudentLoads(student, parsed, target, raw)
-      setDone(`Cargas salvas: ${r.updated} ${r.updated === 1 ? 'exercício atualizado' : 'exercícios atualizados'}${r.added ? ` e ${r.added} ${r.added === 1 ? 'novo' : 'novos'}` : ''}. Já entram no histórico e no PDF de progressão de carga.`)
+      const r = await saveStudentLoads(student, parsed, target, raw, target ? rows.map((_, i) => linkOf(i) || null) : undefined)
+      setDone(`Cargas salvas em ${r.updated} ${r.updated === 1 ? 'exercício' : 'exercícios'}${r.ignored ? ` (${r.ignored} ${r.ignored === 1 ? 'ignorado' : 'ignorados'})` : ''}. Séries e repetições do treino não mudaram. Já entram no histórico e no PDF de progressão de carga.`)
       setRaw('')
     } finally {
       setBusy(false)
@@ -67,16 +72,33 @@ export default function StudentLoads() {
                 </select>
               </label>
             )}
+            {target
+              ? <div className="muted">As cargas entram no treino registrado, série por série, na ordem. Séries, repetições e exercícios do treino não mudam.</div>
+              : <div className="alert warn">O aluno não tem esse treino registrado: será criado um treino novo com o que ele mandou.</div>}
             <table className="t">
-              <thead><tr><th>Exercício do aluno</th><th>No seu treino</th><th>Séries (reps×kg)</th></tr></thead>
+              <thead><tr><th>Exercício do aluno</th><th>No treino registrado</th><th>Cargas (reps×kg)</th></tr></thead>
               <tbody>
-                {rows.map((r, i) => (
-                  <tr key={i}>
-                    <td>{r.ex.name}</td>
-                    <td>{r.target ? r.target.display_name : <span className="muted">entra como novo</span>}</td>
-                    <td>{r.ex.warmup.length ? <span className="muted">aq {setsTxt(r.ex.warmup)} · </span> : null}{setsTxt(r.ex.sets)}{r.ex.perSide ? ' kg por lado' : r.ex.sets.some((s) => s.kg != null) ? ' kg' : ' reps'}</td>
-                  </tr>
-                ))}
+                {rows.map((r, i) => {
+                  const id = linkOf(i)
+                  const e = target?.exercises.find((x) => x.id === id)
+                  const taken = new Set(rows.map((_, j) => (j !== i ? linkOf(j) : '')).filter(Boolean))
+                  return (
+                    <tr key={i}>
+                      <td>{r.ex.name}</td>
+                      <td>
+                        {target ? (
+                          <select value={id} onChange={(ev) => setLinks(rows.map((_, j) => (j === i ? ev.target.value : linkOf(j))))}>
+                            <option value="">Ignorar (não está no treino)</option>
+                            {target.exercises.map((x) => <option key={x.id} value={x.id} disabled={taken.has(x.id)}>{x.display_name} · {x.valid_sets} séries</option>)}
+                          </select>
+                        ) : <span className="muted">entra no treino novo</span>}
+                        {e && e.valid_sets !== r.ex.sets.length && <div><span className="tag warn">treino: {e.valid_sets} séries · aluno: {r.ex.sets.length}</span></div>}
+                        {target && !id && <div><span className="tag warn">não encontrado: escolha ou ignore</span></div>}
+                      </td>
+                      <td>{r.ex.warmup.length ? <span className="muted">aq {setsTxt(r.ex.warmup)} · </span> : null}{setsTxt(r.ex.sets)}{r.ex.perSide ? ' kg por lado' : r.ex.sets.some((s) => s.kg != null) ? ' kg' : ' reps'}</td>
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
             <button className="btn primary big" disabled={!student || busy} onClick={onSave}>{student ? 'Salvar cargas' : 'Escolha o aluno'}</button>

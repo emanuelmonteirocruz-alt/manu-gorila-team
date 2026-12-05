@@ -1,13 +1,12 @@
 /**
- * Cargas que o aluno da consultoria manda pelo app dele: acha o treino correspondente
- * (mesma letra, na semana) e grava carga e repetições de cada série, aquecimento e PSE.
+ * Cargas que o aluno da consultoria manda pelo app dele. O treino registrado aqui manda:
+ * séries, repetições e exercícios ficam como estão; só as cargas entram, série a série, na ordem.
  */
 import { db, nowISO, save, uid } from './db'
 import { linesToExercises, studentSessions } from './repo'
 import { normalizeKey } from '../engine/exerciseSeed'
-import { isHeavy } from '../engine/prescription'
 import { weekStart } from '../engine/metrics'
-import type { RepRange, Session, SessionExercise, Student } from '../domain/types'
+import type { Session, SessionExercise, Student } from '../domain/types'
 import type { StudentExercise, StudentLoads } from '../parser/studentLoads'
 
 export interface LoadRowMatch {
@@ -52,51 +51,57 @@ export function matchExercises(session: Session | null, p: StudentLoads): LoadRo
   })
 }
 
-function applySets(e: SessionExercise, ex: StudentExercise): SessionExercise {
-  const reps: RepRange[] = ex.sets.map((s) => (s.reps ? { min: s.reps, max: s.reps } : { min: 0, max: 0, failure: true }))
-  const loads = ex.sets.map((s) => s.kg)
+/** Só as cargas: série i do treino recebe a carga da série i do aluno. Séries e reps do treino não mudam. */
+export function applyLoads(e: SessionExercise, ex: StudentExercise): SessionExercise {
+  const loads = Array.from({ length: e.valid_sets }, (_, i) => ex.sets[i]?.kg ?? null)
   const peak = Math.max(0, ...loads.map((k) => k ?? 0))
+  const warm = ex.warmup.filter((w) => w.kg != null)
   return {
     ...e,
-    valid_sets: ex.sets.length,
-    reps,
-    heavy_sets: reps.filter(isHeavy).length,
     loads,
     load_kg: peak || null,
     per_side: ex.perSide || undefined,
-    warmup_sets: ex.warmup.length,
-    warmup_detail: ex.warmup.length ? ex.warmup.map((w) => ({ kg: w.kg, reps: { min: w.reps ?? 0, max: w.reps ?? 0 } })) : undefined,
+    warmup_detail: warm.length && e.warmup_sets ? warm.slice(0, e.warmup_sets).map((w) => ({ kg: w.kg, reps: { min: w.reps ?? 0, max: w.reps ?? 0 } })) : e.warmup_detail,
   }
 }
 
+/** Treino novo (o aluno não tem esse treino registrado): aí as séries vêm da mensagem. */
 async function newExercises(list: StudentExercise[]): Promise<SessionExercise[]> {
   if (!list.length) return []
-  const made = await linesToExercises(list.map((x) => ({ names: [x.name], validSets: x.sets.length, warmupSets: x.warmup.length, reps: [], heavySets: 0, dropSet: false, loadKg: null, notes: '' })), [])
-  return made.map((e, i) => applySets(e, list[i]))
+  const made = await linesToExercises(list.map((x) => ({
+    names: [x.name], validSets: x.sets.length, warmupSets: x.warmup.length,
+    reps: x.sets.map((s) => (s.reps ? { min: s.reps, max: s.reps } : { min: 0, max: 0, failure: true })), heavySets: 0, dropSet: false, loadKg: null, notes: '',
+  })), [])
+  return made.map((e, i) => applyLoads(e, list[i]))
 }
 
 /**
- * Grava as cargas. `target` = treino a atualizar; null = cria um treino novo na data da mensagem.
- * Exercícios que não estavam no treino entram no fim.
+ * Grava as cargas no treino registrado. `links` diz, para cada exercício da mensagem (na ordem),
+ * o id do exercício do treino que recebe as cargas, ou null para ignorar.
+ * Sem treino (`target` null), cria um treino novo na data da mensagem com o que o aluno mandou.
  */
-export async function saveStudentLoads(student: Student, p: StudentLoads, target: Session | null, raw: string): Promise<{ sessionId: string; updated: number; added: number }> {
-  const rows = matchExercises(target, p)
-  const extra = await newExercises(rows.filter((r) => !r.target).map((r) => r.ex))
+export async function saveStudentLoads(student: Student, p: StudentLoads, target: Session | null, raw: string, links?: (string | null)[]): Promise<{ sessionId: string; updated: number; ignored: number }> {
   let session: Session
+  let updated = 0
   if (target) {
-    const byId = new Map(rows.filter((r) => r.target).map((r) => [r.target!.id, r.ex]))
-    const exercises = target.exercises.map((e) => (byId.has(e.id) ? applySets(e, byId.get(e.id)!) : e))
-    extra.forEach((e, i) => exercises.push({ ...e, position: exercises.length + i }))
+    const auto = matchExercises(target, p).map((r) => r.target?.id ?? null)
+    const ids = links ?? auto
+    const byId = new Map<string, StudentExercise>()
+    ids.forEach((id, i) => { if (id && !byId.has(id)) byId.set(id, p.exercises[i]) })
+    updated = byId.size
+    const exercises = target.exercises.map((e) => (byId.has(e.id) ? applyLoads(e, byId.get(e.id)!) : e))
     session = await save(db.sessions, { ...target, exercises })
   } else {
+    const exercises = await newExercises(p.exercises)
+    updated = exercises.length
     session = await save(db.sessions, {
       id: uid(), student_id: student.id, date: p.date, label: p.label, source: 'whatsapp', muscle_groups: [],
-      raw_text: raw, exercises: extra.map((e, i) => ({ ...e, position: i })), created_at: nowISO(), updated_at: nowISO(),
+      raw_text: raw, exercises: exercises.map((e, i) => ({ ...e, position: i })), created_at: nowISO(), updated_at: nowISO(),
     })
   }
   if (p.pse != null) {
     const old = await db.ratings.where('session_id').equals(session.id).filter((r) => r.reported_by === 'student' && !r._deleted).first()
     await save(db.ratings, { id: old?.id ?? uid(), session_id: session.id, pse: p.pse, reported_by: 'student', created_at: old?.created_at ?? nowISO(), updated_at: nowISO() })
   }
-  return { sessionId: session.id, updated: target ? rows.filter((r) => r.target).length : 0, added: extra.length }
+  return { sessionId: session.id, updated, ignored: p.exercises.length - updated }
 }
