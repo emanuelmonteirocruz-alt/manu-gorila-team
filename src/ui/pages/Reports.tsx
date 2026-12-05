@@ -31,6 +31,9 @@ export default function Reports() {
   const [sessionId, setSessionId] = useState('')
   const [loadMode, setLoadMode] = useState<'semana' | 'mes'>(params.get('modo') === 'mes' ? 'mes' : 'semana')
   const isPresencial = useLiveQuery(async () => (studentId ? (await db.students.get(studentId))?.modality === 'presencial' : false), [studentId]) ?? false
+  // consultoria: a progressão de carga vale quando o aluno mandou as cargas pelo app dele
+  const hasLoads = useLiveQuery(async () => (studentId ? (await db.sessions.where('student_id').equals(studentId).toArray()).some((s) => !s._deleted && s.exercises.some((e) => e.load_kg || e.loads?.some(Boolean))) : false), [studentId]) ?? false
+  const canLoad = isPresencial || hasLoads
   // semanas salvas do aluno (mais recente primeiro) — para escolher o que comparar
   const weeks = useLiveQuery(async () => {
     const st = studentId ? await db.students.get(studentId) : undefined
@@ -145,7 +148,7 @@ export default function Reports() {
             <button className={`chip sm ${tpl === 'A' ? 'on' : ''}`} onClick={() => setTpl('A')}>Mês × Mês</button>
             <button className={`chip sm ${tpl === 'C' ? 'on' : ''}`} onClick={() => setTpl('C')}>Resumo do mês</button>
             <button className={`chip sm ${tpl === 'D' ? 'on' : ''}`} onClick={() => setTpl('D')}>Treino do dia</button>
-            {isPresencial && <button className={`chip sm ${tpl === 'L' ? 'on' : ''}`} onClick={() => setTpl('L')}>Progressão de carga</button>}
+            {canLoad && <button className={`chip sm ${tpl === 'L' ? 'on' : ''}`} onClick={() => setTpl('L')}>Progressão de carga</button>}
           </div>
           {tpl === 'A' && <label className="f">Mês "depois"<input id="report-month-a" type="month" value={month} onChange={(e) => setMonth(e.target.value)} /><span className="muted">Compara {monthRange(prevMonth(month)).label} (antes) com {monthRange(month).label} (depois)</span></label>}
           {tpl === 'W' && (weeks.length < 2 ? <div className="muted">{studentId ? 'Este aluno precisa de pelo menos 2 semanas salvas para comparar.' : 'Escolha o aluno.'}</div> : <>
@@ -161,8 +164,8 @@ export default function Reports() {
             </label>
             {before === after && <span className="muted">Escolha duas semanas diferentes.</span>}
           </>)}
-          {tpl === 'L' && !isPresencial && <div className="muted">A progressão de carga é para alunos do presencial (a consultoria não registra carga).</div>}
-          {tpl === 'L' && isPresencial && (<>
+          {tpl === 'L' && !canLoad && <div className="muted">A progressão de carga aparece para alunos do presencial e para os da consultoria que mandarem as cargas (Consultoria → Cargas do aluno).</div>}
+          {tpl === 'L' && canLoad && (<>
             <div className="chips">
               <button className={`chip sm ${loadMode === 'semana' ? 'on' : ''}`} onClick={() => setLoadMode('semana')}>Semanal (× vez anterior)</button>
               <button className={`chip sm ${loadMode === 'mes' ? 'on' : ''}`} onClick={() => setLoadMode('mes')}>Mensal (4 semanas)</button>
@@ -206,7 +209,7 @@ export default function Reports() {
           <label className="row"><input type="checkbox" checked={showName} onChange={(e) => setShowName(e.target.checked)} /> Incluir nome do aluno no cabeçalho</label>
           <label className="row"><input type="checkbox" checked={showEmphasis} onChange={(e) => setShowEmphasis(e.target.checked)} /> Especificar musculatura com mais intensidade e volume</label>
           <div className="row">
-            <button className="btn primary big" disabled={!studentId || (tpl === 'L' && !isPresencial) || (tpl === 'W' && (!before || !after || before === after))} onClick={buildReport}>Gerar prévia</button>
+            <button className="btn primary big" disabled={!studentId || (tpl === 'L' && !canLoad) || (tpl === 'W' && (!before || !after || before === after))} onClick={buildReport}>Gerar prévia</button>
             <button className="btn ok big" disabled={!doc} onClick={() => doc && shareImage(doc.draw, doc.name)}>Enviar imagem</button>
             <button className="btn sm" disabled={!doc} onClick={() => doc && sharePdf(doc.d, doc.name)}>PDF</button>
           </div>

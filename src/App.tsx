@@ -19,6 +19,7 @@ const History = lazy(() => import('./ui/pages/History'))
 const Consultancy = lazy(() => import('./ui/pages/Consultancy'))
 const Settings = lazy(() => import('./ui/pages/Settings'))
 const Closing = lazy(() => import('./ui/pages/Closing'))
+const StudentLoads = lazy(() => import('./ui/pages/StudentLoads'))
 
 // main: aparece na barra de baixo do celular; o resto fica em "Mais" (no computador, num grupo menor)
 // "Colar WhatsApp" saiu do menu: fica no topo da Consultoria e em cada aluno (Colar semana)
@@ -119,6 +120,7 @@ export default function App() {
           <Route path="/alunos" element={<Students />} />
           <Route path="/alunos/:id" element={<StudentDetail />} />
           <Route path="/consultoria" element={<ImportWhatsApp />} />
+          <Route path="/cargas-aluno" element={<StudentLoads />} />
           <Route path="/presencial" element={<InPerson />} />
           <Route path="/consultoria-alunos" element={<Consultancy />} />
           <Route path="/historico" element={<History />} />

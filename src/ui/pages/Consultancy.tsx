@@ -1,4 +1,4 @@
-import { Bell, ChartLine, MessageSquare, Search, Sparkles, UserRound, X } from 'lucide-react'
+import { Bell, ChartLine, ClipboardList, MessageSquare, Search, Sparkles, UserRound, X } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { changeStatus, PERIOD_LABEL } from '../../domain/plan'
@@ -30,6 +30,7 @@ export default function Consultancy() {
         <div className="row">
           <button className={`chip sm ${onlyDue ? 'on' : ''}`} onClick={() => setOnlyDue((v) => !v)}><Bell size={14} /> Para enviar ({pending.length})</button>
           <Link className="btn" to="/consultoria"><MessageSquare size={15} strokeWidth={1.8} /> Colar WhatsApp</Link>
+          <Link className="btn" to="/cargas-aluno"><ClipboardList size={15} strokeWidth={1.8} /> Cargas do aluno</Link>
         </div>
       </div>
       <label className="search-box" style={{ marginBottom: 12 }}>
