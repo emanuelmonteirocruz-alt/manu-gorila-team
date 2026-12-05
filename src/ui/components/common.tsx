@@ -7,7 +7,7 @@ import { answersFromPasted, parseTemplate } from '../../consultoria/anamneseTemp
 import { TRAINER_NOTES_KEY, buildTriage } from '../../consultoria/triage'
 import { NutritionUpload } from './NutritionPanel'
 import type { NutritionData } from '../../nutrition/extract'
-import { anamneseTemplateText, getAnamnese, saveNutrition, clearCheckin, deleteStudent, getCheckin, getWeekContext, saveAnamnese, saveCheckin, registerPayment, saveStudent, upsertWeekContext } from '../../data/repo'
+import { anamneseTemplateText, getAnamnese, saveNutrition, clearCheckin, deleteStudent, getCheckin, getWeekContext, saveAnamnese, saveCheckin, recordPayment, registerPayment, saveStudent, upsertWeekContext } from '../../data/repo'
 import { changeStatus } from '../../domain/plan'
 import { titleCase } from '../format'
 import {
@@ -84,6 +84,8 @@ export function StudentForm({ initial, onSaved, onDeleted, withAnamnese }: { ini
         if (cur.modality === 'online' && !cur.plan_period) return setStatus('Escolha o tipo do plano: Mensal, Quinzenal ou Semanal.')
         try {
           const saved = await saveStudent(cur)
+          // "Último pagamento" preenchido/mudado na ficha (ex.: aluno novo que já pagou) entra no Fechamento
+          if (cur.due_date && cur.due_date !== initial.due_date) await recordPayment(saved, prevMonthSameDay(cur.due_date), saved.plan_value ?? 0)
           let anam = false
           if (withAnamnese && cur.modality === 'online' && anamText.trim()) {
             const answers = answersFromPasted(anamText, parseTemplate(tplText), trainerName)

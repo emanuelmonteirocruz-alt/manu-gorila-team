@@ -3,7 +3,7 @@
  */
 import { db, getKV, LOCAL_TRAINER_ID, nowISO, save, softDelete, stableId, uid } from './db'
 import { nextMonthSameDay, paidUpdate } from '../domain/plan'
-import { paymentKey, type Payment } from '../domain/payments'
+import { PAYMENTS_START, paymentKey, type Payment } from '../domain/payments'
 import type { Anamnese, CardioEntry, NutritionEntry, ExerciseProfile, Session, SessionExercise, SleepQuality, Student, WeekContext } from '../domain/types'
 import { aggregateSessions, setSessionDuration, setStudentWeight, addDays, toISODate, computeHourlyRate, weekStart, weekVerdict } from '../engine/metrics'
 import { resolveProfiles } from '../engine/classifier'
@@ -79,6 +79,13 @@ export async function markPaidOn(s: Student, paidOn: string, value: number): Pro
   const id = await stableId(`${s.id}:pago:${due}`)
   await save(db.followups, { id, student_id: s.id, key: paymentKey(due, paidOn, value), created_at: nowISO(), updated_at: nowISO(), _deleted: 0 })
   if (advance) await saveStudent({ ...s, ...paidUpdate(s, paidOn) })
+}
+
+/** Ficha ("Último pagamento"): só registra o pagamento no Fechamento, sem mexer no vencimento (a ficha já mexeu). */
+export async function recordPayment(s: Student, paidOn: string, value: number): Promise<void> {
+  if (paidOn < PAYMENTS_START || !value) return
+  const id = await stableId(`${s.id}:pago:${paidOn}`)
+  await save(db.followups, { id, student_id: s.id, key: paymentKey(paidOn, paidOn, value), created_at: nowISO(), updated_at: nowISO(), _deleted: 0 })
 }
 
 /** Desfaz um pagamento registrado; se ele tinha empurrado o vencimento, o vencimento volta. */
