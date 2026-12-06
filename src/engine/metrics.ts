@@ -283,7 +283,10 @@ export function classifyWeek(cur: Aggregate, prev: Aggregate | null): Microcycle
   const dv = cur.validSets - prev.validSets
   const dh = cur.heavySets - prev.heavySets
   if ((dh >= 3 && cur.heavySets >= prev.heavySets * 1.25) || (dv >= 4 && cur.validSets >= prev.validSets * 1.15)) return 'choque'
-  if (cur.validSets <= prev.validSets * 0.85 || (prev.heavySets >= 4 && cur.heavySets <= prev.heavySets * 0.7)) return 'regenerativa'
+  // regenerativa = o volume caiu de fato. Séries pesadas = as mesmas do PDF (até 10 repetições);
+  // antes contava só a faixa 6–8 e uma semana com mais séries e mais pesadas saía regenerativa
+  const hv = (x: Aggregate) => (prev.lowRepSets > 0 ? x.lowRepSets : x.heavySets)
+  if (cur.validSets <= prev.validSets * 0.85 || (hv(prev) >= 4 && hv(cur) <= hv(prev) * 0.7)) return 'regenerativa'
   return 'ordinaria'
 }
 

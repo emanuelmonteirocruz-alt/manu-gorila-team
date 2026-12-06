@@ -70,6 +70,13 @@ describe('travas e PSE', () => {
     const prev = { ...emptyAggregate(), validSets: 20, heavySets: 5 }
     expect(weekVerdict(cur, prev, ctx).final).toBe('regenerativa')
   })
+  it('mais séries e mais séries pesadas (até 10 reps) nunca é regenerativa, mesmo com menos 6–8', () => {
+    const prev = { ...emptyAggregate(), validSets: 87, lowRepSets: 41, heavySets: 30 }
+    const cur = { ...emptyAggregate(), validSets: 95, lowRepSets: 46, heavySets: 12 }
+    expect(weekVerdict(cur, prev).final).toBe('ordinaria')
+    expect(weekVerdict({ ...cur, validSets: 70 }, prev).final).toBe('regenerativa') // volume caiu de fato
+    expect(weekVerdict({ ...cur, lowRepSets: 25 }, prev).final).toBe('regenerativa') // pesadas caíram 30%+
+  })
   it('alerta divergência ordinária com PSE 9', () => {
     expect(divergenceAlert('ordinaria', 9, { sleep: 'mal' })?.reasons).toContain('dormiu mal')
     expect(divergenceAlert('ordinaria', 7)).toBeNull()
