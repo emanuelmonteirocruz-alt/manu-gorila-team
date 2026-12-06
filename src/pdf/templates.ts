@@ -30,7 +30,7 @@ export interface ReportOptions {
   /** layout por modalidade: consultoria SEM nada de carga em kg; presencial COM tonelagem */
   modality?: 'online' | 'presencial'
   /** consultoria: pontos por treino da 1ª semana do aluno (= 100 no Nível do desafio) */
-  challenge?: { baseSession: number; baseWeek: string; byLabel?: Record<string, number> }
+  challenge?: { baseSession: number; baseWeek: string; byLabel?: Record<string, number>; byFocus?: { share: Record<string, number>; points: number }[] }
   /** primeira semana do aluno novo: cartão "Adaptação inicial" (o 1º treino não é o mais pesado de propósito) */
   adaptation?: boolean
   /** fase (microciclo) da semana do treino, para o selo "Fase atual" */
@@ -68,6 +68,7 @@ function start(o: ReportOptions): jsPDF {
   VOLUME_ONLY = o.modality === 'online'
   CH_BASE = o.challenge?.baseSession
   CH_LABEL = o.challenge?.byLabel ?? {}
+  CH_FOCUS = o.challenge?.byFocus ?? []
   CARDIO = o.cardio && o.cardio.sessions > 0 ? o.cardio : null
   BEFORE_LBL = 'antes'; AFTER_LBL = 'depois'
   setSealName(nm(o))
@@ -83,7 +84,18 @@ const perSession = (a: Aggregate) => (a.sessions ? Math.round(a.validSets / a.se
 let CH_BASE: number | undefined // pontos por treino da 1ª semana (definido no start)
 let CH_LABEL: Record<string, number> = {} // 1ª vez de cada treino (A, B…)
 /** Nível de UM treino: comparado com a 1ª vez desse mesmo treino (A × primeiro A). */
-const levelOfTraining = (label: string, a: Aggregate) => (CH_LABEL[label] ? Math.round((a.challengePoints / CH_LABEL[label]) * 100) : levelOf(a))
+let CH_FOCUS: { share: Record<string, number>; points: number }[] = [] // consultoria: 1ª vez de cada foco muscular
+const shareOf = (a: Aggregate) => { const g = a.primaryGroups ?? {}; const t = Object.values(g).reduce((x, y) => x + y, 0) || 1; return Object.fromEntries(Object.entries(g).map(([k, v]) => [k, v / t])) }
+const overlapOf = (x: Record<string, number>, y: Record<string, number>) => Object.keys(x).reduce((s2, k) => s2 + Math.min(x[k], y[k] ?? 0), 0)
+/** Pontos da 1ª vez deste treino: consultoria pelo foco muscular (a letra muda quando a divisão muda); presencial pela letra. */
+const baseOfTraining = (label: string, a: Aggregate): number | undefined => {
+  if (!VOLUME_ONLY || !CH_FOCUS.length) return CH_LABEL[label]
+  const sh = shareOf(a)
+  const best = CH_FOCUS.map((f) => ({ f, sc: overlapOf(sh, f.share) })).sort((x, y) => y.sc - x.sc)[0]
+  return best && best.sc >= 0.5 ? best.f.points : undefined
+}
+/** Nível de UM treino: comparado com a 1ª vez do mesmo treino (consultoria: mesmo foco). Sem par, sem número. */
+const levelOfTraining = (label: string, a: Aggregate): number | null => { const b = baseOfTraining(label, a); return b ? Math.round((a.challengePoints / b) * 100) : VOLUME_ONLY && CH_FOCUS.length ? null : levelOf(a) }
 /** Nível do desafio do período (1ª semana do aluno = 100). */
 const levelOf = (a: Aggregate) => challengeLevel(a, CH_BASE)
 const levelSub = (lv: number) => (lv > 100 ? `+${lv - 100}% desde o início` : lv === 100 ? 'nível de estímulo inicial' : 'fase mais leve')
@@ -891,7 +903,7 @@ export function templateD(session: Session, lookup: ProfileLookup, pse: number |
   header(d, 'Treino do Dia', `${session.label} · ${fmtBR(session.date)}`, nm(o))
   const a = aggregateSessions([session], lookup, pse != null ? [{ id: 'x', session_id: session.id, pse, reported_by: 'trainer', created_at: '', updated_at: '' }] : [])
   if (pse != null && !isOnline(o)) a.intensityReal = Math.round(0.45 * pse * 10 + 0.55 * a.intensityPrescribed)
-  let y = heroCard(d, 92, o, a, undefined, `${session.exercises.length} exercícios`, pse, isOnline(o) ? levelOfTraining(session.label, a) : undefined)
+  let y = heroCard(d, 92, o, a, undefined, `${session.exercises.length} exercícios`, pse, isOnline(o) ? levelOfTraining(session.label, a) ?? undefined : undefined)
   if (!isOnline(o)) y = phaseStrip(d, y, o.phase, CH_LABEL[session.label] ? levelOfTraining(session.label, a) : null, session.label)
   if (!isOnline(o) && o.weekDone?.length) y = weekStrip(d, y, weekStart(session.date), o.weekDone, session.date)
 

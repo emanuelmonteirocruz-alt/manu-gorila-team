@@ -271,23 +271,33 @@ export async function buildLoadProgress(student: Student, mode: 'semana' | 'mes'
 
 // ---------------- Nível do desafio (consultoria) ----------------
 /** Pontos por treino da 1ª semana do aluno (respeita "Zerar base"): é o 100 do Nível do desafio. */
-export async function challengeBase(student: Student): Promise<{ baseSession: number; baseWeek: string; byLabel: Record<string, number> } | undefined> {
+export async function challengeBase(student: Student): Promise<{ baseSession: number; baseWeek: string; byLabel: Record<string, number>; byFocus: { share: Record<string, number>; points: number }[] } | undefined> {
   const all = await studentSessions(student)
   if (!all.length) return undefined
   const lookup = await profileLookup()
   const first = weekStart(all.map((s) => s.date).sort()[0], await cycleDow(student))
-  const list = all.filter((s) => s.date >= first && s.date <= addDays(first, 6))
+  // a base conta a semana como ela é feita (ABCDA: o A repetido entra), igual aos relatórios
+  const list = expandWeek(all.filter((s) => s.date >= first && s.date <= addDays(first, 6)), await consultDays(student))
   const a = aggregateSessions(list, lookup)
   if (!a.sessions || !a.challengePoints) return undefined
-  // cada treino (A, B, C…) comparado com a 1ª vez em que ele apareceu
+  // cada treino comparado com a 1ª vez em que ele apareceu: presencial pela letra (A, B…);
+  // consultoria pelo FOCO (músculos principais), porque a divisão muda e o "A" pode virar outro treino
   const byLabel: Record<string, number> = {}
+  const byFocus: { share: Record<string, number>; points: number }[] = []
   for (const s of [...all].sort((x, z) => (x.date + x.created_at).localeCompare(z.date + z.created_at))) {
-    if (byLabel[s.label] != null) continue
-    const p = aggregateSessions([s], lookup).challengePoints
-    if (p > 0) byLabel[s.label] = p
+    const ag = aggregateSessions([s], lookup)
+    if (ag.challengePoints <= 0) continue
+    if (byLabel[s.label] == null) byLabel[s.label] = ag.challengePoints
+    const share = focusOf(ag).share
+    if (!byFocus.some((f) => focusOverlap(f.share, share) >= FOCUS_MIN)) byFocus.push({ share, points: ag.challengePoints })
   }
-  return { baseSession: a.challengePoints / a.sessions, baseWeek: first, byLabel }
+  return { baseSession: a.challengePoints / a.sessions, baseWeek: first, byLabel, byFocus }
 }
+
+/** Parte dos músculos principais em comum entre dois treinos (0 a 1). */
+export const focusOverlap = (x: Record<string, number>, y: Record<string, number>) => Object.keys(x).reduce((s2, k) => s2 + Math.min(x[k], y[k] ?? 0), 0)
+/** Mínimo em comum para dois treinos serem "o mesmo foco". */
+export const FOCUS_MIN = 0.5
 
 // ---------------- consultoria: semana com treino repetido (ABCDA) ----------------
 /** Dias de treino por semana do aluno da consultoria: o da ficha; sem ele, o da anamnese. */
