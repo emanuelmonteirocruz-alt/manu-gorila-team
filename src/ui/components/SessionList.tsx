@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { jsPDF } from 'jspdf'
 import { db } from '../../data/db'
 import { getBrand } from '../../data/brand'
-import { deleteSession, previousBests, isFirstSession, treinoDoDiaExtras, profileLookup, studentSessions } from '../../data/repo'
+import { deleteSession, lastLoads, previousBests, isFirstSession, treinoDoDiaExtras, profileLookup, studentSessions } from '../../data/repo'
 import { ConfirmButton } from './common'
 import { challengeBase } from '../../data/reportData'
 import { drawPreview } from '../../pdf/charts'
@@ -17,6 +17,7 @@ import { SOURCE_LABEL } from '../format'
 import { ExerciseLine } from '../pages/History'
 import { SessionEditor } from './SessionEditor'
 import { CardioPanel } from './CardioPanel'
+import { LastLoadHint, setsOf } from './LastLoadHint'
 import { cardioSummary } from '../../data/repo'
 
 const WEEKDAY = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb']
@@ -81,6 +82,8 @@ function SessionDetail({ student, session, pse }: { student: Student; session: S
   // cardio do dia do treino: o PDF é refeito quando um cardio é registrado ou apagado
   const cardioKey = useLiveQuery(async () => { const c = await cardioSummary(student.id, session.date, session.date); return `${c.sessions}-${c.kcal}` }, [student.id, session.date]) ?? ''
   const canvas = useRef<HTMLCanvasElement | null>(null)
+  // progressão série a série de cada exercício contra a vez anterior (verde/vermelho)
+  const lastMap = useLiveQuery(() => lastLoads(student.id, session), [student.id, session.id, session.updated_at]) ?? {}
   // o PDF fica pronto ao abrir o treino: o botão de enviar abre o WhatsApp na hora (sem espera)
   useEffect(() => {
     let alive = true
@@ -117,7 +120,7 @@ function SessionDetail({ student, session, pse }: { student: Student; session: S
       {session.muscle_groups.length > 0 && <div className="muted">{session.muscle_groups.map((g) => g.replace('Perna - ', '')).join(', ')}</div>}
       <CardioPanel student={student} date={session.date} compact />
       {editing ? <SessionEditor session={session} pse={pse} onClose={() => setEditing(false)} /> : (<>
-        {session.exercises.map((e) => <ExerciseLine key={e.id} e={e} />)}
+        {session.exercises.map((e) => <div key={e.id} className="grid" style={{ gap: 4 }}><ExerciseLine e={e} />{lastMap[e.exercise_key] && e.valid_sets > 0 && <LastLoadHint last={lastMap[e.exercise_key]} sets={setsOf(e)} />}</div>)}
         {!session.exercises.length && <div className="muted">Treino sem exercícios registrados.</div>}
       </>)}
       <div className="row" style={{ justifyContent: 'space-between' }}>

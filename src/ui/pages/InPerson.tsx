@@ -5,7 +5,7 @@ import { Play, UserRound, Check, ChevronLeft, Link2, PencilLine, Circle, CircleD
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { db, nowISO, save, uid } from '../../data/db'
-import { compareSets, type SetPoint } from '../../domain/setCompare'
+import { LastLoadHint, prevSetsOf, setsOf } from '../components/LastLoadHint'
 import { deleteSession, getCheckin, getWeekContext, lastLoads, previousBests, isFirstSession, treinoDoDiaExtras, type LastLoad, profileLookup, saveRating, studentSessions, upsertWeekContext } from '../../data/repo'
 import { resolveProfiles } from '../../engine/classifier'
 import { DIET_LABEL, MICRO_LABEL, MUSCLE_GROUPS, type Microcycle, type Session, type SessionExercise, type Student } from '../../domain/types'
@@ -64,9 +64,13 @@ export default function InPerson() {
     })()
   }, [qp, student])
 
-  // treinos presenciais abertos (sem PSE) dos últimos 3 dias: dá para continuar de onde parou
+  // treinos presenciais abertos (sem PSE) dos últimos 3 dias DESTA semana: dá para continuar de onde parou.
+  // Na segunda a semana começa limpa: treino aberto da semana passada fica salvo no histórico (com as cargas), mas não volta aqui.
   const open = useLiveQuery(async () => {
-    const since = toISODate(new Date(Date.now() - 3 * 86400000))
+    const today = toISODate(new Date())
+    const d3 = toISODate(new Date(Date.now() - 3 * 86400000))
+    const wk = weekStart(today)
+    const since = d3 > wk ? d3 : wk
     const rated = new Set((await db.ratings.toArray()).filter((r) => !r._deleted).map((r) => r.session_id))
     const list = (await db.sessions.where('date').aboveOrEqual(since).toArray())
       .filter((x) => !x._deleted && x.source === 'presencial' && !rated.has(x.id))
@@ -83,7 +87,8 @@ export default function InPerson() {
   useEffect(() => {
     if (resumed.current || session) return
     const id = getActive()
-    const x = id ? open.find((o) => o.id === id) : undefined
+    // só continua sozinho o treino de HOJE; um de outro dia aparece na lista "Treino em andamento" para você escolher
+    const x = id ? open.find((o) => o.id === id && o.date === toISODate(new Date())) : undefined
     // veio do perfil de OUTRO aluno ("Iniciar treino"): não puxa o treino em andamento de outra pessoa
     const want = qp.get('aluno')
     if (x && want && x.student_id !== want) return
@@ -319,34 +324,6 @@ function exerciseToDraft(e: SessionExercise): Draft {
  * Abaixo da última vez fica em alerta (para não regredir sem querer); igual ou acima fica verde.
  */
 const kgFmt = (k: number) => fmtNum(k, Number.isInteger(k) ? 0 : 1)
-/** Séries de trabalho da última vez (carga e reps de cada uma). */
-function prevSetsOf(last: LastLoad): SetPoint[] {
-  const e = last.exercise
-  return Array.from({ length: e.valid_sets }, (_, i) => {
-    const r = e.reps[i] ?? e.reps[e.reps.length - 1]
-    return { kg: e.loads?.[i] ?? e.load_kg ?? null, reps: r && !r.failure ? r.min : null }
-  })
-}
-function LastLoadHint({ last, sets }: { last?: LastLoad; sets: SetPoint[] }) {
-  if (!last) return null
-  const e = last.exercise
-  const prev = prevSetsOf(last)
-  const { diffs, tone, summary } = compareSets(sets, prev)
-  const top = topSetText(e.loads ?? last.sets.map((x) => x.kg), e.reps, last.perSide)
-  return (
-    <div className={`last-load ${tone}`}>
-      <span><b>Última vez</b> ({fmtBR(last.date).slice(0, 5)}): {top}</span>
-      {summary && <b className="ll-diff">{summary}</b>}
-      {diffs.some((d) => d.text) ? (
-        <span className="ll-sets">{diffs.map((d, i) => d.text ? <span key={i} className={`ll-set ${d.trend}`}>S{i + 1} {d.text}</span> : null)}</span>
-      ) : (
-        // ainda sem carga hoje (exercício recém-adicionado): mostra cada série da última vez
-        <span className="ll-sets">{prev.map((x, i) => <span key={i} className="ll-set">S{i + 1} · {x.reps != null ? `${x.reps} × ` : ''}{x.kg != null ? `${kgFmt(x.kg)} kg` : '—'}</span>)}</span>
-      )}
-    </div>
-  )
-}
-
 function LiveSession({ student, session, previous, onChange, onDone }: {
   student: Student; session: Session; previous?: Session; onChange: (s: Session) => void; onDone: () => void
 }) {
@@ -774,7 +751,7 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
                     <button className="btn icon" aria-label="Remover" onClick={() => removeExercise(e.id)}><X size={16} /></button>
                   </span>
                 </div>
-                <LastLoadHint last={lastFor(e.display_name, e.exercise_key)} sets={Array.from({ length: e.valid_sets }, (_, i) => { const r = e.reps[i] ?? e.reps[e.reps.length - 1]; return { kg: e.loads?.[i] ?? e.load_kg ?? null, reps: r && !r.failure ? r.min : null } })} />
+                <LastLoadHint last={lastFor(e.display_name, e.exercise_key)} sets={setsOf(e)} />
                 {quickEdit === e.id && (
                   <>
                     <InlineSetsEditor exercise={e} onCancel={() => setQuickEdit(null)} onSave={async (ne) => { await persist(session.exercises.map((x) => (x.id === e.id ? ne : x))); setQuickEdit(null) }} />
