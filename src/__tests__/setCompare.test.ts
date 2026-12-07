@@ -16,4 +16,10 @@ describe('última vez: comparação série a série', () => {
     expect(r.tone).toBe('up')
     expect(r.summary).toBe('2 séries acima · 1 série igual')
   })
+  it('cor pela maioria: 1 abaixo, 1 igual e 2 acima fica verde; empate fica neutro', () => {
+    const last = [{ kg: 45, reps: 10 }, { kg: 30, reps: 12 }, { kg: 45, reps: 10 }, { kg: 45, reps: 10 }]
+    expect(compareSets([{ kg: 45, reps: 7 }, { kg: 40, reps: 12 }, { kg: 45, reps: 10 }, { kg: 50, reps: 10 }], last).tone).toBe('up')
+    expect(compareSets([{ kg: 40, reps: 10 }, { kg: 35, reps: 12 }], last.slice(0, 2)).tone).toBe('same')
+    expect(compareSets([{ kg: 40, reps: 10 }, { kg: 25, reps: 12 }, { kg: 45, reps: 10 }], last.slice(0, 3)).tone).toBe('down')
+  })
 })

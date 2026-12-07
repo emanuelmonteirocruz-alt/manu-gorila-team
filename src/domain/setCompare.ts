@@ -22,12 +22,15 @@ export function compareSet(cur: SetPoint, last: SetPoint | undefined): SetDiff {
   return { trend: 'same', text: '= igual' }
 }
 
-/** Todas as séries + o resumo (qualquer série abaixo deixa o aviso em alerta). */
+/** Todas as séries + o resumo; a cor segue a maioria das séries. */
 export function compareSets(cur: SetPoint[], last: SetPoint[]): { diffs: SetDiff[]; tone: 'up' | 'down' | 'same' | ''; summary: string } {
   const diffs = cur.map((c, i) => compareSet(c, last[i]))
   const n = (t: SetTrend) => diffs.filter((d) => d.trend === t).length
   const down = n('down'), up = n('up'), same = n('same')
   const s = (k: number, w: string) => `${k} ${k === 1 ? 'série' : 'séries'} ${w}`
   const summary = [down ? s(down, 'abaixo') : '', up ? s(up, 'acima') : '', same ? s(same, 'igual') : ''].filter(Boolean).join(' · ')
-  return { diffs, tone: down ? 'down' : up ? 'up' : same ? 'same' : '', summary }
+  // cor pela MAIORIA: mais séries iguais ou acima do que abaixo = verde; mais abaixo = vermelho; empate = neutro
+  const good = up + same
+  const tone = !down && !good ? '' : down > good ? 'down' : down === good ? 'same' : up ? 'up' : 'same'
+  return { diffs, tone, summary }
 }
