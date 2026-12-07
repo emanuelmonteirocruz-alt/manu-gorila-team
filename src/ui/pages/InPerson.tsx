@@ -5,6 +5,7 @@ import { Play, UserRound, Check, ChevronLeft, Link2, PencilLine, Circle, CircleD
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { db, nowISO, save, uid } from '../../data/db'
+import { compareSets, type SetPoint } from '../../domain/setCompare'
 import { deleteSession, getCheckin, getWeekContext, lastLoads, previousBests, isFirstSession, treinoDoDiaExtras, type LastLoad, profileLookup, saveRating, studentSessions, upsertWeekContext } from '../../data/repo'
 import { resolveProfiles } from '../../engine/classifier'
 import { DIET_LABEL, MICRO_LABEL, MUSCLE_GROUPS, type Microcycle, type Session, type SessionExercise, type Student } from '../../domain/types'
@@ -318,15 +319,22 @@ function exerciseToDraft(e: SessionExercise): Draft {
  * Abaixo da última vez fica em alerta (para não regredir sem querer); igual ou acima fica verde.
  */
 const kgFmt = (k: number) => fmtNum(k, Number.isInteger(k) ? 0 : 1)
-function LastLoadHint({ last, peak }: { last?: LastLoad; peak: number | null }) {
+function LastLoadHint({ last, sets }: { last?: LastLoad; sets: SetPoint[] }) {
   if (!last) return null
-  const diff = peak != null ? Math.round((peak - last.peak) * 10) / 10 : null
-  const tone = diff == null ? '' : diff < 0 ? 'down' : diff > 0 ? 'up' : 'same'
-  const top = topSetText(last.exercise.loads ?? last.sets.map((x) => x.kg), last.exercise.reps, last.perSide)
+  const e = last.exercise
+  const prev: SetPoint[] = Array.from({ length: e.valid_sets }, (_, i) => {
+    const r = e.reps[i] ?? e.reps[e.reps.length - 1]
+    return { kg: e.loads?.[i] ?? e.load_kg ?? null, reps: r && !r.failure ? r.min : null }
+  })
+  const { diffs, tone, summary } = compareSets(sets, prev)
+  const top = topSetText(e.loads ?? last.sets.map((x) => x.kg), e.reps, last.perSide)
   return (
     <div className={`last-load ${tone}`}>
       <span><b>Última vez</b> ({fmtBR(last.date).slice(0, 5)}): {top}</span>
-      {diff != null && <b className="ll-diff">{diff < 0 ? `▼ ${kgFmt(-diff)} kg abaixo` : diff > 0 ? `▲ +${kgFmt(diff)} kg` : '= mesma carga'}</b>}
+      {summary && <b className="ll-diff">{summary}</b>}
+      {diffs.some((d) => d.text) && (
+        <span className="ll-sets">{diffs.map((d, i) => d.text ? <span key={i} className={`ll-set ${d.trend}`}>S{i + 1} {d.text}</span> : null)}</span>
+      )}
     </div>
   )
 }
@@ -684,7 +692,7 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
                     <label className="row muted" style={{ gap: 6 }}><input type="checkbox" checked={d.perSide} onChange={(e) => upd(d.key, { perSide: e.target.checked })} /> por lado</label>
                     <button className="btn danger icon" aria-label="Remover exercício" onClick={() => setDrafts((x) => x.filter((y) => y.key !== d.key))}><X size={16} /></button>
                   </div>
-                  <LastLoadHint last={lastFor(d.name)} peak={peak} />
+                  <LastLoadHint last={lastFor(d.name)} sets={d.series.filter((x) => !x.warmup).map((x) => ({ kg: x.kg ?? null, reps: x.failure ? null : x.repsMin ?? null }))} />
                   {joins && <div className="muted">Será adicionado ao card “{last.display_name}” (continua a partir da Série {last.valid_sets + 1})</div>}
                   <div className="set-rows">
                     {d.series.map((x, i) => {
@@ -755,7 +763,7 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
                     <button className="btn icon" aria-label="Remover" onClick={() => removeExercise(e.id)}><X size={16} /></button>
                   </span>
                 </div>
-                <LastLoadHint last={lastFor(e.display_name, e.exercise_key)} peak={e.load_kg ?? null} />
+                <LastLoadHint last={lastFor(e.display_name, e.exercise_key)} sets={Array.from({ length: e.valid_sets }, (_, i) => { const r = e.reps[i] ?? e.reps[e.reps.length - 1]; return { kg: e.loads?.[i] ?? e.load_kg ?? null, reps: r && !r.failure ? r.min : null } })} />
                 {quickEdit === e.id && (
                   <>
                     <InlineSetsEditor exercise={e} onCancel={() => setQuickEdit(null)} onSave={async (ne) => { await persist(session.exercises.map((x) => (x.id === e.id ? ne : x))); setQuickEdit(null) }} />
