@@ -23,7 +23,7 @@ Regras:
 - "obs": instrução curta para o aluno executar (ex.: "1x drop na última", "descanso 60s"); vazio se não precisar. Sem frases motivacionais.
 - "avisos": o que você não conseguiu atender (ex.: exercício pedido que não está na lista). Vazio se atendeu tudo.`
 
-const schema = (names) => ({
+const schema = (names, strictNames = true) => ({
   type: 'object',
   additionalProperties: false,
   required: ['treinos', 'avisos'],
@@ -43,7 +43,7 @@ const schema = (names) => ({
               additionalProperties: false,
               required: ['nomes', 'series', 'reps', 'obs'],
               properties: {
-                nomes: { type: 'array', items: { type: 'string', enum: names } },
+                nomes: { type: 'array', items: strictNames ? { type: 'string', enum: names } : { type: 'string' } },
                 series: { type: 'integer' },
                 reps: { type: 'string' },
                 obs: { type: 'string' },
@@ -90,15 +90,24 @@ export default async function handler(req, res) {
 
   try {
     const client = new Anthropic()
-    const msg = await client.beta.messages.create({
-      model: 'claude-opus-5-5',
-      max_tokens: 16000,
-      betas: ['server-side-fallback-2026-07-01'],
-      fallbacks: 'default',
-      output_config: { effort: 'medium', format: { type: 'json_schema', schema: schema(names) } },
-      system: SYSTEM,
-      messages: [{ role: 'user', content: parts.join('\n\n') }],
-    })
+    const ask = (full) => {
+      const req = {
+        model: 'claude-opus-5-5',
+        max_tokens: 16000,
+        output_config: { effort: 'medium', format: { type: 'json_schema', schema: schema(names, full) } },
+        system: SYSTEM,
+        messages: [{ role: 'user', content: parts.join('\n\n') }],
+      }
+      // completo: nomes travados na lista + outro modelo se este recusar; simples: só a conferência daqui de baixo
+      return full ? client.beta.messages.create({ ...req, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }) : client.messages.create(req)
+    }
+    let msg
+    try {
+      msg = await ask(true)
+    } catch (e) {
+      if (!(e instanceof Anthropic.BadRequestError) || /credit|billing|balance/i.test(e.message)) throw e
+      msg = await ask(false) // lista grande demais para travar no formato: a conferência abaixo continua garantindo os nomes
+    }
     if (msg.stop_reason === 'refusal') return res.status(422).json({ erro: 'A IA não aceitou este pedido. Reescreva a descrição.' })
     if (msg.stop_reason === 'max_tokens') return res.status(422).json({ erro: 'O treino ficou grande demais. Peça menos treinos por vez.' })
     const txt = msg.content.filter((c) => c.type === 'text').map((c) => c.text).join('')
@@ -117,7 +126,8 @@ export default async function handler(req, res) {
   } catch (e) {
     if (e instanceof Anthropic.AuthenticationError) return res.status(503).json({ erro: 'A chave ANTHROPIC_API_KEY da Vercel não vale. Confira e faça um novo deploy.' })
     if (e instanceof Anthropic.RateLimitError) return res.status(429).json({ erro: 'Muitos pedidos agora. Tente de novo em 1 minuto.' })
-    if (e instanceof Anthropic.APIError) return res.status(502).json({ erro: `A IA respondeu com erro (${e.status}). Tente de novo.` })
+    if (e instanceof Anthropic.APIError && /credit|billing|balance/i.test(e.message)) return res.status(402).json({ erro: 'A conta da Anthropic está sem saldo: adicione crédito em console.anthropic.com (Faturamento) e tente de novo.' })
+    if (e instanceof Anthropic.APIError) return res.status(502).json({ erro: `A IA respondeu com erro (${e.status}): ${String(e.error?.error?.message ?? e.message).slice(0, 200)}` })
     if (e instanceof SyntaxError) return res.status(502).json({ erro: 'A IA devolveu uma resposta incompleta. Tente de novo.' })
     return res.status(502).json({ erro: 'Não consegui falar com a IA agora.' })
   }
