@@ -1,7 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { waLink, waNumber } from '../../domain/whatsapp'
-import { Check, ClipboardCopy, Eye, EyeOff, MessageSquare, Send, Sparkles } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { Check, ClipboardCopy, Eye, EyeOff, MessageSquare, Mic, Send, Sparkles, Square } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { anamneseTemplateText, getAnamnese, upsertWeekContext, latestNutrition, profileLookup, studentSessions } from '../../data/repo'
 import { nutritionLine } from './NutritionPanel'
@@ -22,6 +22,7 @@ import { generateFirstWeek } from '../../consultoria/firstWeek'
 import { familiesOf } from '../../consultoria/shockVariables'
 import { aiToWhatsApp, generateWithAi, myExercises, sessionsToText } from '../../consultoria/aiWorkout'
 import { getSupabase } from '../../data/sync'
+import { useSpeech } from '../../voice/useSpeech'
 
 const short = (g: string) => g.replace('Perna - ', '')
 
@@ -94,6 +95,19 @@ export default function NextCycle({ student, onOpenAnamnese }: { student: Studen
   const [ask, setAsk] = useState('')
   const [aiBusy, setAiBusy] = useState(false)
   const [aiErr, setAiErr] = useState('')
+  // orientações da IA também por áudio: o que você fala entra no fim do texto
+  const voice = useSpeech()
+  const askBefore = useRef('')
+  useEffect(() => {
+    if (!voice.finalText) return
+    const said = voice.finalText.replace(/;\s*/g, ', ').replace(/,\s*$/, '').trim()
+    setAsk(askBefore.current ? `${askBefore.current} ${said}` : said)
+  }, [voice.finalText])
+  const toggleVoice = () => {
+    if (voice.recording) { voice.stop(); return }
+    askBefore.current = ask.trim()
+    voice.start()
+  }
   async function generateAi() {
     if (!ask.trim() || aiBusy) return
     setAiBusy(true); setAiErr('')
@@ -208,9 +222,16 @@ export default function NextCycle({ student, onOpenAnamnese }: { student: Studen
           <TrainerNotes student={student} compact />
           <button className="btn primary big" onClick={generate}><Sparkles size={16} strokeWidth={1.8} /> {text ? 'Gerar outra variação' : isNew ? 'Montar 1ª semana' : 'Gerar treino'}</button>
           <div className="grid" style={{ gap: 6 }}>
-            <label className="f">Gerar pela IA: descreva o que você quer
-              <textarea rows={3} value={ask} onChange={(e) => setAsk(e.target.value)} placeholder="Ex.: 4 dias, ênfase em glúteo, sem agachamento livre, bi-set no treino de braço" />
-            </label>
+            <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'nowrap' }}>
+              <span className="muted" style={{ fontWeight: 600 }}>Gerar pela IA: descreva o que você quer</span>
+              {voice.supported && (
+                <button type="button" className={`btn sm ${voice.recording ? 'primary' : ''}`} onClick={toggleVoice} aria-label={voice.recording ? 'Parar gravação' : 'Gravar em áudio'}>
+                  {voice.recording ? <><Square size={14} strokeWidth={2} /> Parar</> : <><Mic size={16} strokeWidth={1.8} /> Áudio</>}
+                </button>
+              )}
+            </div>
+            <textarea rows={3} value={voice.recording && voice.interim ? `${ask} ${voice.interim}`.trim() : ask} onChange={(e) => setAsk(e.target.value)} readOnly={voice.recording} placeholder="Ex.: 4 dias, ênfase em glúteo, sem agachamento livre, bi-set no treino de braço" aria-label="Descreva o treino para a IA" />
+            {voice.error && <div className="alert warn">{voice.error}</div>}
             <button className="btn big" disabled={!ask.trim() || aiBusy} onClick={generateAi}><Sparkles size={16} strokeWidth={1.8} /> {aiBusy ? 'Gerando…' : 'Gerar pela IA'}</button>
             <div className="muted">Usa só os exercícios que você já usa nos treinos.</div>
             {aiErr && <div className="alert warn">{aiErr}</div>}
