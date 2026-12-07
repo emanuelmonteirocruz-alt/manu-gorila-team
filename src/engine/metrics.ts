@@ -5,7 +5,7 @@
 import type {
   DailyCheckin, DietPhase, ExerciseProfile, Microcycle, RepRange, Session, SessionExercise, SessionRating, WeekContext,
 } from '../domain/types'
-import { dualPrimary, muscleShares } from './exerciseSeed'
+import { dualPrimary, muscleShares, normalizeKey } from './exerciseSeed'
 
 export const KCAL_PER_KG_FAT = 7700
 
@@ -41,7 +41,13 @@ export function avgReps(ex: SessionExercise): number {
   return ex.reps.reduce((a, r) => a + (r.min + r.max) / 2, 0) / ex.reps.length
 }
 
+/** Flexão (de braço) é com o peso do corpo: decisão do Emanuel = não soma na tonelagem (só nas séries). */
+const NO_TONNAGE = (ex: SessionExercise) => {
+  const k = normalizeKey(`${ex.exercise_key} ${ex.display_name}`)
+  return /\b(flexao|flexoes|push ?ups?)\b/.test(k) && !/punho|nordica/.test(k)
+}
 export function tonnage(ex: SessionExercise): number {
+  if (NO_TONNAGE(ex)) return 0
   const mult = ex.per_side ? 2 : 1 // "de cada lado": carga bilateral
   if (ex.loads?.length) {
     return ex.loads.reduce<number>((acc, kg, i) => {

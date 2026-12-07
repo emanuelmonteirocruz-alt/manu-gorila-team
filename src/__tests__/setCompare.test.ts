@@ -23,3 +23,15 @@ describe('última vez: comparação série a série', () => {
     expect(compareSets([{ kg: 40, reps: 10 }, { kg: 25, reps: 12 }, { kg: 45, reps: 10 }], last.slice(0, 3)).tone).toBe('down')
   })
 })
+
+describe('tonelagem', () => {
+  it('flexão com o peso do corpo não soma; flexão de punho e mesa flexora somam', async () => {
+    const { tonnage } = await import('../engine/metrics')
+    const ex = (name: string) => ({ id: name, position: 0, exercise_key: name.toLowerCase(), display_name: name, valid_sets: 3, warmup_sets: 0, heavy_sets: 0, reps: [{ min: 10, max: 10 }], load_kg: 80, drop_set: false })
+    expect(tonnage(ex('Flexão de braço'))).toBe(0)
+    expect(tonnage(ex('Flexão de joelhos'))).toBe(0)
+    expect(tonnage(ex('Push up'))).toBe(0)
+    expect(tonnage(ex('Flexão de punho'))).toBe(2400)
+    expect(tonnage(ex('Mesa flexora'))).toBe(2400)
+  })
+})
