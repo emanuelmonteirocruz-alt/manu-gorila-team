@@ -10,6 +10,11 @@ export interface SetDiff { trend: SetTrend; text: string }
 const fmt = (n: number) => (Number.isInteger(n) ? `${n}` : n.toFixed(1).replace('.', ','))
 
 export function compareSet(cur: SetPoint, last: SetPoint | undefined): SetDiff {
+  // sem carga nas duas (ex.: flexão só com o peso do corpo): as repetições decidem
+  if (cur.kg == null && last?.kg == null && cur.reps != null && last?.reps != null) {
+    const dr = cur.reps - last.reps
+    return dr > 0 ? { trend: 'up', text: `▲ +${dr} reps` } : dr < 0 ? { trend: 'down', text: `▼ ${-dr} reps` } : { trend: 'same', text: '= igual' }
+  }
   if (cur.kg == null) return { trend: 'none', text: '' }
   if (!last || last.kg == null) return { trend: 'new', text: 'nova' }
   const dk = Math.round((cur.kg - last.kg) * 10) / 10

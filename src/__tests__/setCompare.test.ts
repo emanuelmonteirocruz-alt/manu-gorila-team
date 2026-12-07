@@ -24,14 +24,23 @@ describe('última vez: comparação série a série', () => {
   })
 })
 
-describe('tonelagem', () => {
-  it('flexão com o peso do corpo não soma; flexão de punho e mesa flexora somam', async () => {
+describe('tonelagem com o peso do corpo (peso da ficha)', () => {
+  it('flexão 64%, com joelhos 49%, paralela e barra 95%; lastro soma; assistida desconta; carga comum não muda', async () => {
     const { tonnage } = await import('../engine/metrics')
-    const ex = (name: string) => ({ id: name, position: 0, exercise_key: name.toLowerCase(), display_name: name, valid_sets: 3, warmup_sets: 0, heavy_sets: 0, reps: [{ min: 10, max: 10 }], load_kg: 80, drop_set: false })
-    expect(tonnage(ex('Flexão de braço'))).toBe(0)
-    expect(tonnage(ex('Flexão de joelhos'))).toBe(0)
-    expect(tonnage(ex('Push up'))).toBe(0)
-    expect(tonnage(ex('Flexão de punho'))).toBe(2400)
-    expect(tonnage(ex('Mesa flexora'))).toBe(2400)
+    const ex = (name: string, kg: number | undefined) => ({ id: name, position: 0, exercise_key: name.toLowerCase(), display_name: name, valid_sets: 3, warmup_sets: 0, heavy_sets: 0, reps: [{ min: 10, max: 10 }], load_kg: kg, drop_set: false })
+    expect(tonnage(ex('Flexão de braço', undefined), 80)).toBeCloseTo(0.64 * 80 * 30)
+    expect(tonnage(ex('Flexão de braço', 80), 80)).toBeCloseTo(0.64 * 80 * 30) // digitou o próprio peso
+    expect(tonnage(ex('Flexão de joelhos', undefined), 80)).toBeCloseTo(0.49 * 80 * 30)
+    expect(tonnage(ex('Paralelas', 10), 80)).toBeCloseTo((0.95 * 80 + 10) * 30) // lastro de 10 kg
+    expect(tonnage(ex('Barra fixa', undefined), 80)).toBeCloseTo(0.95 * 80 * 30)
+    expect(tonnage(ex('Paralelas assistida', 30), 80)).toBeCloseTo((0.95 * 80 - 30) * 30)
+    expect(tonnage(ex('Paralela no banco', 0), 80)).toBe(0)
+    expect(tonnage(ex('Flexão de punho', 10), 80)).toBe(300)
+    expect(tonnage(ex('Mesa flexora', 40), 80)).toBe(1200)
+    expect(tonnage(ex('Rosca direta barra', 20), 80)).toBe(600)
+  })
+  it('flexão sem carga nas duas vezes: compara as repetições', async () => {
+    const { compareSets } = await import('../domain/setCompare')
+    expect(compareSets([{ kg: null, reps: 15 }], [{ kg: null, reps: 12 }]).diffs[0].text).toBe('▲ +3 reps')
   })
 })

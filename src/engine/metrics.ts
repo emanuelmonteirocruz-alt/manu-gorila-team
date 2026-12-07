@@ -41,13 +41,41 @@ export function avgReps(ex: SessionExercise): number {
   return ex.reps.reduce((a, r) => a + (r.min + r.max) / 2, 0) / ex.reps.length
 }
 
-/** Flexão (de braço) é com o peso do corpo: decisão do Emanuel = não soma na tonelagem (só nas séries). */
-const NO_TONNAGE = (ex: SessionExercise) => {
+/**
+ * PESO DO CORPO (decisão do Emanuel): flexão, paralela e barra fixa usam o peso do aluno da ficha como carga,
+ * na fração que o corpo realmente sobe (Ebben et al. 2011: flexão ≈ 64%, com joelhos ≈ 49%; paralela e barra
+ * fixa ≈ 95%, só mãos e antebraços ficam de fora). Carga digitada = lastro somado; se o número digitado parece
+ * o próprio peso do aluno (≥ 60% dele), é tratado como peso do corpo. Paralela/barra assistida: peso − assistência.
+ */
+export function bodyweightShare(ex: Pick<SessionExercise, 'exercise_key' | 'display_name'>): { share: number; assisted: boolean } | null {
   const k = normalizeKey(`${ex.exercise_key} ${ex.display_name}`)
-  return /\b(flexao|flexoes|push ?ups?)\b/.test(k) && !/punho|nordica/.test(k)
+  if (/\b(flexao|flexoes|push ?ups?)\b/.test(k) && !/punho|nordica/.test(k)) return { share: /joelho/.test(k) ? 0.49 : 0.64, assisted: false }
+  const assisted = /assistid|graviton/.test(k)
+  if (/\bparalelas?\b|\bdips?\b|mergulho/.test(k) && !/banco|bench/.test(k)) return { share: 0.95, assisted }
+  if (/barra fixa|pull ?ups?|chin ?ups?/.test(k)) return { share: 0.95, assisted }
+  return null
 }
-export function tonnage(ex: SessionExercise): number {
-  if (NO_TONNAGE(ex)) return 0
+/** Carga efetiva de uma série de exercício com o peso do corpo. */
+export function bodyweightLoad(share: { share: number; assisted: boolean }, typed: number | null | undefined, bw: number | null | undefined): number {
+  const t = typed ?? 0
+  if (bw) {
+    const body = bw * share.share
+    if (share.assisted) return Math.max(0, body - t)
+    return t >= bw * 0.6 ? body : body + t
+  }
+  // sem peso na ficha: o número digitado (se parece um peso corporal) entra na fração
+  return !share.assisted && t >= 40 ? t * share.share : 0
+}
+export function weightOf(studentId: string): number | null { return WEIGHTS.get(studentId) ?? null }
+
+export function tonnage(ex: SessionExercise, bw?: number | null): number {
+  const bwShare = bodyweightShare(ex)
+  if (bwShare) {
+    return Array.from({ length: ex.valid_sets }, (_, i) => {
+      const r = ex.reps[i] ?? ex.reps[ex.reps.length - 1] ?? { min: 10, max: 10 }
+      return bodyweightLoad(bwShare, ex.loads?.[i] ?? ex.load_kg, bw) * ((r.min + r.max) / 2)
+    }).reduce((x, y) => x + y, 0)
+  }
   const mult = ex.per_side ? 2 : 1 // "de cada lado": carga bilateral
   if (ex.loads?.length) {
     return ex.loads.reduce<number>((acc, kg, i) => {
@@ -183,7 +211,7 @@ export function aggregateSessions(sessions: Session[], lookup: ProfileLookup, ra
       else a.monoSets += ex.valid_sets
       if (p?.implement === 'livre') a.freeSets += ex.valid_sets
       else a.machineSets += ex.valid_sets
-      a.tonnageKg += tonnage(ex)
+      a.tonnageKg += tonnage(ex, WEIGHTS.get(s.student_id))
       const fails = ex.reps.filter((r) => r.failure).length
       a.failureSets += fails
       if (MARKER_RE.test(ex.notes ?? '') || MARKER_RE.test(ex.display_name)) a.markedSets += ex.valid_sets

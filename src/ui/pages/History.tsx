@@ -7,7 +7,7 @@ import { db, softDelete } from '../../data/db'
 import { getBrand } from '../../data/brand'
 import { previousBests, treinoDoDiaExtras, profileLookup } from '../../data/repo'
 import type { Session, SessionExercise } from '../../domain/types'
-import { addDays, aggregateSessions, fmtBR, fmtNum, tonnage, toISODate } from '../../engine/metrics'
+import { addDays, aggregateSessions, fmtBR, fmtNum, tonnage, weightOf, toISODate } from '../../engine/metrics'
 import { isHeavy } from '../../engine/prescription'
 import { shareImage, sharePdf, templateD } from '../../pdf/templates'
 import { makeStory, saveStory, shareStory } from '../../pdf/story'
@@ -114,7 +114,7 @@ function HistoryRow({ s, agg, pse, showStudent, student, open, onToggle, hideKg,
       {open && (
         <tr><td colSpan={11}>
           <div className="grid" style={{ padding: '6px 0' }}>
-            {s.exercises.map((e) => <ExerciseLine key={e.id} e={e} />)}
+            {s.exercises.map((e) => <ExerciseLine key={e.id} e={e} studentId={s.student_id} />)}
             {!s.exercises.length && <div className="muted">Treino sem exercícios registrados.</div>}
             <div className="row">
               {([true, false] as const).map((asImage) => (
@@ -146,9 +146,9 @@ function HistoryRow({ s, agg, pse, showStudent, student, open, onToggle, hideKg,
   )
 }
 
-export function ExerciseLine({ e }: { e: SessionExercise }) {
+export function ExerciseLine({ e, studentId }: { e: SessionExercise; studentId?: string }) {
   const unit = e.per_side ? 'kg/lado' : 'kg'
-  const t = tonnage(e)
+  const t = tonnage(e, studentId ? weightOf(studentId) : null)
   return (
     <div className="done-card">
       <div className="set-head">
