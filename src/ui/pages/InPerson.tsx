@@ -319,21 +319,29 @@ function exerciseToDraft(e: SessionExercise): Draft {
  * Abaixo da última vez fica em alerta (para não regredir sem querer); igual ou acima fica verde.
  */
 const kgFmt = (k: number) => fmtNum(k, Number.isInteger(k) ? 0 : 1)
-function LastLoadHint({ last, sets }: { last?: LastLoad; sets: SetPoint[] }) {
-  if (!last) return null
+/** Séries de trabalho da última vez (carga e reps de cada uma). */
+function prevSetsOf(last: LastLoad): SetPoint[] {
   const e = last.exercise
-  const prev: SetPoint[] = Array.from({ length: e.valid_sets }, (_, i) => {
+  return Array.from({ length: e.valid_sets }, (_, i) => {
     const r = e.reps[i] ?? e.reps[e.reps.length - 1]
     return { kg: e.loads?.[i] ?? e.load_kg ?? null, reps: r && !r.failure ? r.min : null }
   })
+}
+function LastLoadHint({ last, sets }: { last?: LastLoad; sets: SetPoint[] }) {
+  if (!last) return null
+  const e = last.exercise
+  const prev = prevSetsOf(last)
   const { diffs, tone, summary } = compareSets(sets, prev)
   const top = topSetText(e.loads ?? last.sets.map((x) => x.kg), e.reps, last.perSide)
   return (
     <div className={`last-load ${tone}`}>
       <span><b>Última vez</b> ({fmtBR(last.date).slice(0, 5)}): {top}</span>
       {summary && <b className="ll-diff">{summary}</b>}
-      {diffs.some((d) => d.text) && (
+      {diffs.some((d) => d.text) ? (
         <span className="ll-sets">{diffs.map((d, i) => d.text ? <span key={i} className={`ll-set ${d.trend}`}>S{i + 1} {d.text}</span> : null)}</span>
+      ) : (
+        // ainda sem carga hoje (exercício recém-adicionado): mostra cada série da última vez
+        <span className="ll-sets">{prev.map((x, i) => <span key={i} className="ll-set">S{i + 1} · {x.reps != null ? `${x.reps} × ` : ''}{x.kg != null ? `${kgFmt(x.kg)} kg` : '—'}</span>)}</span>
       )}
     </div>
   )
@@ -657,9 +665,10 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
           {manualOpen && (
             <div className="manual-form">
               <label className="f">Exercício<ExerciseNameInput id="manual-name" value={manual.name} onChange={(v) => setManual({ ...manual, name: v })} groups={session.muscle_groups} placeholder="Comece a digitar: ex → Extensora" /></label>
+              {manual.name.trim() && lastFor(manual.name) && <div style={{ gridColumn: '1 / -1' }}><LastLoadHint last={lastFor(manual.name)} sets={[]} /></div>}
               <label className="f">Séries<input id="manual-sets" inputMode="numeric" value={manual.sets} onChange={(e) => setManual({ ...manual, sets: e.target.value })} /></label>
               <label className="f">Repetições<input id="manual-reps" value={manual.reps} onChange={(e) => setManual({ ...manual, reps: e.target.value })} placeholder="10, 8-10 ou Máx" /></label>
-              <label className="f">Carga (kg)<input id="manual-kg" inputMode="decimal" value={manual.kg} onChange={(e) => setManual({ ...manual, kg: e.target.value })} /></label>
+              <label className="f">Carga (kg)<input id="manual-kg" inputMode="decimal" value={manual.kg} placeholder={(() => { const l = manual.name.trim() ? lastFor(manual.name) : undefined; return l ? kgFmt(l.peak) : undefined })()} onChange={(e) => setManual({ ...manual, kg: e.target.value })} /></label>
               <label className="row muted" style={{ gap: 6, alignSelf: 'end', minHeight: 44 }}><input type="checkbox" checked={manual.perSide} onChange={(e) => setManual({ ...manual, perSide: e.target.checked })} /> por lado</label>
               <button className="btn ok" style={{ alignSelf: 'end' }} disabled={!manual.name.trim()} onClick={addManualCard}>Criar card</button>
             </div>
@@ -696,6 +705,8 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
                   {joins && <div className="muted">Será adicionado ao card “{last.display_name}” (continua a partir da Série {last.valid_sets + 1})</div>}
                   <div className="set-rows">
                     {d.series.map((x, i) => {
+                      const lw = lastFor(d.name)
+                      const pw = !x.warmup && lw ? prevSetsOf(lw)[d.series.slice(0, i + 1).filter((y) => !y.warmup).length - 1 + (joins ? last.valid_sets : 0)] : undefined
                       const workIndex = d.series.slice(0, i + 1).filter((y) => !y.warmup).length
                       const warmIndex = d.series.slice(0, i + 1).filter((y) => y.warmup).length
                       const put = (patch: Partial<SpokenSet>) => setSeries(d.series.map((y, j) => (j === i ? { ...y, ...patch } : y)))
@@ -706,10 +717,10 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
                             {!x.warmup && <button type="button" className={`drop-chip ${x.drop ? 'on' : ''}`} aria-pressed={!!x.drop} title="Drop-set nesta série: alta intensidade (3 quedas de 20% na carga)" onClick={() => put({ drop: !x.drop })}>drop</button>}
                           </span>
                           <label className="f"><span>reps</span>
-                            <input key={repsLabel(x)} defaultValue={repsLabel(x)} placeholder="10 ou Máx" onBlur={(e) => put(parseRepsInput(e.target.value))} />
+                            <input key={repsLabel(x)} defaultValue={repsLabel(x)} placeholder={pw?.reps != null ? `${pw.reps}` : '10 ou Máx'} onBlur={(e) => put(parseRepsInput(e.target.value))} />
                           </label>
                           <label className="f"><span>{unit}</span>
-                            <input inputMode="decimal" value={x.kg ?? ''} onChange={(e) => put({ kg: e.target.value === '' ? null : Number(e.target.value.replace(',', '.')) })} />
+                            <input inputMode="decimal" value={x.kg ?? ''} placeholder={pw?.kg != null ? kgFmt(pw.kg) : undefined} onChange={(e) => put({ kg: e.target.value === '' ? null : Number(e.target.value.replace(',', '.')) })} />
                           </label>
                           <button type="button" className={`warm-toggle ${x.warmup ? 'on' : ''}`} aria-pressed={!!x.warmup}
                             title="Aquecimento não conta como série válida" onClick={() => put({ warmup: !x.warmup, heavy: x.warmup ? null : false })}>
