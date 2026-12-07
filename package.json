@@ -10,7 +10,6 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.17.0",
     "@supabase/supabase-js": "^2.119.2",
     "dexie": "^4.4.7",
     "dexie-react-hooks": "^4.4.0",
