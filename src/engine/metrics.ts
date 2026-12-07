@@ -313,9 +313,10 @@ export function weekVerdict(cur: Aggregate, prev: Aggregate | null, ctx?: WeekCo
   }
   let blocked = false
   if (ctx?.menstrual) {
+    // a fase descreve o que o aluno FEZ: mais volume é pico mesmo na semana menstrual (o aviso fica para o treinador;
+    // a trava de prescrição continua em checkPrescriptionLock)
     if (final === 'choque') blocked = true
-    justification.push('Semana menstrual: Choque bloqueado, direcionado para Regenerativa / controle de carga')
-    if (final === 'choque') final = 'regenerativa'
+    justification.push('Semana menstrual: controle de carga recomendado')
   }
   if (ctx?.diet === 'cutting' && prev && cur.heavySets >= prev.heavySets && cur.heavySets > 0) {
     justification.push('Manteve/aumentou séries pesadas em Cutting — alta eficiência')

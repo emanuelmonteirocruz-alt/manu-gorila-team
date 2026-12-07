@@ -68,7 +68,9 @@ describe('travas e PSE', () => {
     expect(checkPrescriptionLock('F', ctx, 'choque').allowed).toBe('regenerativa')
     const cur = { ...emptyAggregate(), validSets: 30, heavySets: 15 }
     const prev = { ...emptyAggregate(), validSets: 20, heavySets: 5 }
-    expect(weekVerdict(cur, prev, ctx).final).toBe('regenerativa')
+    // o relatório mostra o que aconteceu: volume subiu = pico, mesmo marcada como menstrual
+    expect(weekVerdict(cur, prev, ctx).final).toBe('choque')
+    expect(weekVerdict(cur, prev, ctx).blocked).toBe(true)
   })
   it('mais séries e mais séries pesadas (até 10 reps) nunca é regenerativa, mesmo com menos 6–8', () => {
     const prev = { ...emptyAggregate(), validSets: 87, lowRepSets: 41, heavySets: 30 }
