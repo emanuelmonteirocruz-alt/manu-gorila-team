@@ -20,6 +20,8 @@ import { LEVELS, REFERENCES, levelFor } from '../../consultoria/levels'
 import { db, save } from '../../data/db'
 import { generateFirstWeek } from '../../consultoria/firstWeek'
 import { familiesOf } from '../../consultoria/shockVariables'
+import { aiToWhatsApp, generateWithAi, myExercises, sessionsToText } from '../../consultoria/aiWorkout'
+import { getSupabase } from '../../data/sync'
 
 const short = (g: string) => g.replace('Perna - ', '')
 
@@ -88,6 +90,27 @@ export default function NextCycle({ student, onOpenAnamnese }: { student: Studen
       ...(triage?.hormonal ? ['Terapia hormonal (bloqueio de testosterona/estrogênio): recuperação e ganho de força menores. O rascunho segurou as técnicas; mantenha volume moderado, progressão de carga gradual e exercícios com carga em pé (agachamento, levantamentos) pela saúde dos ossos. Acompanhe junto com o médico.'] : []),
       ...(triage?.glp1 ? ['Monjaro/Ozempic: o rascunho segurou as técnicas (no máximo uma variável por treino, sem FST-7, falha ou parciais). Volume moderado e foco em força para preservar massa magra.'] : []),
     ])
+  }
+  const [ask, setAsk] = useState('')
+  const [aiBusy, setAiBusy] = useState(false)
+  const [aiErr, setAiErr] = useState('')
+  async function generateAi() {
+    if (!ask.trim() || aiBusy) return
+    setAiBusy(true); setAiErr('')
+    try {
+      const sessions = base ? await studentSessions(student, base, addDays(base, 6)) : []
+      const sb = await getSupabase()
+      const token = sb ? (await sb.auth.getSession()).data.session?.access_token ?? null : null
+      // sem nome nem telefone do aluno: só o pedido, os exercícios, a semana de referência e as restrições
+      const r = await generateWithAi({
+        descricao: ask, exercicios: await myExercises(), referencia: sessions.length ? sessionsToText(sessions) : undefined,
+        dias: student.weekly_frequency ?? triage?.dias ?? undefined, nivel: student.training_level ?? undefined,
+        lembretes: rem ? [...rem.evitar, ...rem.atencao, ...(triage?.evitarExercicios.length ? [`Não pode: ${triage.evitarExercicios.join(', ')}`] : [])] : undefined,
+      }, token)
+      setText(aiToWhatsApp(r)); setMade(null); setSummary([]); setNotice(r.avisos)
+    } catch (e) {
+      setAiErr(e instanceof Error ? e.message : String(e))
+    } finally { setAiBusy(false) }
   }
   const toggle = (g: string) => setEnfases(emph.includes(g) ? emph.filter((x) => x !== g) : [...emph, g])
   const wa = waLink(student.phone, text)
@@ -184,6 +207,14 @@ export default function NextCycle({ student, onOpenAnamnese }: { student: Studen
           {nutri && <div className="muted"><b>Nutricionista ({nutri.date.split('-').reverse().slice(0, 2).join('/')}):</b> {nutritionLine(nutri)}</div>}
           <TrainerNotes student={student} compact />
           <button className="btn primary big" onClick={generate}><Sparkles size={16} strokeWidth={1.8} /> {text ? 'Gerar outra variação' : isNew ? 'Montar 1ª semana' : 'Gerar treino'}</button>
+          <div className="grid" style={{ gap: 6 }}>
+            <label className="f">Gerar pela IA: descreva o que você quer
+              <textarea rows={3} value={ask} onChange={(e) => setAsk(e.target.value)} placeholder="Ex.: 4 dias, ênfase em glúteo, sem agachamento livre, bi-set no treino de braço" />
+            </label>
+            <button className="btn big" disabled={!ask.trim() || aiBusy} onClick={generateAi}><Sparkles size={16} strokeWidth={1.8} /> {aiBusy ? 'Gerando…' : 'Gerar pela IA'}</button>
+            <div className="muted">Usa só os exercícios que você já usa nos treinos.</div>
+            {aiErr && <div className="alert warn">{aiErr}</div>}
+          </div>
           {!isNew && phase === 'choque' && <div className="muted">No choque, os exercícios que recebem estímulo novo e a variável de cada um (drop, rest-pause, myo-reps, cluster, carga alta, pirâmide, excêntrica, isometria, parciais alongadas, FST-7, falha, série a mais) são sorteados a cada geração, dentro do que o nível do aluno permite, um por família de método, conforme o tipo do exercício e sem repetir o que o aluno já fez nele.</div>}
         </>
       </div>
