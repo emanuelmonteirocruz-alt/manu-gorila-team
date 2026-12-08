@@ -406,7 +406,7 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
       key: uid(), name, sets: n, repsMin: reps.repsMin, repsMax: reps.repsMax, loadKg: kg, perSide: manual.perSide,
       failure: reps.failure, series, warmup: false, drop: false, notes: '', needsReview: false,
     }]))
-    setManual({ name: '', sets: manual.sets, reps: manual.reps, kg: '', perSide: manual.perSide })
+    setManual({ name: '', sets: manual.sets, reps: manual.reps, kg: '', perSide: false })
     setManualOpen(false)
     scrollSoon('.set-card:last-of-type')
   }
@@ -641,7 +641,7 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
           {sp.error && <div className="alert warn">{sp.error}</div>}
           {manualOpen && (
             <div className="manual-form">
-              <label className="f">Exercício<ExerciseNameInput id="manual-name" value={manual.name} onChange={(v) => setManual({ ...manual, name: v })} groups={session.muscle_groups} placeholder="Comece a digitar: ex → Extensora" /></label>
+              <label className="f">Exercício<ExerciseNameInput id="manual-name" value={manual.name} onChange={(v) => setManual({ ...manual, name: v, perSide: !!lastFor(v)?.perSide })} groups={session.muscle_groups} placeholder="Comece a digitar: ex → Extensora" /></label>
               {manual.name.trim() && lastFor(manual.name) && <div style={{ gridColumn: '1 / -1' }}><LastLoadHint last={lastFor(manual.name)} sets={[]} /></div>}
               <label className="f">Séries<input id="manual-sets" inputMode="numeric" value={manual.sets} onChange={(e) => setManual({ ...manual, sets: e.target.value })} /></label>
               <label className="f">Repetições<input id="manual-reps" value={manual.reps} onChange={(e) => setManual({ ...manual, reps: e.target.value })} placeholder="10, 8-10 ou Máx" /></label>

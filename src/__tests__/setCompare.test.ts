@@ -30,6 +30,8 @@ describe('tonelagem com o peso do corpo (peso da ficha)', () => {
     const ex = (name: string, kg: number | undefined) => ({ id: name, position: 0, exercise_key: name.toLowerCase(), display_name: name, valid_sets: 3, warmup_sets: 0, heavy_sets: 0, reps: [{ min: 10, max: 10 }], load_kg: kg, drop_set: false })
     expect(tonnage(ex('Flexão de braço', undefined), 80)).toBeCloseTo(0.64 * 80 * 30)
     expect(tonnage(ex('Flexão de braço', 80), 80)).toBeCloseTo(0.64 * 80 * 30) // digitou o próprio peso
+    expect(tonnage(ex('Flexão de braço', 51), 82)).toBeCloseTo(51 * 30) // carga já calculada: vale o que foi digitado
+    expect(tonnage(ex('Paralelas', 90), 82)).toBeCloseTo(0.95 * 90 * 30) // peso do dia diferente da ficha
     expect(tonnage(ex('Flexão de joelhos', undefined), 80)).toBeCloseTo(0.49 * 80 * 30)
     expect(tonnage(ex('Paralelas', 10), 80)).toBeCloseTo((0.95 * 80 + 10) * 30) // lastro de 10 kg
     expect(tonnage(ex('Barra fixa', undefined), 80)).toBeCloseTo(0.95 * 80 * 30)

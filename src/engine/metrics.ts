@@ -61,7 +61,9 @@ export function bodyweightLoad(share: { share: number; assisted: boolean }, type
   if (bw) {
     const body = bw * share.share
     if (share.assisted) return Math.max(0, body - t)
-    return t >= bw * 0.6 ? body : body + t
+    if (t >= bw * 0.85) return t * share.share // digitou o peso do corpo (o de hoje vale mais que o da ficha)
+    if (t >= body * 0.85) return t // digitou a carga já calculada (ex.: 51 kg na flexão de quem pesa 80)
+    return body + t // lastro
   }
   // sem peso na ficha: o número digitado (se parece um peso corporal) entra na fração
   return !share.assisted && t >= 40 ? t * share.share : 0
