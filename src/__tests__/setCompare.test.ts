@@ -46,3 +46,20 @@ describe('tonelagem com o peso do corpo (peso da ficha)', () => {
     expect(compareSets([{ kg: null, reps: 15 }], [{ kg: null, reps: 12 }]).diffs[0].text).toBe('▲ +3 reps')
   })
 })
+
+describe('série a série com número diferente de séries', () => {
+  it('uma série de aquecimento a mais hoje não deixa tudo vermelho', async () => {
+    const { compareSets } = await import('../domain/setCompare')
+    const r = compareSets(
+      [{ kg: 80, reps: 12 }, { kg: 100, reps: 12 }, { kg: 120, reps: 12 }, { kg: 140, reps: 10 }, { kg: 150, reps: 10 }],
+      [{ kg: 100, reps: 12 }, { kg: 120, reps: 12 }, { kg: 140, reps: 10 }, { kg: 145, reps: 10 }],
+    )
+    expect(r.diffs.map((d) => d.trend)).toEqual(['new', 'same', 'same', 'same', 'up'])
+    expect(r.tone).toBe('up')
+  })
+  it('uma série a menos hoje: compara com as séries mais parecidas', async () => {
+    const { compareSets } = await import('../domain/setCompare')
+    const r = compareSets([{ kg: 120, reps: 10 }, { kg: 150, reps: 10 }], [{ kg: 100, reps: 10 }, { kg: 120, reps: 10 }, { kg: 140, reps: 10 }])
+    expect(r.diffs.map((d) => d.trend)).toEqual(['same', 'up'])
+  })
+})
