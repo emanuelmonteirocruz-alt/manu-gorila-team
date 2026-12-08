@@ -28,6 +28,7 @@ import { ExerciseNameInput } from '../components/ExerciseNameInput'
 import { CardioPanel } from '../components/CardioPanel'
 import { InlineSetsEditor } from '../components/SessionEditor'
 import { topSetText } from '../format'
+import { perSideDefault } from '../../domain/insights'
 import { detectMuscleGroups } from '../../engine/sessionGroups'
 import { normalizeKey } from '../../engine/exerciseSeed'
 
@@ -387,7 +388,8 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
   function correctAndBuild(text: string) {
     const r = ac(text)
     setChanges(r.changes)
-    const fresh = parseSpoken(r.text).map((e) => ({ ...e, key: uid() }))
+    // "de cada lado" falado vale; sem falar, o padrão do exercício (ou o da última vez)
+    const fresh = parseSpoken(r.text).map((e) => ({ ...e, key: uid(), perSide: e.perSide || (perSideDefault(e.name) ?? !!lastFor(e.name)?.perSide) }))
     if (!fresh.length) { setBox(r.text); return }
     lastText.current = r.text
     setDrafts((d) => mergeConsecutive([...d, ...fresh]))
@@ -649,7 +651,7 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
           {sp.error && <div className="alert warn">{sp.error}</div>}
           {manualOpen && (
             <div className="manual-form">
-              <label className="f">Exercício<ExerciseNameInput id="manual-name" value={manual.name} onChange={(v) => setManual({ ...manual, name: v, perSide: !!lastFor(v)?.perSide })} groups={session.muscle_groups} placeholder="Comece a digitar: ex → Extensora" /></label>
+              <label className="f">Exercício<ExerciseNameInput id="manual-name" value={manual.name} onChange={(v) => setManual({ ...manual, name: v, perSide: perSideDefault(v) ?? !!lastFor(v)?.perSide })} groups={session.muscle_groups} placeholder="Comece a digitar: ex → Extensora" /></label>
               {manual.name.trim() && lastFor(manual.name) && <div style={{ gridColumn: '1 / -1' }}><LastLoadHint last={lastFor(manual.name)} sets={[]} /></div>}
               <label className="f">Séries<input id="manual-sets" inputMode="numeric" value={manual.sets} onChange={(e) => setManual({ ...manual, sets: e.target.value })} /></label>
               <label className="f">Repetições<input id="manual-reps" value={manual.reps} onChange={(e) => setManual({ ...manual, reps: e.target.value })} placeholder="10, 8-10 ou Máx" /></label>

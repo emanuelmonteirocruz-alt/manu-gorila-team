@@ -12,8 +12,25 @@ const median = (xs: number[]) => {
 }
 const kg = (n: number) => (Number.isInteger(n) ? `${n}` : n.toFixed(1).replace('.', ','))
 
-/** Exercícios que quase nunca são "por lado" (polia, cadeira, mesa, máquina de pino). */
-const NOT_PER_SIDE = /pulley|polia|corda|cadeira|mesa|extensora|flexora|abdutora|adutora|peck ?deck|voador|crucifixo maquina|panturrilha sentad/
+const norm = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+
+/**
+ * "Por lado" padrão de cada exercício (decidido pelo Emanuel): a carga escrita é a de um lado.
+ *  - Por lado: cross over / crucifixo na polia, supino (todos), hack, elevação lateral (inclusive unilateral),
+ *    rosca alternada, rosca direta na barra (anilhas de cada lado) e exercícios com halteres.
+ *  - Carga única: tríceps no cross (pulley, corda, polia), cadeiras, mesa, peck deck e máquinas de pino.
+ *  - Outros: null (segue o que foi usado da última vez).
+ */
+export function perSideDefault(name: string): boolean | null {
+  const k = norm(name)
+  if (/triceps/.test(k) && /pulley|polia|corda|cross|barra v|testa polia/.test(k)) return false
+  if (/rosca/.test(k) && /polia|cross|pulley|corda/.test(k)) return false
+  if (/cadeira|mesa|extensora|flexora|abdutora|adutora|peck ?deck|voador/.test(k)) return false
+  if (/cross ?over|crossover|crucifixo (na )?polia|\bcross\b/.test(k)) return true
+  if (/supino|\bhack\b|elevacao lateral|rosca alternada|rosca direta/.test(k)) return true
+  if (/halter|halteres/.test(k)) return true
+  return null
+}
 
 /**
  * Números que parecem erro de digitação, para o treinador conferir antes de salvar:
@@ -34,10 +51,11 @@ export function checkEntry(name: string, sets: SetPoint[], perSide: boolean, las
       }
     }
   }
-  const k = name.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
-  if (perSide && last && !last.perSide) out.push('"Por lado" marcado; na última vez não era')
-  else if (perSide && !last && NOT_PER_SIDE.test(k)) out.push('"Por lado" marcado: confira (a carga conta em dobro)')
-  else if (!perSide && last?.perSide) out.push('Na última vez era "por lado"')
+  const def = perSideDefault(name)
+  if (def === true && !perSide) out.push('Este exercício é "por lado": marque para a carga contar dos dois lados')
+  else if (def === false && perSide) out.push('Este exercício é carga única: desmarque "por lado" (senão a carga conta em dobro)')
+  else if (def == null && perSide && last && !last.perSide) out.push('"Por lado" marcado; na última vez não era')
+  else if (def == null && !perSide && last?.perSide) out.push('Na última vez era "por lado"')
   const peak = Math.max(0, ...work.map((s) => s.kg!))
   if (last && peak > 0 && peak >= last.peak * 1.3 && peak - last.peak >= 10 && perSide === last.perSide) {
     out.push(`Maior carga ${kg(peak - last.peak)} kg acima da última vez (${kg(last.peak)} kg)`)
