@@ -150,12 +150,32 @@ function fuzzyNames(text: string, ctx: AutocorrectContext, changes: Correction[]
           // "leg press 45" → "Leg45": não repetir o número que já está no nome padrão
           const tail = to.match(/(\d+)$/)
           if (tail) rest = rest.replace(new RegExp(`^\\s*${tail[1]}\\b`), '')
+          // "flexão de braço" → "Flexão de braço": não repetir as palavras que o nome padrão já tem
+          rest = dropRepeatedTail(to, rest)
           return lead + to + rest
         }
       }
       return seg
     })
     .join('')
+}
+
+/** Tira do começo de `rest` as últimas palavras que já estão no fim de `to` ("Flexão de braço" + " de braço, 4×20"). */
+export function dropRepeatedTail(to: string, rest: string): string {
+  const tw = to.split(/\s+/)
+  const lead = rest.match(/^\s*/)![0]
+  const rw = rest.slice(lead.length).split(/(\s+)/)
+  const words = rw.filter((_, i) => i % 2 === 0)
+  for (let k = Math.min(tw.length - 1, words.length); k >= 1; k--) {
+    const tailTo = tw.slice(-k).map(strip).join(' ')
+    const head = words.slice(0, k).map((w) => strip(w).replace(/[,;.]$/, '')).join(' ')
+    if (tailTo === head) {
+      const last = words[k - 1]
+      const punct = /[,;.]$/.test(last) ? last.slice(-1) : ''
+      return punct + rw.slice(2 * k - 1).join('')
+    }
+  }
+  return rest
 }
 
 /** Horários que o reconhecimento de voz cria a partir de faixas de repetição: "8:10" → "8 a 10". */
