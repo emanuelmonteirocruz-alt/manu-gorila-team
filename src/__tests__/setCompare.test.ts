@@ -63,3 +63,30 @@ describe('série a série com número diferente de séries', () => {
     expect(r.diffs.map((d) => d.trend)).toEqual(['same', 'up'])
   })
 })
+
+describe('conferir, recorde e exercício parado', () => {
+  it('pega a série digitada errada, o "por lado" trocado e o salto de carga', async () => {
+    const { checkEntry } = await import('../domain/insights')
+    const supino = [{ kg: 65, reps: 20 }, { kg: 40, reps: 12 }, { kg: 50, reps: 8 }, { kg: 60, reps: 5 }]
+    expect(checkEntry('Supino reto', supino, true, { peak: 60, perSide: true, date: '2026-12-04' })[0]).toMatch(/S1/)
+    expect(checkEntry('Tríceps pulley', [{ kg: 47.5, reps: 20 }, { kg: 62.5, reps: 15 }], true, { peak: 80, perSide: false, date: '' })).toEqual(['"Por lado" marcado; na última vez não era'])
+    expect(checkEntry('Tríceps pulley', [{ kg: 47.5, reps: 20 }], true)).toHaveLength(1)
+    expect(checkEntry('Cadeira extensora', [{ kg: 150, reps: 10 }], false, { peak: 100, perSide: false, date: '' })[0]).toMatch(/50 kg acima/)
+    expect(checkEntry('Cadeira extensora', [{ kg: 80, reps: 12 }, { kg: 100, reps: 12 }, { kg: 120, reps: 10 }, { kg: 150, reps: 8 }], false, { peak: 140, perSide: false, date: '' })).toEqual([])
+  })
+  it('recorde: mais carga, ou mesma carga com mais repetições', async () => {
+    const { recordOf } = await import('../domain/insights')
+    expect(recordOf([{ kg: 150, reps: 8 }], { kg: 145, reps: 10 })).toEqual({ kg: 150, reps: 8 })
+    expect(recordOf([{ kg: 145, reps: 12 }], { kg: 145, reps: 10 })).toEqual({ kg: 145, reps: 12 })
+    expect(recordOf([{ kg: 145, reps: 10 }], { kg: 145, reps: 10 })).toBeNull()
+    expect(recordOf([{ kg: 100, reps: 10 }], null)).toBeNull()
+  })
+  it('parado: 3 treinos ou mais sem recorde em 3 semanas', async () => {
+    const { stalledWeeks } = await import('../domain/insights')
+    const b = { kg: 100, reps: 10 }
+    const h = [{ date: '2026-11-01', best: b }, { date: '2026-11-08', best: b }, { date: '2026-11-15', best: { kg: 95, reps: 10 } }, { date: '2026-11-22', best: b }]
+    expect(stalledWeeks(h, '2026-11-25')).toBe(3)
+    expect(stalledWeeks(h.slice(0, 3), '2026-11-25')).toBeNull()
+    expect(stalledWeeks([...h, { date: '2026-11-29', best: { kg: 100, reps: 12 } }], '2026-12-01')).toBeNull()
+  })
+})

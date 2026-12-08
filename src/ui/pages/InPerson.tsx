@@ -5,12 +5,12 @@ import { Play, UserRound, Check, ChevronLeft, Link2, PencilLine, Circle, CircleD
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { db, nowISO, save, uid } from '../../data/db'
-import { LastLoadHint, prevSetsOf, setsOf } from '../components/LastLoadHint'
-import { deleteSession, getCheckin, getWeekContext, lastLoads, previousBests, isFirstSession, treinoDoDiaExtras, type LastLoad, profileLookup, saveRating, studentSessions, upsertWeekContext } from '../../data/repo'
+import { EntryCheck, LastLoadHint, prevSetsOf, setsOf } from '../components/LastLoadHint'
+import { deleteSession, getCheckin, getWeekContext, lastLoads, previousBests, isFirstSession, saveStudent, treinoDoDiaExtras, type LastLoad, profileLookup, saveRating, studentSessions, upsertWeekContext } from '../../data/repo'
 import { resolveProfiles } from '../../engine/classifier'
 import { DIET_LABEL, MICRO_LABEL, MUSCLE_GROUPS, type Microcycle, type Session, type SessionExercise, type Student } from '../../domain/types'
 import {
-  addDays, aggregateSessions, setSessionDuration, classifySessionLevel, divergenceAlert, fmtBR, fmtNum, LEVEL_LABEL, toISODate, weekStart,
+  addDays, aggregateSessions, setSessionDuration, setStudentWeight, weightOf, classifySessionLevel, divergenceAlert, fmtBR, fmtNum, LEVEL_LABEL, toISODate, weekStart,
   type DivergenceAlert, type SessionLevel,
 } from '../../engine/metrics'
 import { isHeavy } from '../../engine/prescription'
@@ -584,7 +584,15 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
     <div className="tablet single">
       <div className="left grid" style={{ alignContent: 'start' }}>
         <div className="row" style={{ justifyContent: 'space-between' }}>
-          <div><h1>{student.full_name.split(' ')[0]} · {session.label}</h1><div className="muted">{session.exercises.length ? `${session.muscle_groups.map((g) => g.replace('Perna - ', '')).join(', ')} · ` : ''}{totals.valid} válidas · {totals.heavy} pesadas</div></div>
+          <div><h1>{student.full_name.split(' ')[0]} · {session.label}</h1><div className="muted">{session.exercises.length ? `${session.muscle_groups.map((g) => g.replace('Perna - ', '')).join(', ')} · ` : ''}{totals.valid} válidas · {totals.heavy} pesadas</div>
+            <label className="weight-today muted">Peso hoje
+              <input inputMode="decimal" defaultValue={student.weight_kg ?? ''} placeholder={weightOf(student.id) ? kgFmt(weightOf(student.id)!) : 'kg'} onBlur={async (e) => {
+                const kg = Number(e.target.value.replace(',', '.'))
+                if (!(kg >= 30 && kg <= 250) || kg === student.weight_kg) return
+                setStudentWeight(student.id, kg) // kcal e flexão/paralela/barra já com o peso do dia
+                await saveStudent({ ...student, weight_kg: kg }) // atualiza a ficha
+              }} /> kg
+            </label></div>
           <div className="row">
             <button className={`mic-btn ${sp.recording ? 'rec' : ''}`} aria-pressed={sp.recording} onClick={() => {
               if (sp.recording) {
@@ -678,7 +686,10 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
                     <label className="row muted" style={{ gap: 6 }}><input type="checkbox" checked={d.perSide} onChange={(e) => upd(d.key, { perSide: e.target.checked })} /> por lado</label>
                     <button className="btn danger icon" aria-label="Remover exercício" onClick={() => setDrafts((x) => x.filter((y) => y.key !== d.key))}><X size={16} /></button>
                   </div>
-                  <LastLoadHint last={lastFor(d.name)} sets={d.series.filter((x) => !x.warmup).map((x) => ({ kg: x.kg ?? null, reps: x.failure ? null : x.repsMin ?? null }))} />
+                  {(() => { const cur = d.series.filter((x) => !x.warmup).map((x) => ({ kg: x.kg ?? null, reps: x.failure ? null : x.repsMin ?? null })); return <>
+                    <EntryCheck name={d.name} sets={cur} perSide={d.perSide} last={lastFor(d.name)} />
+                    <LastLoadHint last={lastFor(d.name)} sets={cur} date={session.date} />
+                  </> })()}
                   {joins && <div className="muted">Será adicionado ao card “{last.display_name}” (continua a partir da Série {last.valid_sets + 1})</div>}
                   <div className="set-rows">
                     {d.series.map((x, i) => {
@@ -751,7 +762,8 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
                     <button className="btn icon" aria-label="Remover" onClick={() => removeExercise(e.id)}><X size={16} /></button>
                   </span>
                 </div>
-                <LastLoadHint last={lastFor(e.display_name, e.exercise_key)} sets={setsOf(e)} />
+                <EntryCheck name={e.display_name} sets={setsOf(e)} perSide={!!e.per_side} last={lastFor(e.display_name, e.exercise_key)} />
+                <LastLoadHint last={lastFor(e.display_name, e.exercise_key)} sets={setsOf(e)} date={session.date} />
                 {quickEdit === e.id && (
                   <>
                     <InlineSetsEditor exercise={e} onCancel={() => setQuickEdit(null)} onSave={async (ne) => { await persist(session.exercises.map((x) => (x.id === e.id ? ne : x))); setQuickEdit(null) }} />

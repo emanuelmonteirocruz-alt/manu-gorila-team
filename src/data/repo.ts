@@ -5,6 +5,7 @@ import { db, getKV, LOCAL_TRAINER_ID, nowISO, save, softDelete, stableId, uid } 
 import { nextMonthSameDay, paidUpdate } from '../domain/plan'
 import { PAYMENTS_START, paymentKey, type Payment } from '../domain/payments'
 import type { Anamnese, CardioEntry, NutritionEntry, ExerciseProfile, Session, SessionExercise, SleepQuality, Student, WeekContext } from '../domain/types'
+import { bestOf, type Best } from '../domain/insights'
 import { aggregateSessions, setSessionDuration, setStudentWeight, weightOf, addDays, toISODate, computeHourlyRate, weekStart, weekVerdict } from '../engine/metrics'
 import { resolveProfiles } from '../engine/classifier'
 import type { ParsedExerciseLine } from '../engine/prescription'
@@ -390,6 +391,10 @@ export interface LastLoad {
   perSide: boolean
   sets: { kg: number | null; reps: string }[]
   exercise: SessionExercise
+  /** melhor série de sempre antes deste treino (para o recorde) */
+  best: Best | null
+  /** melhor série de cada treino desse exercício, em ordem (para "parado há X semanas") */
+  history: { date: string; best: Best | null }[]
 }
 export async function lastLoads(studentId: string, session: Pick<Session, 'id' | 'date' | 'created_at'>, onlySource?: Session['source']): Promise<Record<string, LastLoad>> {
   const all = (await db.sessions.where('student_id').equals(studentId).toArray())
@@ -401,7 +406,10 @@ export async function lastLoads(studentId: string, session: Pick<Session, 'id' |
     const peak = Math.max(0, ...loads.map((k) => k ?? 0))
     if (!peak) continue
     const rep = (i: number) => { const r = e.reps[i] ?? e.reps[e.reps.length - 1]; return !r ? '' : r.failure ? 'Máx' : r.min === r.max ? `${r.min}` : `${r.min}-${r.max}` }
-    out[e.exercise_key] = { date: s.date, label: s.label, display_name: e.display_name, peak, perSide: !!e.per_side, sets: loads.map((kg, i) => ({ kg, reps: rep(i) })), exercise: e }
+    const b = bestOf(loads.map((kg, i) => { const r = e.reps[i] ?? e.reps[e.reps.length - 1]; return { kg, reps: r && !r.failure ? r.min : null } }))
+    const prev = out[e.exercise_key]
+    const best = !prev?.best ? b : !b ? prev.best : b.kg > prev.best.kg || (b.kg === prev.best.kg && (b.reps ?? 0) > (prev.best.reps ?? 0)) ? b : prev.best
+    out[e.exercise_key] = { date: s.date, label: s.label, display_name: e.display_name, peak, perSide: !!e.per_side, sets: loads.map((kg, i) => ({ kg, reps: rep(i) })), exercise: e, best, history: [...(prev?.history ?? []), { date: s.date, best: b }] }
   }
   return out
 }

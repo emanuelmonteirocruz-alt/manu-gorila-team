@@ -120,7 +120,7 @@ function SessionDetail({ student, session, pse }: { student: Student; session: S
       {session.muscle_groups.length > 0 && <div className="muted">{session.muscle_groups.map((g) => g.replace('Perna - ', '')).join(', ')}</div>}
       <CardioPanel student={student} date={session.date} compact />
       {editing ? <SessionEditor session={session} pse={pse} onClose={() => setEditing(false)} /> : (<>
-        {session.exercises.map((e) => <div key={e.id} className="grid" style={{ gap: 4 }}><ExerciseLine e={e} studentId={student.id} />{lastMap[e.exercise_key] && e.valid_sets > 0 && <LastLoadHint last={lastMap[e.exercise_key]} sets={setsOf(e)} />}</div>)}
+        {session.exercises.map((e) => <div key={e.id} className="grid" style={{ gap: 4 }}><ExerciseLine e={e} studentId={student.id} />{lastMap[e.exercise_key] && e.valid_sets > 0 && <LastLoadHint last={lastMap[e.exercise_key]} sets={setsOf(e)} date={session.date} />}</div>)}
         {!session.exercises.length && <div className="muted">Treino sem exercícios registrados.</div>}
       </>)}
       <div className="row" style={{ justifyContent: 'space-between' }}>

@@ -1,4 +1,4 @@
-import { AlertCircle, Bell, CircleCheck, TrendingUp, UserPlus, Wallet } from 'lucide-react'
+import { AlertCircle, Bell, CircleCheck, Dumbbell, TrendingUp, UserPlus, Wallet } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { addDays, fmtBR, fmtNum, toISODate } from '../../engine/metrics'
@@ -10,6 +10,9 @@ import { titleCase } from '../format'
 import { MissingStudents, WeeklyFeedback } from '../components/FollowUps'
 import { AgendaCard } from '../components/Agenda'
 import type { Student } from '../../domain/types'
+import { compareSets } from '../../domain/setCompare'
+import { recordOf } from '../../domain/insights'
+import { setsOf } from '../components/LastLoadHint'
 
 /**
  * Maiores aumentos de carga dos últimos 3 dias (presencial): uma ou outra evolução todo dia no Painel,
@@ -46,6 +49,53 @@ function RecentProgress({ students }: { students: Student[] }) {
           <Link key={o.s.id} className="li progress-li" to={`/alunos/${o.s.id}?aba=treinos`}>
             <span style={{ minWidth: 0 }}><b>{titleCase(o.s.full_name).split(' ')[0]}</b> <span className="muted">· {o.name}</span></span>
             <span className="progress-val"><b>{n(o.kg)} kg</b> <span className="up-txt">+{n(o.diff)}</span> <span className="muted">{when(o.date)}</span></span>
+          </Link>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+/** Resumo do dia: quem treinou hoje (presencial), quantos recordes e quantos exercícios abaixo da última vez. */
+function TodaySummary({ students }: { students: Student[] }) {
+  const rows = useLiveQuery(async () => {
+    const today = toISODate(new Date())
+    const byId = new Map(students.map((s) => [s.id, s]))
+    const list = (await db.sessions.where('date').equals(today).toArray())
+      .filter((x) => !x._deleted && x.source === 'presencial' && x.exercises.length && byId.has(x.student_id))
+      .sort((a, b) => a.created_at.localeCompare(b.created_at))
+    const out: { id: string; s: Student; label: string; records: number; down: number; up: number }[] = []
+    for (const x of list) {
+      const prev = await lastLoads(x.student_id, x)
+      let records = 0, down = 0, up = 0
+      for (const e of x.exercises) {
+        const l = prev[e.exercise_key]
+        if (!l || !e.valid_sets) continue
+        const cur = setsOf(e)
+        if (recordOf(cur, l.best)) records++
+        const t = compareSets(cur, setsOf(l.exercise)).tone
+        if (t === 'down') down++
+        else if (t === 'up') up++
+      }
+      out.push({ id: x.id, s: byId.get(x.student_id)!, label: x.label, records, down, up })
+    }
+    return out
+  }, [students.map((s) => s.id).join()]) ?? []
+  if (!rows.length) return null
+  const ex = (n: number) => `${n} ${n === 1 ? 'exercício' : 'exercícios'}`
+  return (
+    <div className="card">
+      <div className="card-head"><h2><Dumbbell size={16} strokeWidth={1.8} /> Treinos de hoje</h2></div>
+      <div className="list-compact">
+        {rows.map((r) => (
+          <Link key={r.id} className="li progress-li" to={`/alunos/${r.s.id}?aba=treinos`}>
+            <span style={{ minWidth: 0 }}><b>{titleCase(r.s.full_name).split(' ')[0]}</b> <span className="muted">· {r.label}</span></span>
+            <span className="progress-val">
+              {r.records > 0 && <span className="up-txt">{r.records} {r.records === 1 ? 'recorde' : 'recordes'}</span>}
+              {r.up > 0 && <span className="up-txt">{ex(r.up)} acima</span>}
+              {r.down > 0 && <span className="down-txt">{ex(r.down)} abaixo</span>}
+              {!r.records && !r.up && !r.down && <span className="muted">manteve</span>}
+            </span>
           </Link>
         ))}
       </div>
@@ -98,6 +148,7 @@ export default function Dashboard() {
 
       <WeeklyFeedback students={students} />
       <MissingStudents students={students} />
+      <TodaySummary students={students} />
       <RecentProgress students={students} />
       </div>
     </>
