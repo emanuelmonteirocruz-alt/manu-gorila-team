@@ -413,10 +413,10 @@ export function divergenceAlert(planned: Microcycle | null | undefined, pse: num
 }
 
 // ---------- financeiro ----------
-/** Valor hora/aula: valor do plano ÷ sessões no mês (freq. semanal × 52/12). */
+/** Valor hora/aula: valor do plano ÷ sessões no mês (freq. semanal × 4 semanas, como o Emanuel cobra). */
 export function computeHourlyRate(planValue?: number, weeklyFrequency?: number): number | null {
   if (!planValue || !weeklyFrequency) return null
-  return Math.round((planValue / (weeklyFrequency * (52 / 12))) * 100) / 100
+  return Math.round((planValue / (weeklyFrequency * 4)) * 100) / 100
 }
 
 export function fmtPct(n: number): string {

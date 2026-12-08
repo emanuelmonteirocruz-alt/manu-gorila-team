@@ -3,7 +3,7 @@ import { Bell, Check, Search, UserPlus, X } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { canMarkPaid, changeStatus, dueOverdue, PERIOD_LABEL } from '../../domain/plan'
 import type { Student } from '../../domain/types'
-import { fmtBR } from '../../engine/metrics'
+import { computeHourlyRate, fmtBR } from '../../engine/metrics'
 import { newStudent, registerPayment } from '../../data/repo'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, save } from '../../data/db'
@@ -94,7 +94,7 @@ export default function Students() {
                 <td>{s.due_date ? <span className={dueOverdue(s) ? 'late-txt' : ''}>{fmtBR(s.due_date)}{dueOverdue(s) ? ' · venceu' : ''}</span> : s.due_day ? `dia ${s.due_day}` : '—'}</td>
                 <td>{s.modality === 'online' ? (s.next_change_date ? fmtBR(s.next_change_date) : '—') : ''}</td>
                 <td>{s.plan_value ? `R$ ${s.plan_value.toFixed(2).replace(".", ",")}` : '—'}</td>
-                <td>{s.modality === 'presencial' ? (s.hourly_rate ? `R$ ${s.hourly_rate.toFixed(2).replace(".", ",")}` : '—') : ''}</td>
+                <td>{s.modality === 'presencial' ? (() => { const hr = s.hourly_rate_manual ? s.hourly_rate : computeHourlyRate(s.plan_value, s.weekly_frequency); return hr ? `R$ ${hr.toFixed(2).replace('.', ',')}` : '—' })() : ''}</td>
                 <td onClick={(e) => e.stopPropagation()} style={{ whiteSpace: 'nowrap' }}><span className={`tag ${s.payment_status === 'em_dia' ? 'regenerativa' : s.payment_status === 'atrasado' ? 'pay-late' : 'warn'}`}>{s.payment_status === 'atrasado' ? 'Atrasado' : s.payment_status.replace('_', ' ')}</span>{showPaid(s) && <PaidChip s={s} />}</td>
               </tr>
             ))}
