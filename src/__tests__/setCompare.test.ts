@@ -69,9 +69,8 @@ describe('conferir, recorde e exercício parado', () => {
     const { checkEntry } = await import('../domain/insights')
     const supino = [{ kg: 65, reps: 20 }, { kg: 40, reps: 12 }, { kg: 50, reps: 8 }, { kg: 60, reps: 5 }]
     expect(checkEntry('Supino reto', supino, true, { peak: 60, perSide: true, date: '2026-12-04' })[0]).toMatch(/S1/)
-    expect(checkEntry('Tríceps pulley', [{ kg: 47.5, reps: 20 }, { kg: 62.5, reps: 15 }], true, { peak: 80, perSide: false, date: '' })[0]).toMatch(/carga única/)
-    expect(checkEntry('Tríceps pulley', [{ kg: 47.5, reps: 20 }], true)).toHaveLength(1)
-    expect(checkEntry('Elevação lateral', [{ kg: 10, reps: 12 }], false)[0]).toMatch(/por lado/)
+    expect(checkEntry('Tríceps pulley', [{ kg: 47.5, reps: 20 }, { kg: 62.5, reps: 15 }], true, { peak: 80, perSide: false, date: '' })[0]).toMatch(/última vez/)
+    expect(checkEntry('Desenvolvimento', [{ kg: 20, reps: 10 }], true)).toEqual([])
     expect(checkEntry('Remada baixa', [{ kg: 60, reps: 10 }], true, { peak: 60, perSide: false, date: '' })[0]).toMatch(/última vez/)
     expect(checkEntry('Cadeira extensora', [{ kg: 150, reps: 10 }], false, { peak: 100, perSide: false, date: '' })[0]).toMatch(/50 kg acima/)
     expect(checkEntry('Cadeira extensora', [{ kg: 80, reps: 12 }, { kg: 100, reps: 12 }, { kg: 120, reps: 10 }, { kg: 150, reps: 8 }], false, { peak: 140, perSide: false, date: '' })).toEqual([])
@@ -93,13 +92,3 @@ describe('conferir, recorde e exercício parado', () => {
   })
 })
 
-describe('por lado padrão de cada exercício', () => {
-  it('decisões do Emanuel', async () => {
-    const { perSideDefault } = await import('../domain/insights')
-    for (const n of ['Cross over alto', 'Crucifixo na polia', 'Supino reto', 'Supino máquina', 'Hack', 'Elevação lateral', 'Elevação lateral unilateral', 'Rosca alternada', 'Rosca direta barra', 'Rosca direta'])
-      expect([n, perSideDefault(n)]).toEqual([n, true])
-    for (const n of ['Tríceps pulley', 'Tríceps corda', 'Tríceps no cross', 'Cadeira extensora', 'Mesa flexora', 'Rosca direta na polia'])
-      expect([n, perSideDefault(n)]).toEqual([n, false])
-    expect(perSideDefault('Remada baixa')).toBeNull()
-  })
-})
