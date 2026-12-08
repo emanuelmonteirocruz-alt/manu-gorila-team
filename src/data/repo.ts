@@ -5,7 +5,7 @@ import { db, getKV, LOCAL_TRAINER_ID, nowISO, save, softDelete, stableId, uid } 
 import { nextMonthSameDay, paidUpdate } from '../domain/plan'
 import { PAYMENTS_START, paymentKey, type Payment } from '../domain/payments'
 import type { Anamnese, CardioEntry, NutritionEntry, ExerciseProfile, Session, SessionExercise, SleepQuality, Student, WeekContext } from '../domain/types'
-import { aggregateSessions, setSessionDuration, setStudentWeight, addDays, toISODate, computeHourlyRate, weekStart, weekVerdict } from '../engine/metrics'
+import { aggregateSessions, setSessionDuration, setStudentWeight, weightOf, addDays, toISODate, computeHourlyRate, weekStart, weekVerdict } from '../engine/metrics'
 import { resolveProfiles } from '../engine/classifier'
 import type { ParsedExerciseLine } from '../engine/prescription'
 import type { ParsedWeek } from '../parser/whatsapp'
@@ -51,6 +51,7 @@ export async function deleteStudent(studentId: string) {
 }
 
 export async function profileLookup(): Promise<(key: string) => ExerciseProfile | undefined> {
+  await loadWeights()
   const all = await db.exerciseCache.toArray()
   const byKey = new Map(all.map((p) => [p.key, p]))
   const byAlias = new Map(all.flatMap((p) => p.aliases.map((a) => [a, p] as const)))
@@ -462,6 +463,13 @@ export async function saveAnamnese(studentId: string, answers: Record<string, st
 
 // ---------------- Cardio (acréscimo) ----------------
 /** Peso para o gasto calórico: o da ficha; sem ele, o da anamnese ("Peso atual"); sem nada, null. */
+/** Peso de todos os alunos (ficha, nutricionista ou anamnese) para tonelagem do peso do corpo e kcal em qualquer tela ou PDF. */
+const weightTried = new Set<string>()
+async function loadWeights() {
+  const all = (await db.students.toArray()).filter((s) => !s._deleted && weightOf(s.id) == null && !weightTried.has(s.id))
+  for (const s of all) { weightTried.add(s.id); setStudentWeight(s.id, await studentWeight(s)) }
+}
+
 export async function studentWeight(student: Student): Promise<number | null> {
   if (student.weight_kg) return student.weight_kg
   const nu = (await latestNutrition(student.id))?.weight_kg
