@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { db, nowISO, save, uid } from '../../data/db'
 import { EntryCheck, LastLoadHint, prevSetsOf, setsOf } from '../components/LastLoadHint'
-import { deleteSession, getCheckin, getWeekContext, lastLoads, previousBests, isFirstSession, saveStudent, treinoDoDiaExtras, type LastLoad, profileLookup, saveRating, studentSessions, upsertWeekContext } from '../../data/repo'
+import { cycleDow, deleteSession, getCheckin, getWeekContext, lastLoads, previousBests, isFirstSession, saveStudent, treinoDoDiaExtras, type LastLoad, profileLookup, saveRating, studentSessions, upsertWeekContext } from '../../data/repo'
 import { resolveProfiles } from '../../engine/classifier'
 import { DIET_LABEL, MICRO_LABEL, MUSCLE_GROUPS, type Microcycle, type Session, type SessionExercise, type Student } from '../../domain/types'
 import {
@@ -115,6 +115,18 @@ export default function InPerson() {
     return all.filter((s) => s.label === session.label && s.id !== session.id && s.exercises.length && (s.date < session.date || (s.date === session.date && s.created_at < session.created_at))).pop()
   }, [student?.id, session?.id, session?.label])
 
+  // aluno da consultoria: treinos do ciclo atual da consultoria, para usar no atendimento presencial
+  const consultWeek = useLiveQuery(async () => {
+    if (!student || student.modality !== 'online') return [] as Session[]
+    const all = (await studentSessions(student)).filter((x) => x.source !== 'presencial' && x.exercises.length)
+    if (!all.length) return []
+    const dow = await cycleDow(student)
+    const wk = weekStart(all[all.length - 1].date, dow)
+    const seen = new Set<string>()
+    return all.filter((x) => weekStart(x.date, dow) === wk).filter((x) => (seen.has(x.label) ? false : (seen.add(x.label), true)))
+  }, [student?.id]) ?? []
+  const [fromConsult, setFromConsult] = useState<Session | null>(null)
+
   const todaySleep = useLiveQuery(async () => (student ? (await getCheckin(student.id, toISODate(new Date())))?.sleep ?? null : null), [student?.id])
 
   async function start() {
@@ -126,13 +138,18 @@ export default function InPerson() {
       id: uid(), student_id: student.id, date, label, source: 'presencial', muscle_groups: groups,
       planned_microcycle: ctx?.planned_microcycle ?? 'ordinaria', exercises: [], created_at: nowISO(), updated_at: nowISO(),
     }
+    // treino da consultoria escolhido: os exercícios já entram como cards (séries e reps do treino; a carga você preenche)
+    if (fromConsult) saveDrafts(s.id, fromConsult.exercises.map((e) => {
+      const d = exerciseToDraft(e)
+      return { ...d, series: d.series.map((x) => ({ ...x, kg: null })), loadKg: null }
+    }))
     setSession(await save(db.sessions, s))
     setActive(s.id)
   }
 
   function reset() {
     setActive(null)
-    setStudent(null); setLabel(null); setGroups([]); setSession(null)
+    setStudent(null); setLabel(null); setGroups([]); setSession(null); setFromConsult(null)
   }
 
   return (
@@ -185,9 +202,23 @@ export default function InPerson() {
 
       {step === 2 && (
         <div className="grid">
+          {consultWeek.length > 0 && (
+            <div className="card grid consult-use">
+              <b>Usar o treino da consultoria</b>
+              <div className="big-tiles">
+                {consultWeek.map((c) => (
+                  <button key={c.id} className="tile" onClick={() => { setFromConsult(c); setLabel(c.label); setGroups(c.muscle_groups) }}>
+                    {c.label}<small>{c.exercises.length} exercícios · semana de {fmtBR(c.date).slice(0, 5)}</small><small>{c.muscle_groups.map((g) => g.replace('Perna - ', '')).join(', ')}</small>
+                  </button>
+                ))}
+              </div>
+              <span className="muted">Ou comece um treino livre:</span>
+            </div>
+          )}
           <div className="big-tiles">
             {LABELS.map((l) => (
               <button key={l} className={`tile ${weekPlan?.next === l ? 'next' : ''}`} onClick={() => {
+                setFromConsult(null)
                 setLabel(l)
                 const last = lastByLabel[l]
                 if (last?.muscle_groups.length) setGroups(last.muscle_groups)
@@ -212,7 +243,8 @@ export default function InPerson() {
             </div>
           </details>
           <div className="row">
-            <button className="btn" onClick={() => setLabel(null)}><ChevronLeft size={16} /> Voltar</button>
+            <button className="btn" onClick={() => { setLabel(null); setFromConsult(null) }}><ChevronLeft size={16} /> Voltar</button>
+            {fromConsult && <span className="muted">Treino da consultoria: {fromConsult.exercises.length} exercícios já entram na sessão</span>}
             <button className="btn primary big" disabled={!todaySleep} onClick={start}>Iniciar sessão</button>
             {!todaySleep && <span className="muted">Registre o sono de hoje para iniciar.</span>}
           </div>
@@ -587,7 +619,7 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
         <div className="row" style={{ justifyContent: 'space-between' }}>
           <div><h1>{student.full_name.split(' ')[0]} · {session.label}</h1><div className="muted">{session.exercises.length ? `${session.muscle_groups.map((g) => g.replace('Perna - ', '')).join(', ')} · ` : ''}{totals.valid} válidas · {totals.heavy} pesadas</div>
             <label className="weight-today muted">Peso hoje
-              <input inputMode="decimal" defaultValue={student.weight_kg ?? ''} placeholder={weightOf(student.id) ? kgFmt(weightOf(student.id)!) : 'kg'} onBlur={async (e) => {
+              <input inputMode="decimal" defaultValue={student.weight_kg ?? ''} placeholder={weightOf(student.id) ? kgFmt(weightOf(student.id)!) : '—'} onBlur={async (e) => {
                 const kg = Number(e.target.value.replace(',', '.'))
                 if (!(kg >= 30 && kg <= 250) || kg === student.weight_kg) return
                 setStudentWeight(student.id, kg) // kcal e flexão/paralela/barra já com o peso do dia
