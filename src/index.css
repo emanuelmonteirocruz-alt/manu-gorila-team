@@ -179,6 +179,8 @@ table.t { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 .big-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
 .tile { min-height: 84px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); box-shadow: var(--shadow); font-size: 16px; font-weight: 700; cursor: pointer; padding: 14px; text-align: left; color: var(--ink); }
 .tile:hover { border-color: var(--accent); }
+a.tile { display: block; text-decoration: none; }
+.tile:disabled { opacity: .5; cursor: default; }
 .tile small { display: block; color: var(--sub); font-weight: 500; font-size: 12px; margin-top: 4px; }
 .tile.next { border: 2px solid var(--accent); }
 .tile.next small b { color: var(--accent); }

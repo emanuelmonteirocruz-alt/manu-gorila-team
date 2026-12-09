@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { db, nowISO, save, uid } from '../../data/db'
 import { EntryCheck, LastLoadHint, prevSetsOf, setsOf } from '../components/LastLoadHint'
-import { cycleDow, deleteSession, getCheckin, getWeekContext, lastLoads, previousBests, isFirstSession, saveStudent, treinoDoDiaExtras, type LastLoad, profileLookup, saveRating, studentSessions, upsertWeekContext } from '../../data/repo'
+import { consultCurrentWeek, deleteSession, getCheckin, getWeekContext, lastLoads, previousBests, isFirstSession, saveStudent, treinoDoDiaExtras, type LastLoad, profileLookup, saveRating, studentSessions, upsertWeekContext } from '../../data/repo'
 import { resolveProfiles } from '../../engine/classifier'
 import { DIET_LABEL, MICRO_LABEL, MUSCLE_GROUPS, type Microcycle, type Session, type SessionExercise, type Student } from '../../domain/types'
 import {
@@ -60,7 +60,13 @@ export default function InPerson() {
         if (!x || x._deleted || rated) setActive(null)
       }
       const st = await db.students.get(id)
-      if (st && !st._deleted) setStudent(st)
+      if (st && !st._deleted) {
+        setStudent(st)
+        // veio do perfil da consultoria já com o treino escolhido
+        const cid = qp.get('consulta')
+        const c = cid ? await db.sessions.get(cid) : undefined
+        if (c && !c._deleted) { setFromConsult(c); setLabel(c.label); setGroups(c.muscle_groups) }
+      }
     })()
   }, [qp, student])
 
@@ -116,15 +122,7 @@ export default function InPerson() {
   }, [student?.id, session?.id, session?.label])
 
   // aluno da consultoria: treinos do ciclo atual da consultoria, para usar no atendimento presencial
-  const consultWeek = useLiveQuery(async () => {
-    if (!student || student.modality !== 'online') return [] as Session[]
-    const all = (await studentSessions(student)).filter((x) => x.source !== 'presencial' && x.exercises.length)
-    if (!all.length) return []
-    const dow = await cycleDow(student)
-    const wk = weekStart(all[all.length - 1].date, dow)
-    const seen = new Set<string>()
-    return all.filter((x) => weekStart(x.date, dow) === wk).filter((x) => (seen.has(x.label) ? false : (seen.add(x.label), true)))
-  }, [student?.id]) ?? []
+  const consultWeek = useLiveQuery(async () => (student ? consultCurrentWeek(student) : []), [student?.id]) ?? []
   const [fromConsult, setFromConsult] = useState<Session | null>(null)
 
   const todaySleep = useLiveQuery(async () => (student ? (await getCheckin(student.id, toISODate(new Date())))?.sleep ?? null : null), [student?.id])
@@ -191,18 +189,9 @@ export default function InPerson() {
           {!students.length && <div className="muted">Cadastre alunos com modalidade Presencial.</div>}
         </div>
       )}
-      {step === 1 && consult.length > 0 && (
-        <details className="card fold consult-pick">
-          <summary><b>Aluno da consultoria</b><span className="muted">atendimento presencial (fica no perfil da consultoria)</span></summary>
-          <div className="chips">
-            {consult.map((s) => <button key={s.id} className="chip sm" onClick={() => setStudent(s)}>{titleCaseName(s.full_name)}</button>)}
-          </div>
-        </details>
-      )}
-
       {step === 2 && (
         <div className="grid">
-          {consultWeek.length > 0 && (
+          {consultWeek.length > 0 && !qp.get('livre') && (
             <div className="card grid consult-use">
               <b>Usar o treino da consultoria</b>
               <div className="big-tiles">

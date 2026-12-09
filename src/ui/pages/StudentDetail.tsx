@@ -3,7 +3,8 @@ import { ChevronLeft, Dumbbell, History as HistoryIcon } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { db, save } from '../../data/db'
-import { mergeIntoStudent, resetTimeline } from '../../data/repo'
+import { consultCurrentWeek, mergeIntoStudent, resetTimeline } from '../../data/repo'
+import { fmtBR } from '../../engine/metrics'
 import type { Student } from '../../domain/types'
 import NextCycle from '../components/NextCycle'
 import { CardioPanel } from '../components/CardioPanel'
@@ -154,12 +155,27 @@ export default function StudentDetail() {
 /** Consultoria: atendimentos presenciais avulsos (sem segundo cadastro; fora das semanas e do Fechamento). */
 function InPersonCard({ student, openSession }: { student: Student; openSession: string | null }) {
   const n = useLiveQuery(async () => (await db.sessions.where('student_id').equals(student.id).toArray()).filter((x) => !x._deleted && x.source === 'presencial').length, [student.id]) ?? 0
+  const week = useLiveQuery(() => consultCurrentWeek(student), [student.id]) ?? []
+  const [pick, setPick] = useState<null | 'menu' | 'consult'>(null)
   return (
     <div className="card grid">
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <h2 style={{ margin: 0 }}>Atendimentos presenciais</h2>
-        <Link className="btn sm" to={`/presencial?aluno=${student.id}`}><Dumbbell size={15} strokeWidth={1.8} /> Iniciar atendimento</Link>
+        <button className={`btn sm ${pick ? 'primary' : ''}`} onClick={() => setPick(pick ? null : 'menu')}><Dumbbell size={15} strokeWidth={1.8} /> Iniciar atendimento</button>
       </div>
+      {pick === 'menu' && (
+        <div className="big-tiles">
+          <Link className="tile" to={`/presencial?aluno=${student.id}&livre=1`}>Treino presencial<small>montar na hora (A, B, C…)</small></Link>
+          <button className="tile" disabled={!week.length} onClick={() => setPick('consult')}>Treino da consultoria<small>{week.length ? `${week.length} treinos da semana de ${fmtBR(week[0].date).slice(0, 5)}` : 'nenhum treino colado'}</small></button>
+        </div>
+      )}
+      {pick === 'consult' && (
+        <div className="big-tiles">
+          {week.map((c) => (
+            <Link key={c.id} className="tile" to={`/presencial?aluno=${student.id}&consulta=${c.id}`}>{c.label}<small>{c.exercises.length} exercícios</small><small>{c.muscle_groups.map((g) => g.replace('Perna - ', '')).join(', ')}</small></Link>
+          ))}
+        </div>
+      )}
       {n > 0 ? <SessionList key={openSession ?? ''} student={student} initialOpen={openSession} inPerson="only" bare limit={10} /> : <div className="muted">Nenhum ainda.</div>}
     </div>
   )

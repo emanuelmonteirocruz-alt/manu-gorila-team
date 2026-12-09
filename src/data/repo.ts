@@ -478,6 +478,17 @@ async function loadWeights() {
   for (const s of all) { weightTried.add(s.id); setStudentWeight(s.id, await studentWeight(s)) }
 }
 
+/** Treinos do ciclo atual da consultoria (um por rótulo), para usar num atendimento presencial. */
+export async function consultCurrentWeek(student: Student): Promise<Session[]> {
+  if (student.modality !== 'online') return []
+  const all = (await studentSessions(student)).filter((x) => x.source !== 'presencial' && x.exercises.length)
+  if (!all.length) return []
+  const dow = await cycleDow(student)
+  const wk = weekStart(all[all.length - 1].date, dow)
+  const seen = new Set<string>()
+  return all.filter((x) => weekStart(x.date, dow) === wk).filter((x) => (seen.has(x.label) ? false : (seen.add(x.label), true)))
+}
+
 export async function studentWeight(student: Student): Promise<number | null> {
   if (student.weight_kg) return student.weight_kg
   const nu = (await latestNutrition(student.id))?.weight_kg
