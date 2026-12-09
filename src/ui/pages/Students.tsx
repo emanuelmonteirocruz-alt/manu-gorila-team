@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Bell, Check, Search, UserPlus, X } from 'lucide-react'
+import { Bell, Check, FileText, Search, UserPlus, X } from 'lucide-react'
+import { saveFile } from '../../artifact/claude'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { canMarkPaid, changeStatus, dueOverdue, PERIOD_LABEL } from '../../domain/plan'
 import type { Student } from '../../domain/types'
@@ -52,6 +53,10 @@ export default function Students() {
           <button key={k} className={`chip sm ${filter === k ? 'on' : ''}`} onClick={() => setFilter(k)}>{l}</button>
         ))}
         <button className={`chip sm ${filter === 'vencer' ? 'on' : ''}`} onClick={() => setFilter('vencer')}><Bell size={14} /> Troca de treino ({due.length})</button>
+        {filter === 'online' && <button className="chip sm" onClick={async () => {
+          const { contactListPdf } = await import('../../pdf/contactList')
+          await saveFile('alunos-consultoria.pdf', await contactListPdf(students.filter((s) => s.modality === 'online'), 'Alunos da consultoria'))
+        }}><FileText size={14} /> PDF nome e telefone</button>}
         {inactive.length > 0 && <button className={`chip sm ${showInactive ? 'on' : ''}`} onClick={() => setShowInactive((v) => !v)}>Inativos ({inactive.length})</button>}
       </div>
       {showInactive && (
