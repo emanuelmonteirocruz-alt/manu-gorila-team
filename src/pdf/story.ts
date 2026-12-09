@@ -20,6 +20,9 @@ export interface StoryData {
   kcal: number
   student: string // "Ana T."
   date: string // "04/12 · treino A"
+  /** cardio do mesmo dia (discreto na figurinha): minutos e kcal; 0 = sem cardio */
+  cardioMin?: number
+  cardioKcal?: number
 }
 
 /** "Ana Teixeira Souza" → "Ana S." */
@@ -159,6 +162,7 @@ export async function renderSticker(s: StoryData, brand: { logo: string | null }
     ? [['SÉRIES', s.sets], ['EXERCÍCIOS', s.exercises], ['REPETIÇÕES', s.reps], ['KCAL', s.kcal]]
     : [['EXERCÍCIOS', s.exercises], ['REPETIÇÕES', s.reps], ['KCAL', s.kcal]]
   const foot = `${s.student} · ${s.date} · ${STORY_HANDLE}`
+  const cardio = s.cardioMin ? `+ ${fmtNum(s.cardioMin)} min de cardio${s.cardioKcal ? ` · ${fmtNum(s.cardioKcal)} kcal` : ''}` : ''
   const logo = brand.logo ? await logoCutout(brand.logo) : null
   const LOGO_H = 72, BP = 16 // logo "MANU" num selo preto justo (o gorila aparece)
   const logoW = logo ? LOGO_H * logo.width / logo.height : 0
@@ -166,8 +170,8 @@ export async function renderSticker(s: StoryData, brand: { logo: string | null }
   const m = document.createElement('canvas').getContext('2d')!
   const tw = (t: string, f: string, gap = 0) => { m.font = f; return m.measureText(t).width + gap * t.length }
   const colW = stats.map(([k, v]) => Math.max(tw(k, F(19), 3), tw(fmtNum(v), F(54))) + 44)
-  const W = Math.ceil(PAD * 2 + Math.max(tw(big, F(124)), tw(s.focus, F(54)), colW.reduce((a, b) => a + b, 0) - 44, tw(foot, F(24, 500)), logo ? logoW + 2 * BP : 0))
-  const H = PAD * 2 + (logo ? LOGO_H + 2 * BP + 36 : 0) + 30 + 64 + 40 + 30 + 120 + 40 + 26 + 60 + 40 + 26
+  const W = Math.ceil(PAD * 2 + Math.max(tw(big, F(124)), tw(s.focus, F(54)), colW.reduce((a, b) => a + b, 0) - 44, tw(foot, F(24, 500)), tw(cardio, F(28, 600)), logo ? logoW + 2 * BP : 0))
+  const H = PAD * 2 + (logo ? LOGO_H + 2 * BP + 36 : 0) + 30 + 64 + 40 + 30 + 120 + 40 + 26 + 60 + 40 + 26 + (cardio ? 44 : 0)
   const cv = document.createElement('canvas'); cv.width = W; cv.height = H
   const c = cv.getContext('2d')!
   c.shadowColor = 'rgba(0,0,0,0.55)'; c.shadowBlur = 16; c.shadowOffsetY = 2
@@ -194,6 +198,8 @@ export async function renderSticker(s: StoryData, brand: { logo: string | null }
     c.font = F(54); c.fillText(fmtNum(v), x, y + 60)
     x += colW[i]
   })
+  // cardio do dia: uma linha discreta logo abaixo dos números
+  if (cardio) { y += 60 + 40 + 6; c.font = F(28, 600); c.fillText(cardio, PAD, y); y += 44 - 6 - 40 - 60 }
   y += 60 + 40 + 24; c.font = F(24, 500); c.fillText(foot, PAD, y)
   return new Promise((ok) => cv.toBlob((b) => ok(b!), 'image/png'))
 }
@@ -209,9 +215,11 @@ export function storyMoment(session: Session, bests: Record<string, number>, fir
 }
 
 /** Story pronto do treino (gera a imagem já ao abrir: o botão compartilha na hora). */
-export function makeStory(session: Session, lookup: ProfileLookup, pse: number | null, studentName: string, brand: { primary: string; accent: string; logo: string | null }): Promise<Blob> {
+export async function makeStory(session: Session, lookup: ProfileLookup, pse: number | null, studentName: string, brand: { primary: string; accent: string; logo: string | null }): Promise<Blob> {
   // figurinha transparente; para voltar ao story preenchido: renderStory(storyData(...), brand)
-  return renderSticker(storyData(session, lookup, studentName, pse), brand)
+  const { cardioSummary } = await import('../data/repo')
+  const cd = await cardioSummary(session.student_id, session.date, session.date).catch(() => null)
+  return renderSticker({ ...storyData(session, lookup, studentName, pse), cardioMin: cd?.minutes ?? 0, cardioKcal: cd?.kcal ?? 0 }, brand)
 }
 
 /** Envia o story (no celular abre o compartilhar: escolha o Instagram). No computador baixa o PNG. */
