@@ -1,7 +1,7 @@
 import { presencialNext } from '../../domain/presencialWeek'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { waLink, waNumber } from '../../domain/whatsapp'
-import { Play, UserRound, Check, ChevronLeft, Link2, PencilLine, Circle, CircleDot, Download, Droplet, Flame, Mic, Square, X, FileText, Image as ImageIcon, Smartphone } from 'lucide-react'
+import { Play, UserRound, Check, ChevronLeft, Link2, PencilLine, Circle, CircleDot, Download, Droplet, Flame, Mic, Square, X, FileText, Image as ImageIcon, Smartphone, Zap } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { db, nowISO, save, uid } from '../../data/db'
@@ -26,6 +26,7 @@ import { useSpeech } from '../../voice/useSpeech'
 import { ConfirmButton, SleepCheckin, useStudents, WeekContextEditor } from '../components/common'
 import { ExerciseNameInput } from '../components/ExerciseNameInput'
 import { CardioPanel } from '../components/CardioPanel'
+import { HybridPanel } from '../components/HybridPanel'
 import { InlineSetsEditor } from '../components/SessionEditor'
 import { topSetText } from '../format'
 import { detectMuscleGroups } from '../../engine/sessionGroups'
@@ -362,6 +363,7 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
     onChange(await save(db.sessions, { ...session, exercises, muscle_groups: detected.length ? detected : session.muscle_groups }))
   }
   const [manualOpen, setManualOpen] = useState(false)
+  const [hybridOpen, setHybridOpen] = useState(false)
   const [manual, setManual] = useState({ name: '', sets: '3', reps: '10', kg: '', perSide: false })
   const cache = useLiveQuery(() => db.exerciseCache.toArray(), []) ?? []
   // carga da última vez de cada exercício (qualquer treino anterior do aluno)
@@ -667,7 +669,11 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
           {changes.length > 0 && (
             <div className="chips">{changes.map((c, i) => <span key={i} className="tag ordinaria">{c.from} → {c.to}</span>)}</div>
           )}
-          <button className={`btn hand-btn wide ${manualOpen ? 'open' : ''}`} onClick={() => setManualOpen((v) => !v)}><PencilLine size={18} strokeWidth={1.9} /> {manualOpen ? 'Fechar' : 'Montar à mão'}</button>
+          <div className="row hand-row">
+            <button className={`btn hand-btn wide ${manualOpen ? 'open' : ''}`} onClick={() => setManualOpen((v) => !v)}><PencilLine size={18} strokeWidth={1.9} /> {manualOpen ? 'Fechar' : 'Montar à mão'}</button>
+            <button className={`btn hybrid-btn ${hybridOpen ? 'primary' : ''}`} onClick={() => setHybridOpen((v) => !v)}><Zap size={18} strokeWidth={1.9} /> Híbrido</button>
+          </div>
+          {hybridOpen && <HybridPanel student={student} date={session.date} onClose={() => setHybridOpen(false)} />}
           {sp.error && <div className="alert warn">{sp.error}</div>}
           {manualOpen && (
             <div className="manual-form">

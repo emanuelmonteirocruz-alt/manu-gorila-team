@@ -672,3 +672,7 @@ details.more-opts[open] > summary { margin-bottom: 8px; }
 @media (max-width: 600px) { .cache-t td:nth-child(3), .cache-t td:nth-child(5) { display: none; } }
 
 .pse-card .cancel-session { justify-self: start; }
+
+.hand-row { gap: 8px; flex-wrap: nowrap; }
+.hand-row .hand-btn { flex: 1; }
+.btn.hybrid-btn { height: 50px; padding: 0 18px; font-size: 16px; gap: 8px; white-space: nowrap; }

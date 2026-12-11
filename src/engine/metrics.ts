@@ -104,6 +104,11 @@ export function tonnage(ex: SessionExercise, bw?: number | null): number {
  */
 const WEIGHTS = new Map<string, number>()
 const DURATIONS = new Map<string, number>() // sessão → minutos reais (presencial)
+/** híbridos do dia (aluno|data → kcal e minutos): somam nas calorias do treino daquele dia */
+const HYBRID = new Map<string, { kcal: number; minutes: number }>()
+export function setDayHybrid(studentId: string, date: string, v: { kcal: number; minutes: number } | null) {
+  if (v && v.kcal > 0) HYBRID.set(`${studentId}|${date}`, v); else HYBRID.delete(`${studentId}|${date}`)
+}
 /** Registra o peso do aluno para o cálculo de calorias (chamado ao carregar os treinos dele). */
 export function setStudentWeight(studentId: string, kg: number | null | undefined) {
   if (kg && kg > 20) WEIGHTS.set(studentId, kg)
@@ -202,6 +207,7 @@ export function aggregateSessions(sessions: Session[], lookup: ProfileLookup, ra
   const a = emptyAggregate()
   const pses: number[] = []
   let repSum = 0, repN = 0
+  const hybridDone = new Set<string>()
   for (const s of sessions) {
     a.sessions++
     for (const ex of s.exercises) {
@@ -238,6 +244,14 @@ export function aggregateSessions(sessions: Session[], lookup: ProfileLookup, ra
     if (r) pses.push(r.pse)
     const k = sessionKcal(s, lookup, r?.pse ?? null)
     a.kcal += k.kcal
+    // híbridos do dia (uma vez por dia): com duração real, o tempo deles já está no treino → troca essa fatia pelo MET do híbrido
+    const hk = `${s.student_id}|${s.date}`
+    const hy = HYBRID.get(hk)
+    if (hy && !hybridDone.has(hk)) {
+      hybridDone.add(hk)
+      const share = k.real && k.minutes > 0 ? Math.min(1, hy.minutes / k.minutes) : 0
+      a.kcal += hy.kcal - k.kcal * share
+    }
     a.minutes = (a.minutes ?? 0) + k.minutes
     if (k.real) a.realMinutes = true
   }

@@ -192,7 +192,7 @@ export interface CardioEntry extends SyncMeta {
   id: string
   student_id: string
   date: string // YYYY-MM-DD
-  kind: 'esteira' | 'bicicleta' | 'escada' | 'eliptico'
+  kind: 'esteira' | 'bicicleta' | 'escada' | 'eliptico' | `hibrido:${string}` // híbrido: só calorias do treino
   minutes: number
   km?: number | null
   intensity?: 'leve' | 'moderada' | 'intensa' | null

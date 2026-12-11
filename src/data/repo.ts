@@ -6,7 +6,8 @@ import { nextMonthSameDay, paidUpdate } from '../domain/plan'
 import { PAYMENTS_START, paymentKey, type Payment } from '../domain/payments'
 import type { Anamnese, CardioEntry, NutritionEntry, ExerciseProfile, Session, SessionExercise, SleepQuality, Student, WeekContext } from '../domain/types'
 import { bestOf, type Best } from '../domain/insights'
-import { aggregateSessions, setSessionDuration, setStudentWeight, weightOf, addDays, toISODate, computeHourlyRate, weekStart, weekVerdict } from '../engine/metrics'
+import { isHybridKind } from '../engine/hybrid'
+import { aggregateSessions, setDayHybrid, setSessionDuration, setStudentWeight, weightOf, addDays, toISODate, computeHourlyRate, weekStart, weekVerdict } from '../engine/metrics'
 import { resolveProfiles } from '../engine/classifier'
 import type { ParsedExerciseLine } from '../engine/prescription'
 import type { ParsedWeek } from '../parser/whatsapp'
@@ -173,6 +174,7 @@ export async function studentSessions(student: Student, from?: string, to?: stri
   if (from) list = list.filter((s) => s.date >= from)
   if (to) list = list.filter((s) => s.date <= to)
   setStudentWeight(student.id, student.weight_kg ?? (await studentWeight(student)))
+  await loadHybrids(student.id)
   // duração real dos treinos presenciais (início → PSE salva) para as calorias
   const pres = list.filter((s) => s.source === 'presencial')
   if (pres.length) {
@@ -472,10 +474,21 @@ export async function saveAnamnese(studentId: string, answers: Record<string, st
 // ---------------- Cardio (acréscimo) ----------------
 /** Peso para o gasto calórico: o da ficha; sem ele, o da anamnese ("Peso atual"); sem nada, null. */
 /** Peso de todos os alunos (ficha, nutricionista ou anamnese) para tonelagem do peso do corpo e kcal em qualquer tela ou PDF. */
+/** Híbridos do aluno por dia → calorias do treino daquele dia. */
+export async function loadHybrids(studentId: string) {
+  const byDay = new Map<string, { kcal: number; minutes: number }>()
+  for (const c of (await db.cardio.where('student_id').equals(studentId).toArray()).filter((x) => !x._deleted && isHybridKind(x.kind))) {
+    const v = byDay.get(c.date) ?? { kcal: 0, minutes: 0 }
+    v.kcal += c.kcal ?? 0; v.minutes += c.minutes
+    byDay.set(c.date, v)
+  }
+  const dates = new Set((await db.cardio.where('student_id').equals(studentId).toArray()).map((c) => c.date))
+  for (const d of dates) setDayHybrid(studentId, d, byDay.get(d) ?? null)
+}
 const weightTried = new Set<string>()
 async function loadWeights() {
   const all = (await db.students.toArray()).filter((s) => !s._deleted && weightOf(s.id) == null && !weightTried.has(s.id))
-  for (const s of all) { weightTried.add(s.id); setStudentWeight(s.id, await studentWeight(s)) }
+  for (const s of all) { weightTried.add(s.id); setStudentWeight(s.id, await studentWeight(s)); await loadHybrids(s.id) }
 }
 
 /** Treinos do ciclo atual da consultoria (um por rótulo), para usar num atendimento presencial. */
@@ -510,8 +523,9 @@ export async function cardioOf(studentId: string, from?: string, to?: string): P
 }
 
 export interface CardioSummary { kcal: number; minutes: number; sessions: number; days: number }
+/** Só cardio (os híbridos ficam de fora: eles somam nas calorias do treino). */
 export async function cardioSummary(studentId: string, from: string, to: string): Promise<CardioSummary> {
-  const list = await cardioOf(studentId, from, to)
+  const list = (await cardioOf(studentId, from, to)).filter((c) => !isHybridKind(c.kind))
   return {
     kcal: Math.round(list.reduce((a, c) => a + (c.kcal ?? 0), 0)),
     minutes: Math.round(list.reduce((a, c) => a + c.minutes, 0)),

@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { db, save, softDelete } from '../../data/db'
 import { cardioOf, saveCardio, studentWeight } from '../../data/repo'
 import { CARDIO_KINDS, DEFAULT_WEIGHT, INTENSITY_LABEL, cardioKcal, cardioMet, type CardioIntensity, type CardioKind } from '../../engine/cardio'
+import { isHybridKind } from '../../engine/hybrid'
 import { addDays, fmtBR, fmtNum, toISODate, weekStart } from '../../engine/metrics'
 import type { Student } from '../../domain/types'
 
@@ -31,7 +32,7 @@ export function CardioPanel({ student: initial, date, compact }: { student: Stud
   const month = today.slice(0, 7)
   const wk = weekStart(today)
   // do início do mês (ou da semana, se ela começou no mês anterior) até o fim do mês
-  const list = useLiveQuery(() => cardioOf(student.id, [`${month}-01`, wk].sort()[0], addDays(today, 31)), [student.id, today]) ?? []
+  const list = (useLiveQuery(() => cardioOf(student.id, [`${month}-01`, wk].sort()[0], addDays(today, 31)), [student.id, today]) ?? []).filter((c) => !isHybridKind(c.kind))
   // por enquanto o cardio é diário (como os treinos); semana e mês aparecem nos gráficos e PDFs
   const dayList = list.filter((c) => c.date === today)
   const dayKcal = Math.round(dayList.reduce((a, c) => a + (c.kcal ?? 0), 0))
