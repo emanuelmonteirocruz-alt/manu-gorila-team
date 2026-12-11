@@ -242,11 +242,30 @@ async function pushSimple(sb: SupabaseClient, t: Simple): Promise<number> {
   const rows = (await table.where('_dirty').equals(1).toArray()) as Array<{ id: string; _deleted?: 0 | 1 }>
   if (!rows.length) return 0
   const { error } = await sb.from(REMOTE[t]).upsert(rows.map(toRemote), { onConflict: CONFLICT[t], defaultToNull: false })
-  if (error) throw error
+  if (error) {
+    // registro que mudou a chave natural mantendo o id (ex.: pagamento do mesmo vencimento marcado de novo em outro dia):
+    // o upsert pela chave natural bate no id. Envia um por um pelo id; se a chave natural já existir com outro id, essa cópia antiga sai.
+    if (!CONFLICT[t] || !/duplicate key|23505/i.test(`${error.message} ${error.code ?? ''}`)) throw error
+    for (const r of rows) await upsertById(sb, t, r as Record<string, unknown> & { id: string })
+  }
   const gone = rows.filter((r) => r._deleted).map((r) => r.id)
   if (gone.length) await table.bulkDelete(gone)
   await Promise.all(rows.filter((r) => !r._deleted).map((r) => table.update(r.id, { _dirty: 0 } as never)))
   return rows.length
+}
+
+async function upsertById(sb: SupabaseClient, t: Simple, r: Record<string, unknown> & { id: string }) {
+  const row = toRemote(r as never) as Record<string, unknown>
+  let { error } = await sb.from(REMOTE[t]).upsert(row, { onConflict: 'id', defaultToNull: false })
+  if (!error) return
+  if (!/duplicate key|23505/i.test(`${error.message} ${error.code ?? ''}`)) throw error
+  // mesma chave natural com outro id no servidor: a versão deste aparelho vale
+  let del = sb.from(REMOTE[t]).delete().neq('id', r.id)
+  for (const c of CONFLICT[t]!.split(',')) del = del.eq(c, row[c] as string)
+  ;({ error } = await del)
+  if (error) throw error
+  ;({ error } = await sb.from(REMOTE[t]).upsert(row, { onConflict: 'id', defaultToNull: false }))
+  if (error) throw error
 }
 
 async function pushSessions(sb: SupabaseClient): Promise<number> {

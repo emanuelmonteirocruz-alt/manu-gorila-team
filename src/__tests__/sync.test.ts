@@ -37,6 +37,7 @@ function table(name: string) {
     select(s = '*') { select = s; return q },
     gt(c: string, v: string) { filters.push((r) => String(r[c]) > v); return q },
     eq(c: string, v: unknown) { filters.push((r) => r[c] === v); return q },
+    neq(c: string, v: unknown) { filters.push((r) => r[c] !== v); return q },
     in(c: string, v: unknown[]) { filters.push((r) => v.includes(r[c])); return q },
     order() { return q },
     range(a: number, b: number) { range = [a, b]; return q },
@@ -46,6 +47,8 @@ function table(name: string) {
       const k = opts?.onConflict ?? KEYS[name] ?? 'id'
       for (const r of Array.isArray(input) ? input : [input]) {
         const i = rows.findIndex((x) => keyOf(x, k) === keyOf(r, k))
+        // chave primária (id) também é única, como no Postgres
+        if (r.id != null && rows.some((x, j) => j !== i && x.id === r.id)) return Promise.resolve({ data: null, error: { message: `duplicate key value violates unique constraint "${name}_pkey"`, code: '23505' } })
         if (i >= 0 && opts?.ignoreDuplicates) continue
         const row = { ...structuredClone(r), synced_at: serverNow() } // trigger touch_synced_at
         if (i >= 0) rows[i] = { ...rows[i], ...row }
@@ -193,6 +196,20 @@ describe('sincronização entre aparelhos', () => {
     const [c] = await db.cardio.toArray()
     expect(c.kcal).toBe(210)
     expect(c.student_id).toBe(st.id)
+  })
+
+  it('pagamento marcado de novo (mesmo id, outra chave) não trava a sincronização', async () => {
+    const st = await save(db.students, { id: uid(), trainer_id: USER.id, full_name: 'Aluno Teste', modality: 'online', payment_status: 'em_dia', archived: false, hourly_rate_manual: false, created_at: '', updated_at: '' } as never)
+    const id = uid()
+    await save(db.followups, { id, student_id: (st as { id: string }).id, key: 'pago:2026-12-05|2026-12-05|100', created_at: '', updated_at: '', _deleted: 0 } as never)
+    expect((await syncNow()).state).toBe('ok')
+    await save(db.followups, { id, student_id: (st as { id: string }).id, key: 'pago:2026-12-05|2026-12-07|120', created_at: '', updated_at: '', _deleted: 0 } as never)
+    const r = await syncNow()
+    expect(r.error).toBeUndefined()
+    expect(r.state).toBe('ok')
+    const mine = server.followups.filter((x) => x.id === id)
+    expect(mine).toHaveLength(1)
+    expect(mine[0].key).toBe('pago:2026-12-05|2026-12-07|120')
   })
 
   it('exclusão num aparelho apaga nos outros', async () => {
