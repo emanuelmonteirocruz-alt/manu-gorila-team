@@ -10,7 +10,7 @@ import { consultCurrentWeek, deleteSession, getCheckin, getWeekContext, lastLoad
 import { resolveProfiles } from '../../engine/classifier'
 import { DIET_LABEL, MICRO_LABEL, MUSCLE_GROUPS, type Microcycle, type Session, type SessionExercise, type Student } from '../../domain/types'
 import {
-  addDays, aggregateSessions, setSessionDuration, setStudentWeight, weightOf, classifySessionLevel, divergenceAlert, fmtBR, fmtNum, LEVEL_LABEL, toISODate, weekStart,
+  addDays, aggregateSessions, setSessionDuration, setStudentWeight, weightOf, tonnage, classifySessionLevel, divergenceAlert, fmtBR, fmtNum, LEVEL_LABEL, toISODate, weekStart,
   type DivergenceAlert, type SessionLevel,
 } from '../../engine/metrics'
 import { isHeavy } from '../../engine/prescription'
@@ -402,6 +402,22 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
     valid: session.exercises.reduce((a, e) => a + e.valid_sets, 0),
     heavy: session.exercises.reduce((a, e) => a + e.heavy_sets, 0),
   }), [session])
+  // contador de kg ao vivo: exercícios salvos + cards ainda em edição (séries de trabalho com carga)
+  const liveKg = useMemo(() => {
+    const bw = weightOf(student.id)
+    const saved = session.exercises.reduce((a, e) => a + tonnage(e, bw), 0)
+    const draft = drafts.reduce((a, d) => {
+      const work = d.series.filter((x) => !x.warmup)
+      if (!work.length) return a
+      const ex: SessionExercise = {
+        id: d.key, position: 0, exercise_key: normalizeKey(d.name), display_name: d.name, valid_sets: work.length, warmup_sets: 0, heavy_sets: 0,
+        reps: work.map((x) => ({ min: x.repsMin ?? 0, max: x.repsMax ?? x.repsMin ?? 0 })), loads: work.map((x) => x.kg ?? null), per_side: d.perSide, drop_set: false,
+      }
+      return a + tonnage(ex, bw)
+    }, 0)
+    return Math.round(saved + draft)
+  }, [session, drafts, student.id])
+  const prevKg = useMemo(() => (previous ? Math.round(previous.exercises.reduce((a, e) => a + tonnage(e, weightOf(student.id)), 0)) : 0), [previous, student.id])
 
   /**
    * Uma caixa só para ditar OU digitar: corrige o texto (vocabulário de musculação) e ADICIONA os cards
@@ -609,6 +625,10 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
       <div className="left grid" style={{ alignContent: 'start' }}>
         <div className="row" style={{ justifyContent: 'space-between' }}>
           <div><h1>{student.full_name.split(' ')[0]} · {session.label}</h1><div className="muted">{session.exercises.length ? `${session.muscle_groups.map((g) => g.replace('Perna - ', '')).join(', ')} · ` : ''}{totals.valid} válidas · {totals.heavy} pesadas</div>
+            <div className="kg-live" aria-live="polite">
+              <b>{fmtNum(liveKg)} kg</b><span className="muted"> levantados</span>
+              {prevKg > 0 && <span className={`kg-prev ${liveKg >= prevKg ? 'up' : ''}`}>{liveKg >= prevKg ? `▲ ${fmtNum(liveKg - prevKg)} kg acima do ${previous!.label} anterior` : `${fmtNum(prevKg - liveKg)} kg para o ${previous!.label} anterior (${fmtNum(prevKg)} kg)`}</span>}
+            </div>
             <label className="weight-today muted">Peso hoje
               <input inputMode="decimal" defaultValue={student.weight_kg ?? ''} placeholder={weightOf(student.id) ? kgFmt(weightOf(student.id)!) : '—'} onBlur={async (e) => {
                 const kg = Number(e.target.value.replace(',', '.'))

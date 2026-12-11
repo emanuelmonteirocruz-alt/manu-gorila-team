@@ -676,3 +676,7 @@ details.more-opts[open] > summary { margin-bottom: 8px; }
 .hand-row { gap: 8px; flex-wrap: nowrap; }
 .hand-row .hand-btn { flex: 1; }
 .btn.hybrid-btn { height: 50px; padding: 0 18px; font-size: 16px; gap: 8px; white-space: nowrap; }
+.kg-live { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin-top: 6px; }
+.kg-live b { font-size: 22px; color: var(--accent); font-variant-numeric: tabular-nums; }
+.kg-live .kg-prev { flex-basis: 100%; font-size: 12px; font-weight: 600; color: var(--sub); }
+.kg-live .kg-prev.up { color: var(--ok); }
