@@ -53,7 +53,7 @@ export default function App() {
   // data de troca da consultoria sempre igual ao último treino colado (vale para o Painel, avisos e cartões)
   const sessStamp = useLiveQuery(async () => `${await db.sessions.count()}:${(await db.students.toArray()).map((x) => x.plan_period ?? '').join('')}:${(await db.sessions.orderBy('date').last())?.date ?? ''}`, [])
   useEffect(() => { void import('./data/repo').then((m) => m.syncChangeDates()) }, [sessStamp])
-  const changeCount = useLiveQuery(async () => (await db.students.toArray()).filter((s) => !s._deleted && !s.archived && changeStatus(s)).length, []) ?? 0
+  const changeCount = useLiveQuery(async () => { const prime = await (await import('./data/repo')).primeIds(); return (await db.students.toArray()).filter((s) => !s._deleted && !s.archived && !prime.has(s.id) && changeStatus(s)).length }, []) ?? 0
   // paleta da marca (Petróleo, Grafite ou Azul ardósia; tons claros e escuros no CSS). Cor personalizada: só o destaque.
   useEffect(() => {
     if (!brand) return

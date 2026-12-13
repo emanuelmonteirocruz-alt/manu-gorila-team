@@ -8,7 +8,7 @@ import { newStudent, registerPayment } from '../../data/repo'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, save } from '../../data/db'
 import { titleCase } from '../format'
-import { ChangeBadge, StudentForm, useStudents } from '../components/common'
+import { ChangeBadge, StudentForm, usePrimeIds, useStudents } from '../components/common'
 
 /** "Pagou" aparece a partir de 7 dias antes do vencimento (ou se pendente/atrasado) — quem já pagou o mês não tem o botão. */
 const showPaid = (s: Student) => canMarkPaid(s)
@@ -20,6 +20,8 @@ function PaidChip({ s }: { s: Student }) {
 
 export default function Students() {
   const students = useStudents()
+  const prime = usePrimeIds()
+  const changeOf = (s: (typeof students)[number]) => (prime.has(s.id) ? null : changeStatus(s))
   const [params0] = useSearchParams()
   const [creating, setCreating] = useState(!!params0.get('novo'))
   const [params, setParams] = useSearchParams()
@@ -27,11 +29,11 @@ export default function Students() {
   const [filter, setFilterS] = useState<'todos' | 'online' | 'presencial' | 'vencer'>((params.get('filtro') as 'vencer') ?? 'todos')
   const setFilter = (f: 'todos' | 'online' | 'presencial' | 'vencer') => { setFilterS(f); setParams((p) => { const n = new URLSearchParams(p); if (f === 'todos') n.delete('filtro'); else n.set('filtro', f); n.delete('novo'); return n }, { replace: true }) }
   const inactive = useLiveQuery(async () => (await db.students.toArray()).filter((s) => !s._deleted && s.archived).sort((a, b) => a.full_name.localeCompare(b.full_name)), []) ?? []
-  const due = students.filter((s) => changeStatus(s))
+  const due = students.filter((s) => changeOf(s))
   const [q, setQ] = useState('')
   const norm = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
   const qn = norm(q.trim()), qd = q.replace(/\D/g, '')
-  const shown = students.filter((s) => (filter === 'todos' || (filter === 'vencer' ? changeStatus(s) : s.modality === filter))
+  const shown = students.filter((s) => (filter === 'todos' || (filter === 'vencer' ? changeOf(s) : s.modality === filter))
     && (!qn || norm(s.full_name).includes(qn) || (qd.length >= 3 && (s.phone ?? '').replace(/\D/g, '').includes(qd))))
   const nav = useNavigate()
   const [showInactive, setShowInactive] = useState(false)

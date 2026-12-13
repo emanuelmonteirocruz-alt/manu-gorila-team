@@ -557,6 +557,19 @@ export async function saveNutrition(entry: Omit<NutritionEntry, 'id' | 'created_
   return saved
 }
 
+/** Alunos da consultoria que recebem o treino pelo Prime Coaching: sem avisos de troca, "para enviar" nem check-in aqui. */
+export const PRIME_KEY = 'prime:on'
+export async function primeIds(): Promise<Set<string>> {
+  return new Set((await db.followups.toArray()).filter((f) => !f._deleted && f.key === PRIME_KEY).map((f) => f.student_id))
+}
+export async function setPrime(studentIds: string[], on: boolean) {
+  for (const id of studentIds) {
+    const has = await db.followups.where('[student_id+key]').equals([id, PRIME_KEY]).first()
+    if (on && (!has || has._deleted)) await save(db.followups, { id: has?.id ?? uid(), student_id: id, key: PRIME_KEY, created_at: nowISO(), updated_at: nowISO(), _deleted: 0 })
+    else if (!on && has && !has._deleted) await softDelete(db.followups, has.id)
+  }
+}
+
 /**
  * Data de troca da consultoria = fim do período do ÚLTIMO treino colado (semanal: domingo da semana colada;
  * quinzenal/mensal: o fim das 2/4 semanas). Mantém a ficha igual ao "Colar semana de dd/mm" do cartão:

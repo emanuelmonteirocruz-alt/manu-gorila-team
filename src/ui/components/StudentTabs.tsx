@@ -15,7 +15,7 @@ import type { Student } from '../../domain/types'
 import { addDays, fmtBR, fmtNum, toISODate } from '../../engine/metrics'
 import { SessionList } from './SessionList'
 import { db, save } from '../../data/db'
-import { ConfirmButton } from './common'
+import { ConfirmButton, usePrimeIds } from './common'
 import { SendByTraining } from './NextCycle'
 import { CopyWeek } from './CopyWeek'
 
@@ -35,7 +35,7 @@ export function ConsultSummary({ student, bare = false }: { student: Student; go
   const triage = useMemo(() => (anam && Object.values(anam.answers ?? {}).some((v) => v?.trim()) ? buildTriage(parseTemplate(tplText), anam.answers) : null), [anam, tplText])
   // anamnese respondida = respostas além das observações do treinador
   const answered = !!anam && Object.entries(anam.answers ?? {}).some(([k, v]) => k !== TRAINER_NOTES_KEY && v?.trim())
-  const st = changeStatus(student)
+  const st = usePrimeIds().has(student.id) ? null : changeStatus(student)
   const level = levelFor(student.training_level, triage?.experiencia)
   const emph = student.emphasis?.length ? student.emphasis : triage?.enfases ?? []
   const attention = triage ? [

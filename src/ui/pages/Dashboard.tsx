@@ -4,7 +4,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { addDays, fmtBR, fmtNum, toISODate } from '../../engine/metrics'
 import { db } from '../../data/db'
 import { lastLoads } from '../../data/repo'
-import { useStudents } from '../components/common'
+import { usePrimeIds, useStudents } from '../components/common'
 import { changeStatus, dueOverdue } from '../../domain/plan'
 import { titleCase } from '../format'
 import { MissingStudents, WeeklyFeedback } from '../components/FollowUps'
@@ -109,13 +109,14 @@ function TodaySummary({ students }: { students: Student[] }) {
  */
 export default function Dashboard() {
   const students = useStudents()
+  const prime = usePrimeIds()
   const now = new Date()
   const h = now.getHours()
   const hello = h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'
   const dateTxt = now.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' })
   const day = now.getDate()
 
-  const changes = students.flatMap((s) => { const st = changeStatus(s); return st ? [{ s, st }] : [] }).sort((a, b) => a.st.days - b.st.days)
+  const changes = students.flatMap((s) => { const st = prime.has(s.id) ? null : changeStatus(s); return st ? [{ s, st }] : [] }).sort((a, b) => a.st.days - b.st.days)
   const late = students.filter((s) => s.payment_status === 'atrasado')
   const overdue = students.filter((s) => dueOverdue(s))
   // vence em até 3 dias: pela DATA de vencimento (dia + mês); só sem data cai no dia do mês
@@ -146,7 +147,7 @@ export default function Dashboard() {
         {changes.length > 0 && <div className="alert-line warn"><Bell size={15} strokeWidth={1.8} /><span><b>Troca de treino</b> · {changes.map(({ s, st }, i) => <span key={s.id}>{i ? ' · ' : ''}<Link to={`/consultoria?aluno=${s.id}`}>{titleCase(s.full_name)}</Link> ({st.label})</span>)}</span></div>}
       </div>)}
 
-      <WeeklyFeedback students={students} />
+      <WeeklyFeedback students={students.filter((s) => !prime.has(s.id))} />
       <MissingStudents students={students} />
       <TodaySummary students={students} />
       <RecentProgress students={students} />

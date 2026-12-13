@@ -32,6 +32,11 @@ export function useStudents(modality?: Modality) {
   }, [modality]) ?? []
 }
 
+/** Alunos com treino pelo Prime Coaching (sem avisos de troca/envio). */
+export function usePrimeIds(): Set<string> {
+  return useLiveQuery(async () => new Set((await db.followups.toArray()).filter((f) => !f._deleted && f.key === 'prime:on').map((f) => f.student_id)), []) ?? new Set<string>()
+}
+
 export function StudentSelect({ value, onChange, modality, placeholder = 'Selecione…' }: { value?: string; onChange: (id: string) => void; modality?: Modality; placeholder?: string }) {
   const list = useStudents(modality)
   return (
@@ -344,7 +349,8 @@ export function PayBadge({ student }: { student: Pick<Student, 'payment_status'>
 }
 
 export function ChangeBadge({ student }: { student: Student }) {
-  const st = changeStatus(student)
+  const prime = usePrimeIds()
+  const st = prime.has(student.id) ? null : changeStatus(student)
   if (!st) return null
   return <span className={`tag ${st.level === 'proximo' ? 'warn' : 'danger'}`} title="Troca de treino"><Bell size={11} /> {st.label}</span>
 }

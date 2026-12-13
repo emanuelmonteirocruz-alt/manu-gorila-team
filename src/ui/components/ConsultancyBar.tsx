@@ -1,6 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Bell, Check, ChevronRight, MessageSquare } from 'lucide-react'
 import { Link } from 'react-router-dom'
+import { usePrimeIds } from './common'
 import { db } from '../../data/db'
 import { saveStudent, setManualChange, setStudentCycle } from '../../data/repo'
 import { PERIOD_LABEL, PERIOD_WEEKS, changeStatus, currentPasteWeek, nextWeekToPaste, recentWeeks, suggestNextChange, type PlanPeriod } from '../../domain/plan'
@@ -75,7 +76,7 @@ const addWeeks = (wk: string, n: number) => {
  * e o atalho principal "Colar semana de dd/mm" (abre o colar já com o aluno e a semana).
  */
 export function ConsultancyBar({ student, showPaste = true, hideName = false, bare = false }: { student: Student; showPaste?: boolean; hideName?: boolean; bare?: boolean }) {
-  const st = changeStatus(student)
+  const st = usePrimeIds().has(student.id) ? null : changeStatus(student)
   const pastedAll = usePastedWeeks()
   const pasted = pastedAll[student.id]
   const { next, span } = consultState(student, pasted)

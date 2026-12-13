@@ -3,7 +3,8 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { changeStatus, PERIOD_LABEL } from '../../domain/plan'
 import { fmtBR } from '../../engine/metrics'
-import { ChangeBadge, PayBadge, useStudents } from '../components/common'
+import { ChangeBadge, ConfirmButton, PayBadge, usePrimeIds, useStudents } from '../components/common'
+import { setPrime } from '../../data/repo'
 import { cycleLabel } from '../../domain/cycle'
 import { consultState, usePastedWeeks, WeekStrip } from '../components/ConsultancyBar'
 
@@ -13,8 +14,9 @@ const PAY: Record<string, string> = { em_dia: 'Em dia', pendente: 'Pendente', at
 export default function Consultancy() {
   const students = useStudents('online')
   const pasted = usePastedWeeks()
+  const prime = usePrimeIds()
   const [onlyDue, setOnlyDue] = useState(false)
-  const rows = students.map((s) => ({ s, st: changeStatus(s), c: consultState(s, pasted[s.id]) }))
+  const rows = students.map((s) => ({ s, st: prime.has(s.id) ? null : changeStatus(s), c: { ...consultState(s, pasted[s.id]), ...(prime.has(s.id) ? { covered: true, endOfCycle: false } : {}) } }))
   // mais urgentes primeiro: troca atrasada/hoje/próxima, depois quem está sem o treino da semana atual
   const rank = (r: (typeof rows)[number]) => r.st?.days ?? (r.c.covered ? 99 : 50)
   const sorted = rows.sort((a, b) => rank(a) - rank(b) || a.s.full_name.localeCompare(b.s.full_name))
@@ -29,6 +31,7 @@ export default function Consultancy() {
         <div><h1>Consultoria Online</h1><div className="muted">{students.length} {students.length === 1 ? 'aluno' : 'alunos'} · {pending.length ? `${pending.length} para enviar` : 'todos em dia'}</div></div>
         <div className="row">
           <button className={`chip sm ${onlyDue ? 'on' : ''}`} onClick={() => setOnlyDue((v) => !v)}><Bell size={14} /> Para enviar ({pending.length})</button>
+          {students.some((s) => !prime.has(s.id)) && <ConfirmButton className="btn" label="Treino pelo Prime: dar baixa em todos" confirmLabel={`Toque de novo: ${students.filter((s) => !prime.has(s.id)).length} alunos sem avisos de troca, envio e check-in`} onConfirm={() => setPrime(students.map((s) => s.id), true)} />}
           <Link className="btn" to="/consultoria"><MessageSquare size={15} strokeWidth={1.8} /> Colar WhatsApp</Link>
           <Link className="btn" to="/cargas-aluno"><ClipboardList size={15} strokeWidth={1.8} /> Cargas do aluno</Link>
         </div>
@@ -43,7 +46,7 @@ export default function Consultancy() {
           <div key={s.id} className={`card grid consult-tile ${st ? `alert-${st.level}` : ''}`}>
             <div className="row" style={{ justifyContent: 'space-between' }}>
               <span className="row" style={{ gap: 6 }}><Link to={`/alunos/${s.id}`} className="tile-name">{s.full_name}</Link><PayBadge student={s} /></span>
-              {st ? <ChangeBadge student={s} /> : <span className={`tag ${c.covered ? 'regenerativa' : 'warn'}`}>{c.covered ? 'semana enviada' : c.endOfCycle ? `enviar semana de ${fmtBR(c.next).slice(0, 5)}` : 'sem treino desta semana'}</span>}
+              {prime.has(s.id) ? <button className="tag regenerativa" title="Treino pelo Prime. Toque para voltar a avisar aqui" onClick={() => setPrime([s.id], false)}>Prime</button> : st ? <ChangeBadge student={s} /> : <span className={`tag ${c.covered ? 'regenerativa' : 'warn'}`}>{c.covered ? 'semana enviada' : c.endOfCycle ? `enviar semana de ${fmtBR(c.next).slice(0, 5)}` : 'sem treino desta semana'}</span>}
             </div>
             <div className="consult-blocks">
               <div className="consult-block">
