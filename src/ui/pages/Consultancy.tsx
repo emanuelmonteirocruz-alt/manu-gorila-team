@@ -1,4 +1,4 @@
-import { Bell, ChartLine, ClipboardList, MessageSquare, Search, Sparkles, UserRound, X } from 'lucide-react'
+import { Bell, Check, ChartLine, ClipboardList, MessageSquare, Search, Sparkles, UserRound, X } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { changeStatus, PERIOD_LABEL } from '../../domain/plan'
@@ -68,6 +68,7 @@ export default function Consultancy() {
               <Link className="btn sm" to={`/relatorios?aluno=${s.id}&tpl=W`} title="Semana anterior × semana nova"><ChartLine size={15} strokeWidth={1.8} /> Comparar</Link>
               <Link className="btn sm" to={`/alunos/${s.id}?aba=copiloto`}><Sparkles size={15} strokeWidth={1.8} /> Próximo ciclo</Link>
               <Link className="btn sm" to={`/alunos/${s.id}?aba=resumo#ficha`}><UserRound size={15} strokeWidth={1.8} /> Ficha</Link>
+              <button className={`btn sm ${prime.has(s.id) ? 'primary' : ''}`} title={prime.has(s.id) ? 'Treino pelo Prime: toque para voltar a avisar aqui' : 'Treino enviado pelo Prime: tira os avisos deste aluno'} onClick={() => setPrime([s.id], !prime.has(s.id))}><Check size={15} strokeWidth={1.8} /> Prime</button>
             </div>
           </div>
         ))}
