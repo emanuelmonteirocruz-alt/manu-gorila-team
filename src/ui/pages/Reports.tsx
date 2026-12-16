@@ -123,11 +123,15 @@ export default function Reports() {
         to = toISODate(new Date(y, m - 1, s.due_day))
         from = toISODate(new Date(y, m - 2, s.due_day + 1))
       }
-      const pts = await weekPoints(s, weeksBetween(from, to, await cycleDow(s)), execOf(`m${month}`))
+      const dow = await cycleDow(s)
+      const pts = await weekPoints(s, weeksBetween(from, to, dow), execOf(`m${month}`))
+      // presencial: semana do 1º treino do aluno (aluno novo → "Primeiras N semanas" e a 1ª como Adaptação)
+      const firstDate = s.modality === 'online' ? null : (await db.sessions.where('student_id').equals(s.id).toArray()).filter((x) => !x._deleted).map((x) => x.date).sort()[0]
+      const firstWeek = firstDate ? weekStart(firstDate, dow) : undefined
       const lifts = await keyLifts(s, from, to)
       const label = new Date(y, m - 1, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })
       const cardio = await cardioSummary(s.id, from, to)
-      make = () => templateC(`${label} · ${fmtBR(from)} a ${fmtBR(to)}`, lifts, pts.filter((p) => p.agg.sessions > 0), { ...o, cardio })
+      make = () => templateC(`${label} · ${fmtBR(from)} a ${fmtBR(to)}`, lifts, pts.filter((p) => p.agg.sessions > 0), { ...o, cardio, firstWeek })
       name = `resumo-mensal-${first}-${month}.pdf`
     }
     setDoc({ d: make(), name, draw: make })

@@ -33,6 +33,8 @@ export interface ReportOptions {
   challenge?: { baseSession: number; baseWeek: string; byLabel?: Record<string, number>; byFocus?: { share: Record<string, number>; points: number }[] }
   /** primeira semana do aluno novo: cartão "Adaptação inicial" (o 1º treino não é o mais pesado de propósito) */
   adaptation?: boolean
+  /** Resumo: semana (início) do 1º treino do aluno — essa semana aparece como "Adaptação" e o título vira "Primeiras N semanas" */
+  firstWeek?: string
   /** fase (microciclo) da semana do treino, para o selo "Fase atual" */
   phase?: Microcycle | null
   /** cardio do período (dia, semana ou mês do relatório): entra no quadro de calorias */
@@ -224,9 +226,11 @@ function heroCard(d: jsPDF, y: number, o: ReportOptions, a: Aggregate, prev: Agg
       text(d, String(multi ? perSession(a) : groupsCount(a)), cx, y + 48, { size: 28, bold: true, c: C.heavy, align: 'center' })
       text(d, multi ? 'média' : 'trabalhados', cx, y + 60, { size: 7, c: C.sub, align: 'center' })
     }
-    text(d, multi ? 'SÉRIES POR TREINO' : 'SÉRIES POR GRUPO', rx, y + 16, { size: 6.5, bold: true, c: C.sub, align: 'right' })
-    text(d, String(multi ? perSession(a) : groupsCount(a) ? Math.round(a.validSets / groupsCount(a)) : 0), rx, y + 46, { size: 24, bold: true, c: C.ink, align: 'right' })
-    text(d, 'em média', rx, y + 58, { size: 7, c: C.sub, align: 'right' })
+    // sem nível, o meio já mostra "séries por treino": a direita mostra quantos treinos (sem repetir o número)
+    const dup = lv == null && multi
+    text(d, dup ? 'TREINOS' : multi ? 'SÉRIES POR TREINO' : 'SÉRIES POR GRUPO', rx, y + 16, { size: 6.5, bold: true, c: C.sub, align: 'right' })
+    text(d, String(dup ? a.sessions : multi ? perSession(a) : groupsCount(a) ? Math.round(a.validSets / groupsCount(a)) : 0), rx, y + 46, { size: 24, bold: true, c: C.ink, align: 'right' })
+    text(d, dup ? 'no período' : 'em média', rx, y + 58, { size: 7, c: C.sub, align: 'right' })
   } else {
     effortRing(d, PAGE.m + 178, y + 38, 22, a, pse)
     text(d, 'QUILOS LEVANTADOS', rx, y + 16, { size: 6.5, bold: true, c: C.sub, align: 'right' })
@@ -752,7 +756,10 @@ function liftLine(d: jsPDF, y: number, name: string, perSide: boolean, pts: [str
 
 export function templateC(month: string, lifts: KeyLift[], weeks: WeekPoint[], o: ReportOptions): jsPDF {
   const d = start(o)
-  header(d, 'Resumo do Mês', month, nm(o))
+  // aluno novo: o período começa na semana do 1º treino → "Primeiras 4 semanas" (não é o mês do calendário)
+  const isFirst = !!o.firstWeek && !!weeks.length && weeks[0].week <= o.firstWeek && weeks.some((w) => w.week === o.firstWeek)
+  const adaptIdx = isFirst ? weeks.findIndex((w) => w.week === o.firstWeek) : -1
+  header(d, isFirst ? `Primeiras ${weeks.length - adaptIdx} semanas` : 'Resumo do Mês', month, nm(o))
   if (!weeks.length) return d
   // total do mês para o destaque e o foco muscular
   const monthAgg = weeks.reduce<Aggregate>((acc, w) => {
@@ -773,7 +780,7 @@ export function templateC(month: string, lifts: KeyLift[], weeks: WeekPoint[], o
   const wp = weeks.map((w) => w.agg.avgPse).filter((x): x is number => x != null)
   monthAgg.avgPse = wp.length ? wp.reduce((x, y) => x + y, 0) / wp.length : null
 
-  let y = heroCard(d, 92, o, monthAgg, undefined, `${monthAgg.sessions} treinos no mês`)
+  let y = heroCard(d, 92, o, monthAgg, undefined, isFirst ? `${monthAgg.sessions} treinos em ${weeks.length - adaptIdx} semanas` : `${monthAgg.sessions} treinos no mês`)
   const ach = achievementsOf(weeks, o)
   const prs = lifts.filter((l) => l.points.length > 1 && l.points[l.points.length - 1].kg > l.points[0].kg).length
   if (prs) ach.unshift(`${prs} ${prs === 1 ? 'carga evoluiu' : 'cargas evoluíram'}`)
@@ -812,8 +819,24 @@ export function templateC(month: string, lifts: KeyLift[], weeks: WeekPoint[], o
     }
   }
 
+  // PRESENCIAL, aluno novo: 1ª semana × última semana, lado a lado (a evolução do começo até agora)
+  const fl = adaptIdx >= 0 ? [weeks[adaptIdx], weeks[weeks.length - 1]] : null
+  if (!isOnline(o) && fl && weeks.length - adaptIdx >= 2) y = firstLast(d, y, fl[0].agg, fl[1].agg, weeks.length - adaptIdx)
+
+  // sono/dieta/ciclo só entram quando há registro (cartão com "—" não diz nada)
+  const sleep = weeks.reduce((a, w) => ({ bem: a.bem + w.sleep.bem, mal: a.mal + w.sleep.mal, irregular: a.irregular + w.sleep.irregular }), { bem: 0, mal: 0, irregular: 0 })
+  const totalSleep = sleep.bem + sleep.mal + sleep.irregular
+  const diet = weeks[weeks.length - 1]?.ctx?.diet
+  const menstrualWeeks = weeks.filter((w) => w.ctx?.menstrual).length
+  const ctxItems: [string, string][] = []
+  if (!isOnline(o)) {
+    if (totalSleep) ctxItems.push(['Sono', `${Math.round((sleep.bem / totalSleep) * 100)}% bom`])
+    if (diet) ctxItems.push(['Dieta', DIET_LABEL[diet]])
+    if (menstrualWeeks) ctxItems.push(['Ciclo', `${menstrualWeeks} sem.`])
+  }
+
   // quantos exercícios cabem sem apertar as semanas, o sono/dieta e as calorias embaixo
-  const roomFor = Math.floor((BOTTOM - y - 20 - weeks.length * 20 - (isOnline(o) ? 0 : 58) - 70) / 64)
+  const roomFor = Math.floor((BOTTOM - y - 20 - weeks.length * 20 - (ctxItems.length ? 58 : 0) - 70) / 64)
   const liftsShown = isOnline(o) ? [] : lifts.slice(0, Math.max(1, Math.min(o.showEmphasis ? 2 : 3, roomFor)))
   if (liftsShown.length) {
     sectionTitle(d, 'Evolução de carga', y + 6)
@@ -828,12 +851,13 @@ export function templateC(month: string, lifts: KeyLift[], weeks: WeekPoint[], o
   }
 
   const focusH = o.showEmphasis ? 54 + Math.min(5, Object.keys(monthAgg.byGroup).length) * 17 + 10 : 0
-  const rowH = fitRowH(BOTTOM - 58 - (isOnline(o) ? 0 : 50) - y - 14 - focusH - 8, weeks.length, 30)
+  const rowH = fitRowH(BOTTOM - 58 - (ctxItems.length ? 50 : 0) - y - 14 - focusH - 8, weeks.length, 30)
   y = hRows(d, y + 4, weeks.map((w, i) => ({
     label: fmtBR(w.firstDate ?? w.week),
-    tag: `${PHASE_NAME[w.verdict.final]}${w.agg.avgPse != null ? ` · PSE ${w.agg.avgPse.toFixed(1)}` : ''}`,
-    tagColor: C.zoneInk[w.verdict.final],
-    bg: C.zone[w.verdict.final],
+    // 1ª semana do aluno novo: adaptação (o começo não é o mais pesado de propósito)
+    tag: `${i === adaptIdx ? 'Adaptação' : PHASE_NAME[w.verdict.final]}${w.agg.avgPse != null ? ` · PSE ${w.agg.avgPse.toFixed(1)}` : ''}`,
+    tagColor: i === adaptIdx ? C.sub : C.zoneInk[w.verdict.final],
+    bg: i === adaptIdx ? C.card : C.zone[w.verdict.final],
     valid: w.agg.validSets,
     heavy: w.agg.heavySets,
     right: rightOf(w.agg, o),
@@ -843,15 +867,9 @@ export function templateC(month: string, lifts: KeyLift[], weeks: WeekPoint[], o
 
   if (o.showEmphasis) y = focusSection(d, y + 2, monthAgg)
 
-  // contexto (sono, dieta, ciclo) — selos compactos
-  const sleep = weeks.reduce((a, w) => ({ bem: a.bem + w.sleep.bem, mal: a.mal + w.sleep.mal, irregular: a.irregular + w.sleep.irregular }), { bem: 0, mal: 0, irregular: 0 })
-  const totalSleep = sleep.bem + sleep.mal + sleep.irregular
-  const diet = weeks[weeks.length - 1]?.ctx?.diet
-  const menstrualWeeks = weeks.filter((w) => w.ctx?.menstrual).length
-  // sono/dieta/ciclo só existem no presencial (na consultoria vêm pelo WhatsApp)
-  if (!isOnline(o)) {
-    const items: [string, string][] = [['Sono', totalSleep ? `${Math.round((sleep.bem / totalSleep) * 100)}% bom` : '—'], ['Dieta', diet ? DIET_LABEL[diet] : '—']]
-    if (menstrualWeeks) items.push(['Ciclo', `${menstrualWeeks} sem.`])
+  // contexto (sono, dieta, ciclo) — selos compactos, só os que têm registro
+  if (ctxItems.length) {
+    const items = ctxItems
     const sy = Math.min(y + 4, BOTTOM - 58 - 44)
     const sw = (W - 8 * (items.length - 1)) / items.length
     items.forEach(([t, v], i) => seal(d, PAGE.m + (sw + 8) * i, sy, sw, t, v, '#F1F5F9', '#0F172A'))
@@ -860,6 +878,36 @@ export function templateC(month: string, lifts: KeyLift[], weeks: WeekPoint[], o
   finish(d, y, monthAgg, monthAgg.sessions, !o.showEmphasis)
   signature(d)
   return d
+}
+
+/** Seta "→" desenhada (a fonte padrão do PDF não tem o caractere). */
+function arrowRight(d: jsPDF, x: number, y: number, w: number, c: string) {
+  stroke(d, c); d.setLineWidth(0.8); d.line(x, y, x + w - 2, y)
+  fill(d, c); d.triangle(x + w - 3.5, y - 2.2, x + w - 3.5, y + 2.2, x + w, y, 'F')
+}
+
+/** "1ª SEMANA → 4ª SEMANA": séries, séries pesadas e quilos levantados no começo e agora (presencial). */
+function firstLast(d: jsPDF, y: number, a: Aggregate, b: Aggregate, n: number): number {
+  const h = 56
+  card(d, PAGE.m, y, W, h, '#FFFFFF')
+  text(d, '1ª SEMANA', PAGE.m + 12, y + 14, { size: 6.3, bold: true, c: C.sub })
+  d.setFont('helvetica', 'bold'); d.setFontSize(6.3)
+  const hx = PAGE.m + 12 + d.getTextWidth('1ª SEMANA') + 5
+  arrowRight(d, hx, y + 12, 12, C.sub)
+  text(d, `${n}ª SEMANA`, hx + 17, y + 14, { size: 6.3, bold: true, c: C.sub })
+  const cols: [string, number, number, string][] = [['Séries de trabalho', a.validSets, b.validSets, ''], ['Séries pesadas', a.heavySets, b.heavySets, ''], ['Quilos levantados', a.tonnageKg, b.tonnageKg, ' kg']]
+  const cw = (W - 24) / cols.length
+  cols.forEach(([t, v0, v1, u], i) => {
+    const x = PAGE.m + 12 + cw * i
+    text(d, t.toUpperCase(), x, y + 28, { size: 5.4, bold: true, c: C.sub })
+    const from = fmtNum(Math.round(v0)), to = `${fmtNum(Math.round(v1))}${u}`
+    text(d, from, x, y + 44, { size: 9, c: C.sub })
+    d.setFont('helvetica', 'normal'); d.setFontSize(9)
+    const fx = x + d.getTextWidth(from) + 4
+    arrowRight(d, fx, y + 41, 9, C.sub)
+    text(d, to, fx + 13, y + 44, { size: 11, bold: true, c: v1 > v0 ? C.heavy : C.ink })
+  })
+  return y + h + 8
 }
 
 /** Regenerativa: o que diminuiu em relação à semana anterior (só o essencial, para o selo). */
