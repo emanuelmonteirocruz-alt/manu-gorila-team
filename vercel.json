@@ -3,8 +3,20 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
-      "source": "/((?!assets/|api/|.*\\..*).*)",
+      "source": "/((?!assets/|api/|analise-tecnica|.*\\..*).*)",
       "destination": "/index.html"
+    }
+  ],
+  "redirects": [
+    {
+      "source": "/analise-tecnica",
+      "destination": "/analise-tecnica/index.html",
+      "permanent": false
+    },
+    {
+      "source": "/analise-tecnica/",
+      "destination": "/analise-tecnica/index.html",
+      "permanent": false
     }
   ]
 }
