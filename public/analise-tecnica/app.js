@@ -1,0 +1,671 @@
+import * as E from './engine.js'
+
+const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0'
+const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task'
+const HKEY = 'manuLiveHistory.v1'
+const BR = '#0f6e7a', OK = '#34c759', BAD = '#ff3b30', YEL = '#ffd60a'
+
+const $ = (id) => document.getElementById(id)
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+const n1 = (v, d = 1) => (v == null || !Number.isFinite(v) ? '—' : v.toFixed(d).replace('.', ','))
+const num = (id) => { const v = parseFloat($(id).value.replace(',', '.')); return Number.isFinite(v) && v > 0 ? v : null }
+const toast = (msg) => { const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 2600) }
+
+// ───────────────────────── modelo
+let lmk = null, lmkP = null
+function loadModel() {
+  lmkP ??= (async () => {
+    const { FilesetResolver, PoseLandmarker } = await import(`${MP}/vision_bundle.mjs`)
+    const fs = await FilesetResolver.forVisionTasks(`${MP}/wasm`)
+    const opt = (delegate) => ({ baseOptions: { modelAssetPath: MODEL, delegate }, runningMode: 'VIDEO', numPoses: 1, minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.5 })
+    try { lmk = await PoseLandmarker.createFromOptions(fs, opt('GPU')) } catch { lmk = await PoseLandmarker.createFromOptions(fs, opt('CPU')) }
+    $('mstat').textContent = 'Modelo pronto'
+    return lmk
+  })().catch((e) => {
+    lmkP = null
+    $('mstat').textContent = 'Falha ao carregar o modelo (toque para tentar de novo)'
+    $('mstat').onclick = () => { $('mstat').textContent = 'Carregando modelo…'; loadModel() }
+    throw e
+  })
+  return lmkP
+}
+
+// ───────────────────────── estado
+const S = {
+  ex: E.EXERCISES[0], mode: 'idle', source: null, stream: null, facing: 'environment',
+  sess: null, sideSc: [0, 0], okSince: null, calib: [], lastTs: 0, lastVT: -1, raf: 0,
+  rec: null, chunks: [], recBlob: null, recNote: '', recType: '', entry: null, keyCv: null, lastKeyAt: 0,
+}
+
+// ───────────────────────── setup
+function fillExercises() {
+  $('ex').innerHTML = E.EXERCISES.map((e) => `<option value="${e.id}">${esc(e.name)}</option>`).join('')
+  $('ex').onchange = () => { S.ex = E.getExercise($('ex').value); showTip() }
+  showTip()
+}
+function showTip() {
+  const t = S.ex.tip
+  $('exTip').innerHTML = `<b>${S.ex.view === 'lateral' ? 'Vista lateral' : 'Vista frontal'}</b> · ${esc(t.angle)} · distância ${esc(t.dist)} · ${esc(t.height)}.`
+}
+
+function history() { try { return JSON.parse(localStorage.getItem(HKEY) || '[]') } catch { return [] } }
+function saveHistory(list) { try { localStorage.setItem(HKEY, JSON.stringify(list.slice(-200))); return true } catch { return false } }
+function renderHistory() {
+  const h = history().slice().reverse().slice(0, 12)
+  $('hist').innerHTML = h.length
+    ? h.map((x) => `<div><span>${esc(new Date(x.date).toLocaleDateString('pt-BR'))} · ${esc(x.student || 'sem nome')} · ${esc(x.exerciseName)}${x.load ? ` · ${esc(n1(x.load))} kg` : ''}</span><b>${x.avgScore ?? '—'}/100</b></div>`).join('') + '<button id="clearHist" style="margin-top:8px">Apagar histórico</button>'
+    : '<p class="note">Nenhuma análise salva ainda.</p>'
+  const c = $('clearHist')
+  if (c) c.onclick = () => openSheet(`<p>Apagar todas as análises salvas neste aparelho?</p><div class="actions"><button id="yes" class="danger">Apagar</button><button id="no">Cancelar</button></div>`, (el) => {
+    el.querySelector('#yes').onclick = () => { try { localStorage.removeItem(HKEY) } catch {} closeSheet(); renderHistory() }
+    el.querySelector('#no').onclick = closeSheet
+  })
+}
+
+function show(id) { for (const s of ['setup', 'stage', 'report']) $(s).hidden = s !== id; window.scrollTo(0, 0) }
+
+// ───────────────────────── câmera e vídeo
+function camHelp(e) {
+  const box = $('camHelp')
+  let html
+  if (!window.isSecureContext) html = '<b>A câmera só abre em endereço seguro (https).</b>Abra o app pelo link https. Enquanto isso, use "Enviar vídeo".'
+  else if (!navigator.mediaDevices?.getUserMedia) html = '<b>Este navegador não dá acesso à câmera.</b>Abra no Chrome (Android) ou Safari (iPhone), ou use "Enviar vídeo".'
+  else if (e?.name === 'NotAllowedError' || e?.name === 'SecurityError') html = `<b>Permissão da câmera negada.</b>
+    <b style="display:inline">Android (Chrome):</b> toque no ícone ao lado do endereço → Permissões → Câmera → Permitir, e recarregue.<br>
+    <b style="display:inline">iPhone (Safari):</b> toque em "aA" na barra de endereço → Ajustes do Site → Câmera → Permitir. Ou Ajustes do iPhone → Safari → Câmera → Permitir.<br>
+    Se abriu o link dentro do WhatsApp/Instagram, abra no navegador. Alternativa: "Enviar vídeo".`
+  else if (e?.name === 'NotFoundError' || e?.name === 'OverconstrainedError') html = '<b>Nenhuma câmera encontrada.</b>Use "Enviar vídeo".'
+  else if (e?.name === 'NotReadableError') html = '<b>A câmera está em uso por outro app.</b>Feche o outro app e tente de novo.'
+  else html = `<b>Não foi possível abrir a câmera.</b>${esc(e?.message || '')} Use "Enviar vídeo".`
+  box.innerHTML = html
+  box.hidden = false
+}
+
+async function startCamera() {
+  stopStream()
+  const v = $('vid')
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: S.facing }, width: { ideal: 1280 }, height: { ideal: 720 } } })
+  S.stream = stream
+  v.srcObject = stream
+  v.removeAttribute('src')
+  await v.play().catch(() => {})
+}
+function stopStream() { S.stream?.getTracks().forEach((t) => t.stop()); S.stream = null }
+
+async function openCamera() {
+  $('camHelp').hidden = true
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) return camHelp()
+  try {
+    await startCamera()
+  } catch (e) { return camHelp(e) }
+  S.source = 'camera'
+  enterFraming()
+}
+
+function openFile(f) {
+  if (!f) return
+  stopStream()
+  const v = $('vid')
+  v.srcObject = null
+  if (v._url) URL.revokeObjectURL(v._url)
+  v._url = URL.createObjectURL(f)
+  v.src = v._url
+  v.loop = false
+  v.playbackRate = 1
+  v.onloadeddata = () => { v.currentTime = Math.min(0.05, v.duration || 0) }
+  S.source = 'file'
+  enterFraming()
+}
+
+function enterFraming() {
+  S.mode = 'framing'
+  S.okSince = null
+  S.sideSc = [0, 0]
+  S.calib = []
+  S.sess = null
+  S.recBlob = null
+  S.recNote = ''
+  const t = S.ex.tip
+  $('fTitle').textContent = `${S.ex.name} — enquadramento`
+  $('fTips').innerHTML = [
+    `Ângulo: <b>${esc(t.angle)}</b>`,
+    `Distância: <b>${esc(t.dist)}</b>`,
+    `Altura da câmera: <b>${esc(t.height)}</b>`,
+    'Corpo inteiro no quadro, sem cortar pés, mãos e barra; luz de frente para o aluno.',
+    S.source === 'file' ? 'Vídeo enviado: avance até um quadro com o corpo inteiro visível.' : '',
+  ].filter(Boolean).map((x) => `<li>${x}</li>`).join('')
+  $('framing').hidden = false
+  $('start').disabled = true
+  $('flip').hidden = S.source !== 'camera'
+  $('stop').hidden = true
+  $('snap').hidden = true
+  $('stageNote').textContent = ''
+  show('stage')
+  loadModel().catch(() => {})
+  cancelAnimationFrame(S.raf)
+  S.raf = requestAnimationFrame(loop)
+}
+
+// ───────────────────────── loop principal
+function loop() {
+  S.raf = requestAnimationFrame(loop)
+  const v = $('vid')
+  if (v.readyState < 2 || !v.videoWidth) return
+  const W = v.videoWidth, H = v.videoHeight
+  const cv = $('cv')
+  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H }
+  const ctx = cv.getContext('2d')
+  ctx.drawImage(v, 0, 0, W, H)
+  if (!lmk) { hudText(ctx, W, H, 'Carregando o modelo de pose…'); return }
+  let ts = performance.now()
+  if (ts <= S.lastTs) ts = S.lastTs + 1
+  S.lastTs = ts
+  let res
+  try { res = lmk.detectForVideo(v, ts) } catch { return }
+  const t = S.source === 'file' ? v.currentTime : ts / 1000
+  const F = { t, lm: res.landmarks?.[0] ?? null, wl: res.worldLandmarks?.[0] ?? null, W, H }
+
+  if (S.mode === 'framing') framing(F, ts / 1000)
+  else if (S.mode === 'running') {
+    if (S.source !== 'file' || t !== S.lastVT) {
+      S.lastVT = t
+      const ev = S.sess.push(F)
+      if (ev.includes('extreme')) captureKey(v, F)
+      if (ev.includes('rep')) onRep()
+    }
+  }
+  draw(ctx, F)
+}
+
+function framing(F, now) {
+  const ex = S.ex
+  const ind = $('fInd')
+  if (!F.lm) { ind.className = 'ind bad'; ind.textContent = 'Nenhuma pessoa detectada'; S.okSince = null; $('start').disabled = true; return }
+  const sc = E.sideScore(F, ex.required)
+  S.sideSc = [S.sideSc[0] * 0.9 + sc[0], S.sideSc[1] * 0.9 + sc[1]]
+  const side = S.sideSc[1] > S.sideSc[0] ? 1 : 0
+  S.calib.push(F); if (S.calib.length > 90) S.calib.shift()
+  const miss = E.framingOk(F, ex, side)
+  // dica de ângulo: largura dos ombros em relação ao tronco
+  let hint = ''
+  const l = E.pt(F, 'shoulder', 0), r = E.pt(F, 'shoulder', 1), tl = E.torsoPx(F, 'both')
+  if (l && r && tl) {
+    const w = E.dist(l, r) / tl
+    if (ex.view === 'lateral' && w > 0.6) hint = ' · parece de frente: posicione a câmera de lado'
+    if (ex.view === 'frontal' && w < 0.3) hint = ' · parece de lado: posicione a câmera de frente'
+  }
+  if (miss.length) {
+    S.okSince = null
+    ind.className = 'ind bad'
+    ind.textContent = `Fora do quadro ou escondido: ${[...new Set(miss)].map(partName).join(', ')}${hint}`
+    $('start').disabled = true
+    return
+  }
+  S.okSince ??= now
+  const ready = now - S.okSince >= 1
+  ind.className = ready ? 'ind ok' : 'ind bad'
+  ind.textContent = ready ? `Corpo inteiro visível${ex.view === 'lateral' ? ` · lado ${side ? 'direito' : 'esquerdo'}` : ''}${hint}` : 'Corpo visível… segure a posição'
+  $('start').disabled = !ready
+}
+const partName = (p) => ({ shoulder: 'ombro', elbow: 'cotovelo', wrist: 'punho', hip: 'quadril', knee: 'joelho', ankle: 'tornozelo', heel: 'calcanhar', foot: 'pé', nose: 'rosto', ear: 'orelha' }[p] || p)
+
+function start() {
+  const side = S.sideSc[1] > S.sideSc[0] ? 1 : 0
+  S.sess = new E.Session(S.ex, { side, heightCm: num('height') })
+  for (const F of S.calib) S.sess.calibrate(F)
+  S.mode = 'running'
+  S.lastVT = -1
+  S.keyCv = null
+  $('framing').hidden = true
+  $('stop').hidden = false
+  $('snap').hidden = false
+  startRecording()
+  const v = $('vid')
+  if (S.source === 'file') {
+    v.playbackRate = parseFloat($('rate').value) || 1
+    v.onended = () => { if (S.mode === 'running') finish() }
+    v.play().catch(() => {})
+    $('stageNote').textContent = 'Analisando o vídeo… a série encerra sozinha no fim.'
+  } else $('stageNote').textContent = S.recNote || 'Gravando o vídeo anotado.'
+}
+
+function captureKey(v, F) {
+  const cur = S.sess.cur
+  if (!cur) return
+  const now = performance.now()
+  if (cur.key && now - S.lastKeyAt < 100) { cur.keyPending = F; return }
+  S.lastKeyAt = now
+  const scale = Math.min(1, 1280 / Math.max(F.W, F.H))
+  const c = cur.key?.canvas ?? document.createElement('canvas')
+  c.width = Math.round(F.W * scale); c.height = Math.round(F.H * scale)
+  c.getContext('2d').drawImage(v, 0, 0, c.width, c.height)
+  cur.key = { canvas: c, F, scale }
+}
+
+function onRep() {
+  const r = S.sess.reps.at(-1)
+  if (navigator.vibrate) try { navigator.vibrate(r.score >= 80 ? 40 : [40, 60, 40]) } catch {}
+}
+
+// ───────────────────────── desenho
+const BONES = [['shoulder', 'shoulder', 11, 12], ['hip', 'hip', 23, 24]]
+const LIMBS = [['shoulder', 'elbow'], ['elbow', 'wrist'], ['shoulder', 'hip'], ['hip', 'knee'], ['knee', 'ankle'], ['ankle', 'heel'], ['heel', 'foot'], ['ankle', 'foot']]
+const POINTS = [0, 7, 8, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32]
+const U = (W, H) => Math.max(W, H) / 640
+
+function skeleton(ctx, F, bad, k = 1) {
+  const u = U(F.W, F.H) * k
+  const P = (i) => { const p = F.lm[i]; return { x: p.x * F.W * k, y: p.y * F.H * k, v: p.visibility ?? 0 } }
+  ctx.lineCap = 'round'
+  const line = (i, j, isBad) => {
+    const a = P(i), b = P(j)
+    if (a.v < 0.2 || b.v < 0.2) return
+    ctx.strokeStyle = isBad ? BAD : 'rgba(255,255,255,.85)'
+    ctx.lineWidth = (isBad ? 5 : 3) * u
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke()
+  }
+  for (const [, , i, j] of BONES) line(i, j, false)
+  for (const [a, b] of LIMBS) for (const s of [0, 1]) line(E.IDX[a][s], E.IDX[b][s], bad.has(`${a}-${b}`) || bad.has(`${b}-${a}`))
+  for (const i of POINTS) {
+    const p = P(i)
+    ctx.fillStyle = p.v >= E.VIS ? OK : BAD
+    ctx.beginPath(); ctx.arc(p.x, p.y, 4.5 * u, 0, Math.PI * 2); ctx.fill()
+  }
+}
+
+function dotted(ctx, path, color, u, k = 1) {
+  if (!path || path.length < 2) return
+  ctx.save()
+  ctx.setLineDash([2 * u, 6 * u]); ctx.lineCap = 'round'
+  ctx.strokeStyle = color; ctx.lineWidth = 3 * u
+  ctx.beginPath(); path.forEach((p, i) => (i ? ctx.lineTo(p.x * k, p.y * k) : ctx.moveTo(p.x * k, p.y * k))); ctx.stroke()
+  ctx.restore()
+}
+function marker(ctx, p, n, u, k = 1) {
+  if (!p) return
+  const r = 11 * u
+  ctx.fillStyle = YEL; ctx.strokeStyle = '#000'; ctx.lineWidth = 2 * u
+  ctx.beginPath(); ctx.arc(p.x * k, p.y * k, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
+  ctx.fillStyle = '#000'; ctx.font = `700 ${13 * u}px system-ui,sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
+  ctx.fillText(String(n), p.x * k, p.y * k + 0.5)
+  ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'
+}
+function tag(ctx, txt, x, y, u, color = '#fff', bg = 'rgba(0,0,0,.65)', size = 14) {
+  ctx.font = `700 ${size * u}px system-ui,sans-serif`
+  const w = ctx.measureText(txt).width, p = 5 * u
+  ctx.fillStyle = bg; roundRect(ctx, x - p, y - size * u - p * 0.4, w + 2 * p, size * u + p * 1.6, 6 * u); ctx.fill()
+  ctx.fillStyle = color; ctx.fillText(txt, x, y)
+}
+function roundRect(ctx, x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath() }
+function hudText(ctx, W, H, txt) { tag(ctx, txt, 16 * U(W, H), 40 * U(W, H), U(W, H)) }
+
+function badBones(issues) {
+  const s = new Set()
+  for (const i of issues) for (const [a, b] of i.bones || []) s.add(`${a}-${b}`)
+  return s
+}
+
+function draw(ctx, F) {
+  const { W, H } = F
+  const u = U(W, H)
+  const sess = S.sess
+  const bad = sess && S.mode === 'running' ? badBones(sess.liveIssues) : new Set()
+  if (F.lm) skeleton(ctx, F, bad)
+  if (!sess || S.mode === 'framing') return
+
+  // trajetória e marcadores
+  const last = sess.reps.at(-1)
+  if (sess.cur) {
+    dotted(ctx, sess.lastPath, 'rgba(255,214,10,.35)', u)
+    dotted(ctx, sess.cur.path, YEL, u)
+    marker(ctx, sess.cur.kpStart, 1, u)
+    if (sess.state >= 1 && sess.state <= 2) marker(ctx, sess.cur.kpExt, 2, u)
+  } else if (last) {
+    dotted(ctx, last.path, YEL, u)
+    marker(ctx, last.kpStart, 1, u); marker(ctx, last.kpExt, 2, u); marker(ctx, last.kpEnd, 3, u)
+  }
+
+  // ângulo principal no vértice
+  const raw = F.lm ? E.ang(F, S.ex.joint, sess.side) : null
+  if (raw != null) {
+    const vx = E.mid(F, S.ex.joint[1], sess.side)
+    if (vx) tag(ctx, `${Math.round(raw)}°`, vx.x + 14 * u, vx.y - 10 * u, u, '#fff', 'rgba(15,110,122,.9)', 16)
+  } else if (S.mode === 'running') {
+    tag(ctx, 'Ponto principal não visível: quadro fora das métricas', 16 * u, H - 20 * u, u, '#fff', 'rgba(217,58,43,.9)')
+  }
+
+  // painel ao vivo
+  const pw = Math.min(W * 0.62, 300 * u), x0 = 10 * u, y0 = 10 * u
+  const lines = 7
+  const ph = (40 + lines * 19 + 84) * u
+  ctx.fillStyle = 'rgba(8,12,14,.72)'; roundRect(ctx, x0, y0, pw, ph, 12 * u); ctx.fill()
+  let y = y0 + 26 * u
+  const tx = x0 + 12 * u
+  ctx.fillStyle = '#9fd8df'; ctx.font = `600 ${12 * u}px system-ui,sans-serif`; ctx.fillText(S.ex.name.toUpperCase(), tx, y)
+  y += 30 * u
+  ctx.fillStyle = '#fff'; ctx.font = `800 ${30 * u}px system-ui,sans-serif`; ctx.fillText(`${sess.count}`, tx, y)
+  ctx.font = `600 ${13 * u}px system-ui,sans-serif`; ctx.fillStyle = '#c9d2d6'
+  ctx.fillText('reps', tx + (sess.count >= 10 ? 44 : 26) * u, y)
+  ctx.font = `700 ${15 * u}px system-ui,sans-serif`; ctx.fillStyle = YEL
+  ctx.fillText(sess.phaseName(F.lm ? F : null), tx + 110 * u, y - 4 * u)
+  const row = (label, val, color = '#fff') => {
+    y += 19 * u
+    ctx.font = `500 ${12.5 * u}px system-ui,sans-serif`; ctx.fillStyle = '#aeb9be'; ctx.fillText(label, tx, y)
+    ctx.font = `700 ${13.5 * u}px system-ui,sans-serif`; ctx.fillStyle = color; ctx.fillText(val, tx + 112 * u, y)
+  }
+  row('Ângulo', raw != null ? `${Math.round(raw)}° (${jointName(S.ex.joint[1])})` : 'não medido', raw != null ? '#fff' : BAD)
+  const scores = sess.reps.map((r) => r.score)
+  row('Nota da rep', last ? `${last.score ?? '—'}/100 (rep ${last.n})` : 'aguardando 1ª rep', last ? scoreColor(last.score) : '#fff')
+  row('Anteriores', scores.length > 1 ? scores.slice(-7, -1).map((x) => x ?? '—').join(' · ') : '—')
+  const mpp = sess.mpp
+  row('Velocidade', mpp ? `${n1(Math.abs(sess.vel ?? 0), 2)} m/s ${sess.vel > 0.05 ? '↑' : sess.vel < -0.05 ? '↓' : ''}` : 'sem calibração (altura)')
+  row('Excêntrica', last ? `${n1(last.ecc)} s` : '—')
+  // gráfico da altura do ponto principal em relação à referência
+  y += 22 * u
+  ctx.font = `500 ${11 * u}px system-ui,sans-serif`; ctx.fillStyle = '#aeb9be'
+  const unit = mpp ? 'cm' : '× tronco'
+  ctx.fillText(`Altura da ${S.ex.key.label} vs ${S.ex.ref.label} (${unit})`, tx, y)
+  const cx = tx, cy = y + 6 * u, cw = pw - 24 * u, ch = 52 * u
+  const pts = sess.chart
+  if (pts.length > 2) {
+    const conv = (h) => (mpp ? h * mpp * 100 : sess.torso ? h / sess.torso : h)
+    const vals = pts.map((p) => conv(p.h))
+    let lo = Math.min(0, ...vals), hi = Math.max(0, ...vals)
+    if (hi - lo < 1e-6) hi = lo + 1
+    const t1 = pts.at(-1).t, t0 = t1 - 8
+    const X = (t) => cx + ((t - t0) / 8) * cw, Y = (v) => cy + ch - ((v - lo) / (hi - lo)) * ch
+    ctx.strokeStyle = 'rgba(255,255,255,.25)'; ctx.lineWidth = 1 * u
+    ctx.beginPath(); ctx.moveTo(cx, Y(0)); ctx.lineTo(cx + cw, Y(0)); ctx.stroke()
+    ctx.strokeStyle = YEL; ctx.lineWidth = 2 * u
+    ctx.beginPath(); pts.forEach((p, i) => (i ? ctx.lineTo(X(p.t), Y(vals[i])) : ctx.moveTo(X(p.t), Y(vals[i])))); ctx.stroke()
+    ctx.fillStyle = '#fff'; ctx.font = `700 ${11 * u}px system-ui,sans-serif`
+    ctx.fillText(mpp ? `${Math.round(vals.at(-1))}` : n1(vals.at(-1), 2), cx + cw - 30 * u, cy + 10 * u)
+  }
+
+  // painel inferior: sinais ao vivo ou checagens da última rep
+  const items = S.mode === 'running' && sess.liveIssues.length
+    ? sess.liveIssues.map((i) => ({ ok: false, txt: i.msg }))
+    : last ? last.checks.map((c) => ({ ok: c.ok, nm: !c.measured, txt: `${c.label}: ${c.txt}${c.measured ? ` (${c.crit})` : ''}` })) : []
+  if (items.length) {
+    const lh = 21 * u, bh = items.length * lh + 14 * u, by = H - bh - 10 * u - (raw == null && S.mode === 'running' ? 34 * u : 0)
+    const bw = Math.min(W - 20 * u, 520 * u)
+    ctx.fillStyle = 'rgba(8,12,14,.72)'; roundRect(ctx, 10 * u, by, bw, bh, 12 * u); ctx.fill()
+    items.forEach((it, i) => {
+      ctx.font = `600 ${13 * u}px system-ui,sans-serif`
+      ctx.fillStyle = it.nm ? '#aeb9be' : it.ok ? OK : BAD
+      ctx.fillText(`${it.nm ? '–' : it.ok ? '✓' : '✗'} ${it.txt}`, 22 * u, by + 22 * u + i * lh)
+    })
+  }
+}
+const scoreColor = (s) => (s == null ? '#fff' : s >= 80 ? OK : s >= 60 ? YEL : BAD)
+const jointName = (p) => partName(p)
+
+// ───────────────────────── foto anotada
+const CHECK_BONES = {
+  trunk: [['shoulder', 'hip']], sway: [['shoulder', 'hip']], arch: [['shoulder', 'hip']], dipTrunk: [['shoulder', 'hip']], shift: [['shoulder', 'hip']], together: [['shoulder', 'hip']],
+  arm: [['shoulder', 'elbow']], elbow: [['shoulder', 'elbow'], ['elbow', 'wrist']], knees: [['hip', 'knee'], ['knee', 'ankle']], heel: [['ankle', 'heel'], ['heel', 'foot']],
+  close: [['elbow', 'wrist']], path: [['elbow', 'wrist']], level: [['elbow', 'wrist']], hips: [['shoulder', 'hip']], shrug: [['shoulder', 'elbow']],
+}
+function failedBones(rep, ex) {
+  const s = new Set()
+  for (const c of rep.checks) {
+    if (!c.measured || c.ok) continue
+    const b = CHECK_BONES[c.id] ?? (['depth', 'lockout', 'top', 'bottom', 'extend', 'height', 'cap', 'dip', 'knee', 'sym'].includes(c.id) ? [[ex.joint[0], ex.joint[1]], [ex.joint[1], ex.joint[2]]] : [])
+    for (const [a, z] of b) s.add(`${a}-${z}`)
+  }
+  return s
+}
+
+function renderPhoto(rep) {
+  const ex = S.sess.ex, side = S.sess.side
+  const key = rep?.key
+  let base, F, k
+  if (key) { base = key.canvas; F = key.F; k = key.scale }
+  else { base = $('cv'); F = null; k = 1 }
+  const u0 = U(base.width, base.height)
+  const lines = rep && F ? rep.checks.map((x) => ({ col: !x.measured ? '#aeb9be' : x.ok ? OK : BAD, t: `${!x.measured ? '–' : x.ok ? '✓' : '✗'} ${x.label}: ${x.txt}${x.measured ? `  (${x.crit})` : ''}` })) : []
+  const lh = 21 * u0
+  const foot = rep && F ? lines.length * lh + 70 * u0 : 0
+  const c = document.createElement('canvas')
+  c.width = base.width; c.height = base.height + foot
+  const ctx = c.getContext('2d')
+  ctx.drawImage(base, 0, 0)
+  if (!rep || !F) return c // quadro atual já anotado
+  const u = u0
+  if (F.lm) skeleton(ctx, F, failedBones(rep, ex), k)
+  dotted(ctx, rep.path, YEL, u, k)
+  marker(ctx, rep.kpStart, 1, u, k); marker(ctx, rep.kpExt, 2, u, k); marker(ctx, rep.kpEnd, 3, u, k)
+  // ângulos medidos
+  const sides = side === 'both' ? [0, 1] : [side]
+  for (const s of sides) {
+    const a = E.jointAngle(F, ex.joint, s), vx = E.pt(F, ex.joint[1], s)
+    if (a != null && vx) tag(ctx, `${jointName(ex.joint[1])} ${Math.round(a)}°`, vx.x * k + 14 * u, vx.y * k - 8 * u, u, '#fff', 'rgba(15,110,122,.92)', 15)
+  }
+  if (ex.view === 'lateral') {
+    const lean = E.trunkLean(F, side, true), hp = E.mid(F, 'hip', side), sh = E.mid(F, 'shoulder', side)
+    if (lean != null && hp && sh) {
+      ctx.save(); ctx.setLineDash([6 * u, 6 * u]); ctx.strokeStyle = 'rgba(255,255,255,.8)'; ctx.lineWidth = 2 * u
+      ctx.beginPath(); ctx.moveTo(hp.x * k, hp.y * k); ctx.lineTo(hp.x * k, (hp.y - E.dist(hp, sh)) * k); ctx.stroke(); ctx.restore()
+      tag(ctx, `tronco ${Math.round(Math.abs(lean))}°`, hp.x * k + 14 * u, hp.y * k + 22 * u, u, '#fff', 'rgba(0,0,0,.7)', 14)
+    }
+  } else {
+    const sym = rep.checks.find((x) => x.id === 'sym')
+    if (sym?.measured) tag(ctx, `diferença E/D ${sym.txt}`, 16 * u, base.height * 0.5, u, sym.ok ? OK : BAD, 'rgba(0,0,0,.7)', 14)
+  }
+  // nota
+  const bw = 120 * u, bx = c.width - bw - 12 * u, by = 12 * u
+  ctx.fillStyle = 'rgba(8,12,14,.8)'; roundRect(ctx, bx, by, bw, 78 * u, 14 * u); ctx.fill()
+  ctx.fillStyle = scoreColor(rep.score); ctx.font = `800 ${40 * u}px system-ui,sans-serif`; ctx.textAlign = 'center'
+  ctx.fillText(String(rep.score ?? '—'), bx + bw / 2, by + 48 * u)
+  ctx.fillStyle = '#c9d2d6'; ctx.font = `600 ${12 * u}px system-ui,sans-serif`; ctx.fillText(`nota · rep ${rep.n}`, bx + bw / 2, by + 68 * u)
+  ctx.textAlign = 'left'
+  // faixa de baixo: dados e checagens (fora da imagem, não cobre o corpo)
+  const y0 = base.height
+  ctx.fillStyle = '#0b1416'; ctx.fillRect(0, y0, c.width, foot)
+  const meta = [ex.name, $('student').value.trim(), new Date().toLocaleDateString('pt-BR'), num('load') ? `${n1(num('load'))} kg` : ''].filter(Boolean).join(' · ')
+  ctx.fillStyle = '#fff'; ctx.font = `700 ${15 * u}px system-ui,sans-serif`; ctx.fillText(meta, 16 * u, y0 + 26 * u)
+  ctx.font = `600 ${13 * u}px system-ui,sans-serif`
+  lines.forEach((l, i) => { ctx.fillStyle = l.col; ctx.fillText(l.t, 16 * u, y0 + 50 * u + i * lh) })
+  ctx.fillStyle = 'rgba(255,255,255,.6)'; ctx.font = `500 ${11 * u}px system-ui,sans-serif`
+  ctx.fillText('1 início · 2 ponto extremo · 3 fim · linha pontilhada = trajetória · medidas estimadas por vídeo', 16 * u, y0 + foot - 12 * u)
+  return c
+}
+
+async function showPhoto(rep) {
+  const c = renderPhoto(rep)
+  const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.92))
+  if (!blob) return toast('Não foi possível gerar a foto.')
+  S.lastPhoto = blob
+  const url = URL.createObjectURL(blob)
+  const name = `tecnica-${S.ex.id}${rep ? `-rep${rep.n}` : ''}.jpg`
+  const file = new File([blob], name, { type: 'image/jpeg' })
+  const canShare = !!navigator.canShare?.({ files: [file] })
+  openSheet(`<img src="${url}" alt="Foto anotada">
+    <div class="actions"><button id="pDl" class="primary">Baixar foto</button><button id="pSh" ${canShare ? '' : 'disabled'}>Compartilhar</button><button id="pX">Fechar</button></div>
+    ${canShare ? '' : '<p class="note">Este navegador não compartilha arquivos direto: baixe a foto e envie pelo WhatsApp.</p>'}`, (el) => {
+    el.querySelector('#pDl').onclick = () => download(blob, name)
+    el.querySelector('#pSh').onclick = async () => { try { await navigator.share({ files: [file], title: 'Análise de técnica' }) } catch (e) { if (e?.name !== 'AbortError') toast('Compartilhamento recusado: use Baixar foto.') } }
+    el.querySelector('#pX').onclick = () => { closeSheet(); URL.revokeObjectURL(url) }
+  })
+}
+
+function snap() {
+  const sess = S.sess
+  if (!sess) return
+  const rep = sess.reps.at(-1) ?? null
+  if (!rep) toast('Ainda sem repetição completa: foto do quadro atual.')
+  showPhoto(rep)
+}
+
+// ───────────────────────── gravação do vídeo anotado
+function startRecording() {
+  S.chunks = []; S.recBlob = null; S.rec = null; S.recNote = ''
+  const cv = $('cv')
+  if (!cv.captureStream || typeof MediaRecorder === 'undefined') { S.recNote = 'Este navegador não grava o vídeo anotado: use a foto anotada ou a gravação de tela do celular.'; return }
+  try {
+    const type = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find((t) => MediaRecorder.isTypeSupported?.(t)) || ''
+    const rec = new MediaRecorder(cv.captureStream(30), type ? { mimeType: type, videoBitsPerSecond: 4_000_000 } : undefined)
+    rec.ondataavailable = (e) => { if (e.data?.size) S.chunks.push(e.data) }
+    rec.onstop = () => { S.recBlob = S.chunks.length ? new Blob(S.chunks, { type: (rec.mimeType || type || 'video/webm').split(';')[0] }) : null; S.onRecStop?.() }
+    rec.start(1000)
+    S.rec = rec
+    S.recType = type
+  } catch {
+    S.recNote = 'A gravação do vídeo anotado falhou neste navegador: use a foto anotada ou a gravação de tela do celular.'
+  }
+}
+function stopRecording() {
+  return new Promise((res) => {
+    if (!S.rec || S.rec.state === 'inactive') return res()
+    S.onRecStop = res
+    try { S.rec.stop() } catch { res() }
+  })
+}
+
+// ───────────────────────── encerrar e relatório
+async function finish() {
+  if (S.mode !== 'running') return
+  S.mode = 'done'
+  S.sess.flush()
+  const v = $('vid')
+  v.pause()
+  await stopRecording()
+  stopStream()
+  cancelAnimationFrame(S.raf)
+  const meta = { student: $('student').value.trim(), load: num('load'), heightCm: num('height'), bodyKg: num('body'), goal: $('goal').value || null }
+  const sum = E.summarize(S.sess, meta)
+  sum.id = `${Date.now()}`
+  sum.repRows = S.sess.reps.map((r) => ({ n: r.n, score: r.score, ecc: r.ecc, con: r.conT, rom: r.rom, peakVel: r.peakVel }))
+  S.entry = sum
+  const h = history()
+  if (sum.reps > 0) { h.push(sum); S.saved = saveHistory(h) } else S.saved = false
+  renderReport()
+  show('report')
+}
+
+function renderReport(cmpDays = null) {
+  const sum = S.entry, sess = S.sess, ex = sess.ex, reps = sess.reps
+  const hist = history()
+  const prev = E.findPrevious(hist, sum, cmpDays)
+  const prev30 = E.findPrevious(hist, sum, 30)
+  const cmp = prev ? E.compare(prev, sum) : null
+  S.cmp = cmp
+  const desc = (r) => (ex.conDir > 0 ? r.ecc : r.conT), asc = (r) => (ex.conDir > 0 ? r.conT : r.ecc)
+  const cell = (c) => `<td class="${!c.measured ? 'nm' : c.ok ? 'ok' : 'bad'}">${!c.measured ? 'não medido' : `${c.ok ? '✓' : '✗'} ${esc(c.txt)}`}</td>`
+  const headline = [sum.student, new Date(sum.date).toLocaleDateString('pt-BR'), sum.load ? `${n1(sum.load)} kg` : null].filter(Boolean).map(esc).join(' · ')
+  const vAvg = sum.avgPeakVel != null ? `${n1(sum.avgPeakVel, 2)} m/s` : sum.calibrated ? '—' : 'sem calibração'
+  $('report').innerHTML = `
+  <h1>${esc(ex.name)}</h1><p class="note">${headline}</p>
+  ${!reps.length ? '<div class="warn"><b>Nenhuma repetição completa contada.</b>Confira o enquadramento (corpo inteiro, ângulo indicado) e se o movimento passou dos limiares do exercício.</div>' : ''}
+  <div class="kpis">
+    <div><span>Repetições</span><b>${sum.reps}</b></div>
+    <div><span>Nota média</span><b style="color:${sum.avgScore >= 80 ? 'var(--ok)' : sum.avgScore >= 60 ? '#b08900' : 'var(--bad)'}">${sum.avgScore ?? '—'}</b></div>
+    <div><span>Descida média</span><b>${n1(reps.length ? E.MEAN(reps.map(desc)) : null)} s</b></div>
+    <div><span>Subida média</span><b>${n1(reps.length ? E.MEAN(reps.map(asc)) : null)} s</b></div>
+    <div><span>Amplitude média</span><b>${n1(sum.avgRom, 0)}°</b></div>
+    <div><span>Velocidade de pico</span><b style="font-size:17px">${vAvg}</b></div>
+  </div>
+  <p class="note">${[
+    sum.partials ? `${sum.partials} repetição(ões) incompleta(s) não contada(s).` : '',
+    sum.invalidPct > 0.05 ? `${Math.round(sum.invalidPct * 100)}% dos quadros ficaram fora das métricas (ponto principal escondido).` : '',
+    !reps.length ? '' : sum.calibrated ? 'Centímetros e velocidade estimados pela altura informada (aprox. ±10%).' : 'Sem altura informada: só ângulos e proporções, sem cm nem m/s.',
+    S.saved ? 'Análise salva neste aparelho.' : reps.length ? 'Não foi possível salvar no aparelho (armazenamento bloqueado).' : '',
+  ].filter(Boolean).join(' ')}</p>
+
+  ${sum.cue ? `<h2>Comando para o aluno</h2><p class="cue">“${esc(sum.cue)}”</p>` : reps.length ? '<h2>Comando para o aluno</h2><p class="cue">“Repete igual”</p>' : ''}
+
+  ${sum.fix.length ? `<h2>O que corrigir (ordem de prioridade)</h2><ol>${sum.fix.map((s) => `<li><b>${esc(s.label)}</b>: ${s.measured - s.pass} de ${s.measured} reps fora do critério (${esc(s.crit)}). ${esc(s.fix)}.</li>`).join('')}</ol>` : ''}
+  ${sum.right.length ? `<h2>O que está certo</h2><ul>${sum.right.map((s) => `<li><b>${esc(s.label)}</b>: ${s.pass} de ${s.measured} reps dentro (${esc(s.crit)}).</li>`).join('')}</ul>` : ''}
+  ${reps.length && sum.notMeasured.length ? `<h2>Não medido</h2><p class="note">${sum.notMeasured.map((s) => esc(s.label)).join(', ')}: ponto fora do quadro ou escondido. Ajuste o enquadramento para medir.</p>` : ''}
+
+  ${reps.length ? `<h2>Repetição a repetição</h2><div class="scroll"><table>
+    <thead><tr><th>Rep</th><th>Descida</th><th>Subida</th><th>Amplitude</th><th>Vel. pico</th>${ex.checks.map((k) => `<th>${esc(k.label)}<small>${esc(k.crit)}</small></th>`).join('')}<th>Nota</th><th>Foto</th></tr></thead>
+    <tbody>${reps.map((r) => `<tr><td>${r.n}</td><td>${n1(desc(r))} s</td><td>${n1(asc(r))} s</td><td>${n1(r.rom, 0)}°</td><td>${r.peakVel != null ? `${n1(r.peakVel, 2)} m/s` : '—'}</td>${ex.checks.map((k) => cell(r.checks.find((c) => c.id === k.id))).join('')}<td><b>${r.score ?? '—'}</b></td><td><button data-photo="${r.n}">Ver</button></td></tr>`).join('')}</tbody>
+  </table></div>
+
+  <h2>Onde perdeu pontos</h2>
+  <ul>${reps.map((r) => { const l = E.lossLines(r); return `<li><b>Rep ${r.n} (${r.score ?? '—'}/100)</b>: ${l.length ? l.map(esc).join('; ') : 'sem perda'}${r.checks.some((c) => !c.measured) ? ` · não medido: ${r.checks.filter((c) => !c.measured).map((c) => esc(c.label)).join(', ')}` : ''}</li>` }).join('')}</ul>` : ''}
+
+  <h2>Como a nota é calculada</h2>
+  <div class="scroll"><table><thead><tr><th>Checagem</th><th>Critério</th><th>Peso</th></tr></thead>
+  <tbody>${ex.checks.map((k) => `<tr><td>${esc(k.label)}</td><td>${esc(k.crit)}</td><td>${k.weight}</td></tr>`).join('')}</tbody></table></div>
+  <p class="note">Nota da rep = soma dos pesos aprovados ÷ soma dos pesos medidos × 100. Checagem não medida não tira nem dá ponto.</p>
+
+  <h2>Comparação</h2>
+  ${cmp ? `<p class="note">Comparando com ${esc(new Date(prev.date).toLocaleDateString('pt-BR'))}${prev.load ? ` (${n1(prev.load)} kg)` : ''}.</p>
+  <div class="scroll"><table><thead><tr><th>Métrica</th><th>Antes</th><th>Agora</th><th>Diferença</th><th>Resultado</th></tr></thead>
+  <tbody>${cmp.map((r) => `<tr><td>${esc(r.label)}</td><td>${esc(r.a)}</td><td>${esc(r.b)}</td><td>${esc(r.diff)}</td><td class="st-${r.status}">${esc(r.status)}</td></tr>`).join('')}</tbody></table></div>`
+    : `<p class="note">Sem análise anterior de ${esc(ex.name)} para ${esc(sum.student || 'este aluno (sem nome)')} neste aparelho.</p>`}
+  <div class="actions">
+    ${prev30 && cmpDays !== 30 ? '<button id="cmp30">Comparar com ~30 dias atrás</button>' : ''}
+    ${cmpDays === 30 ? '<button id="cmpLast">Comparar com a anterior</button>' : ''}
+  </div>
+
+  <h2>Exportar</h2>
+  <div class="actions">
+    <button id="rTxt" class="primary">Copiar resumo (WhatsApp)</button>
+    <button id="rCsv">Baixar CSV das repetições</button>
+    <button id="rPhoto">Foto anotada</button>
+    <button id="rVid" ${S.recBlob ? '' : 'disabled'}>Baixar vídeo anotado</button>
+    <button id="rPrompt">Copiar prompt para o Claude</button>
+    <button id="rNew">Nova série</button>
+  </div>
+  ${S.recBlob ? '' : `<p class="note">${esc(S.recNote || 'Vídeo anotado indisponível nesta série.')}</p>`}
+  <p class="note">A câmera mede geometria e tempo do movimento, não força nem ativação muscular.</p>`
+
+  const R = $('report')
+  R.querySelectorAll('[data-photo]').forEach((b) => (b.onclick = () => showPhoto(reps.find((r) => r.n === +b.dataset.photo))))
+  const worst = reps.slice().sort((a, b) => (a.score ?? 101) - (b.score ?? 101))[0]
+  $('rPhoto').onclick = () => (worst ? showPhoto(worst) : toast('Sem repetição para fotografar.'))
+  $('rTxt').onclick = () => copy(E.summaryText(sum, reps))
+  $('rCsv').onclick = () => download(new Blob(['\ufeff' + E.csv(reps, ex)], { type: 'text/csv' }), `tecnica-${ex.id}-${sum.date.slice(0, 10)}.csv`)
+  $('rVid').onclick = () => S.recBlob && download(S.recBlob, `tecnica-${ex.id}.${S.recBlob.type.includes('mp4') ? 'mp4' : 'webm'}`)
+  $('rPrompt').onclick = () => copy(E.claudePrompt(sum, reps, S.cmp))
+  $('rNew').onclick = () => { renderHistory(); show('setup') }
+  if ($('cmp30')) $('cmp30').onclick = () => renderReport(30)
+  if ($('cmpLast')) $('cmpLast').onclick = () => renderReport(null)
+}
+
+// ───────────────────────── utilitários
+function download(blob, name) {
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob); a.download = name
+  document.body.appendChild(a); a.click(); a.remove()
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000)
+}
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); return toast('Copiado.') } catch {}
+  openSheet(`<p class="note">Não deu para copiar sozinho: selecione o texto e copie.</p><textarea readonly>${esc(text)}</textarea><div class="actions"><button id="cX">Fechar</button></div>`, (el) => {
+    const ta = el.querySelector('textarea'); ta.focus(); ta.select()
+    try { if (document.execCommand('copy')) toast('Copiado.') } catch {}
+    el.querySelector('#cX').onclick = closeSheet
+  })
+}
+function openSheet(html, bind) { $('sheet').innerHTML = html; $('modal').hidden = false; bind?.($('sheet')) }
+function closeSheet() { $('modal').hidden = true; $('sheet').innerHTML = '' }
+
+function back() {
+  S.mode = 'idle'
+  cancelAnimationFrame(S.raf)
+  stopRecording()
+  stopStream()
+  $('vid').pause()
+  renderHistory()
+  show('setup')
+}
+
+// ───────────────────────── eventos
+fillExercises()
+renderHistory()
+loadModel().catch(() => {})
+$('openCam').onclick = openCamera
+$('file').onchange = (e) => { openFile(e.target.files?.[0]); e.target.value = '' }
+$('start').onclick = start
+$('stop').onclick = finish
+$('snap').onclick = snap
+$('back').onclick = back
+$('flip').onclick = async () => {
+  S.facing = S.facing === 'environment' ? 'user' : 'environment'
+  try { await startCamera() } catch (e) { S.facing = S.facing === 'environment' ? 'user' : 'environment'; toast('Não foi possível trocar de câmera.'); try { await startCamera() } catch {} }
+}
+$('modal').onclick = (e) => { if (e.target === $('modal')) closeSheet() }
