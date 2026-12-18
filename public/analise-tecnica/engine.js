@@ -990,7 +990,7 @@ export class Session {
     r.checks = ex.checks.map((k) => {
       let res = null
       try { res = k.eval(r, c) } catch { res = null }
-      return { id: k.id, label: k.label, weight: k.weight, crit: k.crit, pat: !!k.pat, frontalOnly: !!k.frontalOnly, measured: !!res, ...(res ?? { v: null, ok: null, txt: 'não medido' }) }
+      return { id: k.id, label: k.label, cue: k.cue, weight: k.weight, crit: k.crit, pat: !!k.pat, frontalOnly: !!k.frontalOnly, measured: !!res, ...(res ?? { v: null, ok: null, txt: 'não medido' }) }
     })
     r.target = ex.id === 'sumo' ? hipTarget(r.con) : null
     r.lineChecks = r.checks.filter((c) => c.pat && c.measured)

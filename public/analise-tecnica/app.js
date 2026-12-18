@@ -483,11 +483,10 @@ function onRep() {
   const r = S.sess.reps.at(-1)
   const out = (r.metrics || []).filter((m) => !m.inside).sort((x, y) => Math.abs(y.d) - Math.abs(x.d))
   const lf = (r.lineFails || [])[0]
-  const kind = lf ? 'line' : r.score == null ? 'learn' : out.length ? 'vary' : 'in'
-  const text = lf ? `Rep ${r.n}: fora do padrão do exercício · ${lf.label}: ${lf.txt}`
-    : kind === 'learn' ? `Rep ${r.n}: registrando o seu padrão`
-      : kind === 'vary' ? `Rep ${r.n}: variou do seu padrão · ${E.varyText(out[0])}`
-        : `Rep ${r.n}: no seu padrão`
+  const kind = lf ? 'line' : out.length ? 'vary' : 'in'
+  const text = lf ? `Rep ${r.n} · CORRIGIR: ${lf.cue || lf.label}`
+    : kind === 'vary' ? `Rep ${r.n} · ATENÇÃO: ${E.varyText(out[0])}`
+      : `Rep ${r.n} · CERTA`
   S.flash = { n: r.n, kind, text }
   if (navigator.vibrate) try { navigator.vibrate(40) } catch {}
 }
@@ -661,13 +660,13 @@ function flashBanner(ctx, W, H, u) {
   }
   const f = S.flash
   if (f) {
-    const h = 40 * u, x = 8 * u, w = W - 16 * u, y = H - h - 10 * u
-    ctx.fillStyle = f.kind === 'line' ? 'rgba(190,40,30,.95)' : f.kind === 'vary' ? 'rgba(176,112,0,.95)' : f.kind === 'in' ? 'rgba(15,110,122,.95)' : 'rgba(60,70,76,.95)'
+    const h = 48 * u, x = 8 * u, w = W - 16 * u, y = H - h - 10 * u
+    ctx.fillStyle = f.kind === 'line' ? 'rgba(200,35,30,.96)' : f.kind === 'vary' ? 'rgba(200,120,0,.96)' : 'rgba(20,140,60,.96)'
     roundRect(ctx, x, y, w, h, 10 * u); ctx.fill()
-    ctx.fillStyle = '#fff'; ctx.font = `700 ${15 * u}px system-ui,sans-serif`
+    ctx.fillStyle = '#fff'; ctx.font = `800 ${18 * u}px system-ui,sans-serif`
     let t = f.text
     while (t.length > 8 && ctx.measureText(t).width > w - 20 * u) t = `${t.slice(0, -2)}…`
-    ctx.fillText(t, x + 10 * u, y + 26 * u)
+    ctx.fillText(t, x + 10 * u, y + 31 * u)
   }
 }
 const jointName = (p) => partName(p)
@@ -1163,7 +1162,6 @@ function renderReport(cmpDays = null) {
     <button id="rTxt" class="primary">Copiar resumo (WhatsApp)</button>
     <button id="rCsv">Baixar CSV das repetições</button>
     <button id="rPhoto">Foto anotada</button>
-    <button id="rPrompt">Copiar prompt para o Claude</button>
     <button id="rNew">Nova série</button>
   </div>
   ${S.recBlob && reps.length ? '' : `<p class="note">${esc(S.recNote || 'Vídeo anotado indisponível nesta série.')}</p>`}
@@ -1182,7 +1180,6 @@ function renderReport(cmpDays = null) {
     $('rvDl').onclick = () => download(S.recBlob, vname(sum.id, S.recBlob))
   }
   if ($('exGen')) $('exGen').onclick = () => renderExport({ path: $('exPath').checked, target: !!$('exTgt')?.checked })
-  $('rPrompt').onclick = () => copy(E.claudePrompt(sum, reps, S.cmp))
   $('rNew').onclick = () => { renderHistory(); show('setup') }
   if ($('cmp30')) $('cmp30').onclick = () => renderReport(30)
   if ($('cmpLast')) $('cmpLast').onclick = () => renderReport(null)
