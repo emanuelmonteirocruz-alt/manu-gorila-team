@@ -239,7 +239,7 @@ export const EXERCISES = [
     ],
   },
   {
-    id: 'puxada', name: 'Puxada', view: 'frontal', joint: ELBOW, rest: 'high', lo: 110, hi: 145, alpha: 0.4, holdMs: 90, minRepMs: 600,
+    id: 'puxada', name: 'Puxada', view: 'frontal', joint: ELBOW, rest: 'high', lo: 110, hi: 145, alpha: 0.4, holdMs: 90, minRepMs: 600, still: { trunk: 40, hip: 0.5 },
     phases: ['Puxada', 'Contração', 'Retorno', 'Braços estendidos'], ecc: 'return', conDir: -1,
     key: { part: 'wrist', label: 'barra (punhos)' }, ref: { part: 'shoulder', label: 'ombro' }, keyFrame: 'fundo',
     required: ['shoulder', 'elbow', 'wrist', 'hip'],
@@ -264,7 +264,7 @@ export const EXERCISES = [
     ],
   },
   {
-    id: 'rosca', name: 'Rosca direta', view: 'lateral', joint: ELBOW, rest: 'high', lo: 90, hi: 140, alpha: 0.4, holdMs: 90, minRepMs: 600,
+    id: 'rosca', name: 'Rosca direta', view: 'lateral', joint: ELBOW, rest: 'high', lo: 90, hi: 140, alpha: 0.4, holdMs: 90, minRepMs: 600, still: { trunk: 35, hip: 0.4 },
     phases: ['Subida', 'Contração', 'Descida', 'Extensão'], ecc: 'return', conDir: 1,
     key: { part: 'wrist', label: 'barra (punhos)' }, ref: { part: 'elbow', label: 'cotovelo' }, keyFrame: 'topo',
     required: ['shoulder', 'elbow', 'wrist', 'hip'],
@@ -284,7 +284,7 @@ export const EXERCISES = [
     ],
   },
   {
-    id: 'elevacao', name: 'Elevação lateral', view: 'frontal', joint: ABD, rest: 'low', lo: 35, hi: 60, alpha: 0.4, holdMs: 90, minRepMs: 600,
+    id: 'elevacao', name: 'Elevação lateral', view: 'frontal', joint: ABD, rest: 'low', lo: 35, hi: 60, alpha: 0.4, holdMs: 90, minRepMs: 600, still: { trunk: 30, hip: 0.35 },
     phases: ['Subida', 'Topo', 'Descida', 'Início'], ecc: 'return', conDir: 1,
     key: { part: 'wrist', label: 'punhos' }, ref: { part: 'shoulder', label: 'ombro' }, keyFrame: 'topo',
     required: ['shoulder', 'elbow', 'wrist', 'hip'],
@@ -298,7 +298,7 @@ export const EXERCISES = [
       symCheck(ABD, 10, 20, 'Sobe os dois braços juntos'),
       chk('sway', 'Tronco parado', 20, 'oscilação ≤ 6°', 'Tronco parado', 'Subir sem balançar o tronco; se precisar balançar, reduzir a carga',
         (r) => { const v = measure(r.samples, (F) => trunkLean(F, 'both', false), RANGE); return v == null ? null : R(v, Math.round(v) <= 6, deg(v)) }),
-      eccCheck(1.2, 15, 'Desce devagar'),
+      eccCheck(1, 15, 'Desce devagar'),
       chk('elbow', 'Cotovelo fixo', 10, 'cotovelo varia ≤ 20°', 'Cotovelo travado', 'Manter o mesmo ângulo de cotovelo a repetição inteira',
         (r) => { const v = measure(r.samples, (F) => ang(F, ELBOW, 'both'), RANGE); return v == null ? null : R(v, Math.round(v) <= 20, deg(v)) }),
     ],
@@ -538,13 +538,35 @@ export class Session {
     if (!r) return
     if (!force && t < r.finalAt) return
     this.awaitFinal = null
-    this.reps.push(this.finish(r))
-    ev.push('rep')
+    if (this.commit(r)) ev.push('rep')
   }
 
   /** Encerrar: fecha a repetição pendente. */
   flush() {
-    if (this.awaitFinal) { const r = this.awaitFinal; this.awaitFinal = null; this.reps.push(this.finish(r)) }
+    if (this.awaitFinal) { const r = this.awaitFinal; this.awaitFinal = null; this.commit(r) }
+  }
+
+  /** Fecha a repetição; movimento fora do padrão do exercício (ex.: abaixar para largar o halter) não conta. */
+  commit(cur) {
+    const r = this.finish(cur)
+    if (!r) { this.partials++; return false }
+    r.n = this.reps.length + 1
+    this.reps.push(r)
+    return true
+  }
+
+  /** true se o corpo se moveu mais do que o exercício admite (tronco inclinou ou quadril desceu). */
+  moved(inRep) {
+    const st = this.ex.still
+    if (!st) return false
+    const tr = [], hy = []
+    for (const x of inRep) {
+      const t = trunkLean(x.F, this.side, false); if (t != null) tr.push(t)
+      const h = mid(x.F, 'hip', this.side); if (h) hy.push(h.y)
+    }
+    if (tr.length >= 3 && Math.max(...tr) - Math.min(...tr) > st.trunk) return true
+    const tl = this.torso
+    return !!(tl && hy.length >= 3 && (Math.max(...hy) - Math.min(...hy)) / tl > st.hip)
   }
 
   finish(cur) {
@@ -558,6 +580,7 @@ export class Session {
       if (f) cur.t1 = f.t
     }
     const inRep = all.filter((x) => x.t <= cur.t1)
+    if (this.moved(inRep)) return null
     const leave = inRep.filter((x) => x.t <= cur.tx)
     const ret = inRep.filter((x) => x.t >= cur.tx)
     const leaveT = cur.tx - cur.t0, retT = cur.t1 - cur.tx

@@ -34,7 +34,7 @@ function loadModel() {
 const S = {
   ex: E.EXERCISES[0], mode: 'idle', source: null, stream: null, facing: 'environment',
   sess: null, sideSc: [0, 0], okSince: null, calib: [], lastTs: 0, lastVT: -1, raf: 0,
-  rec: null, chunks: [], recBlob: null, recNote: '', recType: '', entry: null, keyCv: null, lastKeyAt: 0,
+  expanded: false, rec: null, chunks: [], recBlob: null, recNote: '', recType: '', entry: null, keyCv: null, lastKeyAt: 0,
 }
 
 // ───────────────────────── setup
@@ -155,6 +155,7 @@ function loop() {
   const cv = $('cv')
   if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H }
   const ctx = cv.getContext('2d')
+  cv.onclick = () => { S.expanded = !S.expanded }
   ctx.drawImage(v, 0, 0, W, H)
   if (!lmk) { hudText(ctx, W, H, 'Carregando o modelo de pose…'); return }
   let ts = performance.now()
@@ -334,66 +335,75 @@ function draw(ctx, F) {
     tag(ctx, 'Ponto principal não visível: quadro fora das métricas', 16 * u, H - 20 * u, u, '#fff', 'rgba(217,58,43,.9)')
   }
 
-  // painel ao vivo
-  const pw = Math.min(W * 0.62, 300 * u), x0 = 10 * u, y0 = 10 * u
-  const lines = 7
-  const ph = (40 + lines * 19 + 84) * u
-  ctx.fillStyle = 'rgba(8,12,14,.72)'; roundRect(ctx, x0, y0, pw, ph, 12 * u); ctx.fill()
-  let y = y0 + 26 * u
-  const tx = x0 + 12 * u
-  ctx.fillStyle = '#9fd8df'; ctx.font = `600 ${12 * u}px system-ui,sans-serif`; ctx.fillText(S.ex.name.toUpperCase(), tx, y)
+  // painel ao vivo: compacto por padrão (não cobre ombros e braços); toque na tela alterna o detalhado
+  const full = S.expanded
+  const pw = full ? Math.min(W * 0.62, 300 * u) : Math.min(W * 0.4, 190 * u), x0 = 8 * u, y0 = 8 * u
+  const lines = full ? 5 : 2
+  const ph = (full ? 40 + lines * 19 + 14 : 40 + lines * 22 + 12) * u
+  ctx.fillStyle = 'rgba(8,12,14,.6)'; roundRect(ctx, x0, y0, pw, ph, 12 * u); ctx.fill()
+  let y = y0 + 22 * u
+  const tx = x0 + 10 * u
+  ctx.fillStyle = '#9fd8df'; ctx.font = `600 ${11 * u}px system-ui,sans-serif`; ctx.fillText(S.ex.name.toUpperCase(), tx, y)
   y += 30 * u
-  ctx.fillStyle = '#fff'; ctx.font = `800 ${30 * u}px system-ui,sans-serif`; ctx.fillText(`${sess.count}`, tx, y)
-  ctx.font = `600 ${13 * u}px system-ui,sans-serif`; ctx.fillStyle = '#c9d2d6'
-  ctx.fillText('reps', tx + (sess.count >= 10 ? 44 : 26) * u, y)
-  ctx.font = `700 ${15 * u}px system-ui,sans-serif`; ctx.fillStyle = YEL
-  ctx.fillText(sess.phaseName(F.lm ? F : null), tx + 110 * u, y - 4 * u)
+  ctx.fillStyle = '#fff'; ctx.font = `800 ${28 * u}px system-ui,sans-serif`; ctx.fillText(`${sess.count}`, tx, y)
+  ctx.font = `600 ${12 * u}px system-ui,sans-serif`; ctx.fillStyle = '#c9d2d6'
+  ctx.fillText('reps', tx + (sess.count >= 10 ? 42 : 24) * u, y)
+  ctx.font = `700 ${14 * u}px system-ui,sans-serif`; ctx.fillStyle = YEL
+  ctx.fillText(sess.phaseName(F.lm ? F : null), tx + 84 * u, y - 4 * u)
   const row = (label, val, color = '#fff') => {
-    y += 19 * u
-    ctx.font = `500 ${12.5 * u}px system-ui,sans-serif`; ctx.fillStyle = '#aeb9be'; ctx.fillText(label, tx, y)
-    ctx.font = `700 ${13.5 * u}px system-ui,sans-serif`; ctx.fillStyle = color; ctx.fillText(val, tx + 112 * u, y)
+    y += (full ? 19 : 22) * u
+    ctx.font = `500 ${(full ? 12.5 : 13) * u}px system-ui,sans-serif`; ctx.fillStyle = '#aeb9be'; ctx.fillText(label, tx, y)
+    ctx.font = `700 ${(full ? 13.5 : 15) * u}px system-ui,sans-serif`; ctx.fillStyle = color; ctx.fillText(val, tx + (full ? 112 : 62) * u, y)
   }
-  row('Ângulo', raw != null ? `${Math.round(raw)}° (${jointName(S.ex.joint[1])})` : 'não medido', raw != null ? '#fff' : BAD)
   const scores = sess.reps.map((r) => r.score)
-  row('Nota da rep', last ? `${last.score ?? '—'}/100 (rep ${last.n})` : 'aguardando 1ª rep', last ? scoreColor(last.score) : '#fff')
-  row('Anteriores', scores.length > 1 ? scores.slice(-7, -1).map((x) => x ?? '—').join(' · ') : '—')
-  const mpp = sess.mpp
-  row('Velocidade', mpp ? `${n1(Math.abs(sess.vel ?? 0), 2)} m/s ${sess.vel > 0.05 ? '↑' : sess.vel < -0.05 ? '↓' : ''}` : 'sem calibração (altura)')
-  row('Excêntrica', last ? `${n1(last.ecc)} s` : '—')
-  // gráfico da altura do ponto principal em relação à referência
-  y += 22 * u
-  ctx.font = `500 ${11 * u}px system-ui,sans-serif`; ctx.fillStyle = '#aeb9be'
-  const unit = mpp ? 'cm' : '× tronco'
-  ctx.fillText(`Altura da ${S.ex.key.label} vs ${S.ex.ref.label} (${unit})`, tx, y)
-  const cx = tx, cy = y + 6 * u, cw = pw - 24 * u, ch = 52 * u
-  const pts = sess.chart
-  if (pts.length > 2) {
-    const conv = (h) => (mpp ? h * mpp * 100 : sess.torso ? h / sess.torso : h)
-    const vals = pts.map((p) => conv(p.h))
-    let lo = Math.min(0, ...vals), hi = Math.max(0, ...vals)
-    if (hi - lo < 1e-6) hi = lo + 1
-    const t1 = pts.at(-1).t, t0 = t1 - 8
-    const X = (t) => cx + ((t - t0) / 8) * cw, Y = (v) => cy + ch - ((v - lo) / (hi - lo)) * ch
-    ctx.strokeStyle = 'rgba(255,255,255,.25)'; ctx.lineWidth = 1 * u
-    ctx.beginPath(); ctx.moveTo(cx, Y(0)); ctx.lineTo(cx + cw, Y(0)); ctx.stroke()
-    ctx.strokeStyle = YEL; ctx.lineWidth = 2 * u
-    ctx.beginPath(); pts.forEach((p, i) => (i ? ctx.lineTo(X(p.t), Y(vals[i])) : ctx.moveTo(X(p.t), Y(vals[i])))); ctx.stroke()
-    ctx.fillStyle = '#fff'; ctx.font = `700 ${11 * u}px system-ui,sans-serif`
-    ctx.fillText(mpp ? `${Math.round(vals.at(-1))}` : n1(vals.at(-1), 2), cx + cw - 30 * u, cy + 10 * u)
+  row('Ângulo', raw != null ? `${Math.round(raw)}°` : 'não medido', raw != null ? '#fff' : BAD)
+  row('Nota', last ? `${last.score ?? '—'}/100` : '—', last ? scoreColor(last.score) : '#fff')
+  if (full) {
+    row('Anteriores', scores.length > 1 ? scores.slice(-7, -1).map((x) => x ?? '—').join(' · ') : '—')
+    const mpp0 = sess.mpp
+    row('Velocidade', mpp0 ? `${n1(Math.abs(sess.vel ?? 0), 2)} m/s ${sess.vel > 0.05 ? '↑' : sess.vel < -0.05 ? '↓' : ''}` : 'sem altura = sem m/s')
+    row('Excêntrica', last ? `${n1(last.ecc)} s` : '—')
   }
-
-  // painel inferior: sinais ao vivo ou checagens da última rep
+  const mpp = sess.mpp
   const items = S.mode === 'running' && sess.liveIssues.length
     ? sess.liveIssues.map((i) => ({ ok: false, txt: i.msg }))
     : last ? last.checks.map((c) => ({ ok: c.ok, nm: !c.measured, txt: `${c.label}: ${c.txt}${c.measured ? ` (${c.crit})` : ''}` })) : []
+  const lh = 24 * u, bh = items.length ? items.length * lh + 14 * u : 0
+  const byBase = H - bh - 10 * u - (raw == null && S.mode === 'running' ? 34 * u : 0)
+
+  // gráfico: faixa fina logo acima das checagens (fora de ombros e braços)
+  {
+    const ch = 46 * u, cw = Math.min(W - 20 * u, 520 * u), cx = 10 * u, cy = byBase - ch - 26 * u
+    ctx.fillStyle = 'rgba(8,12,14,.6)'; roundRect(ctx, cx - 2 * u, cy - 20 * u, cw + 4 * u, ch + 26 * u, 10 * u); ctx.fill()
+    ctx.font = `600 ${13 * u}px system-ui,sans-serif`; ctx.fillStyle = '#c9d2d6'
+    const unit = mpp ? 'cm' : '× tronco'
+    ctx.fillText(`${S.ex.key.label} vs ${S.ex.ref.label} (${unit}) · acima da linha = ${S.ex.key.label} acima`, cx + 4 * u, cy - 5 * u)
+    const pts = sess.chart
+    if (pts.length > 2) {
+      const conv = (h) => (mpp ? h * mpp * 100 : sess.torso ? h / sess.torso : h)
+      const vals = pts.map((p) => conv(p.h))
+      let lo = Math.min(0, ...vals), hi = Math.max(0, ...vals)
+      if (hi - lo < 1e-6) hi = lo + 1
+      const t1 = pts.at(-1).t, t0 = t1 - 8
+      const X = (t) => cx + ((t - t0) / 8) * cw, Y = (v) => cy + ch - ((v - lo) / (hi - lo)) * ch
+      ctx.strokeStyle = 'rgba(255,255,255,.4)'; ctx.lineWidth = 1 * u
+      ctx.beginPath(); ctx.moveTo(cx, Y(0)); ctx.lineTo(cx + cw, Y(0)); ctx.stroke()
+      ctx.strokeStyle = YEL; ctx.lineWidth = 2 * u
+      ctx.beginPath(); pts.forEach((p, i) => (i ? ctx.lineTo(X(p.t), Y(vals[i])) : ctx.moveTo(X(p.t), Y(vals[i])))); ctx.stroke()
+      ctx.fillStyle = '#fff'; ctx.font = `700 ${13 * u}px system-ui,sans-serif`
+      ctx.fillText(mpp ? `${Math.round(vals.at(-1))}` : n1(vals.at(-1), 2), cx + cw - 40 * u, cy + 14 * u)
+    }
+  }
+
+  // painel inferior: sinais ao vivo ou checagens da última rep
   if (items.length) {
-    const lh = 21 * u, bh = items.length * lh + 14 * u, by = H - bh - 10 * u - (raw == null && S.mode === 'running' ? 34 * u : 0)
+    const by = byBase
     const bw = Math.min(W - 20 * u, 520 * u)
     ctx.fillStyle = 'rgba(8,12,14,.72)'; roundRect(ctx, 10 * u, by, bw, bh, 12 * u); ctx.fill()
     items.forEach((it, i) => {
-      ctx.font = `600 ${13 * u}px system-ui,sans-serif`
+      ctx.font = `600 ${15 * u}px system-ui,sans-serif`
       ctx.fillStyle = it.nm ? '#aeb9be' : it.ok ? OK : BAD
-      ctx.fillText(`${it.nm ? '–' : it.ok ? '✓' : '✗'} ${it.txt}`, 22 * u, by + 22 * u + i * lh)
+      ctx.fillText(`${it.nm ? '–' : it.ok ? '✓' : '✗'} ${it.txt}`, 22 * u, by + 24 * u + i * lh)
     })
   }
 }
