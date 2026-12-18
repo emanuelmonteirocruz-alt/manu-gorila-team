@@ -90,7 +90,7 @@ function renderHistory() {
   })
 }
 
-function show(id) { for (const s of ['setup', 'stage', 'report']) $(s).hidden = s !== id; window.scrollTo(0, 0) }
+function show(id) { if ($('lp')) $('lp').hidden = true; for (const s of ['setup', 'stage', 'report']) $(s).hidden = s !== id; window.scrollTo(0, 0) }
 
 // ───────────────────────── câmera e vídeo
 function camHelp(e) {
@@ -270,7 +270,7 @@ async function analyzeUpload(v) {
         S.frames.push(F)
         const ev = S.sess.push(F)
         if (ev.includes('extreme')) captureKey(v, F)
-        if (n++ % 3 === 0) { ctx.drawImage(v, 0, 0, W, H); skeleton(ctx, F, new Set()) }
+        if (n++ % 3 === 0) { try { ctx.drawImage(v, 0, 0, W, H); if (F.lm) skeleton(ctx, F, new Set()) } catch {} }
         avg = 0.7 * avg + 0.3 * (performance.now() - t0)
         if (!bench.tried || bench.after) {
           bench.ms += tDet; bench.n++
@@ -296,7 +296,7 @@ async function analyzeUpload(v) {
     S.frames.push(F)
     const ev = S.sess.push(F)
     if (ev.includes('extreme')) captureKey(v, F)
-    if (i % 5 === 0) { ctx.drawImage(v, 0, 0, W, H); skeleton(ctx, F, new Set()) }
+    if (i % 5 === 0) { ctx.drawImage(v, 0, 0, W, H); if (F.lm) skeleton(ctx, F, new Set()) }
     uploadStage(`Analisando… ${S.sess.count} rep(s) até agora`, 0.1 + 0.9 * Math.min(1, t / dur))
     if (i % 4 === 0) await idle()
   }
@@ -373,6 +373,7 @@ function loop() {
     }
   }
   draw(ctx, F)
+  if (performance.now() - (S.lpT || 0) > 250) { S.lpT = performance.now(); updatePanel(F) }
   if (S.mode === 'countdown') countdownOverlay(ctx, W, H)
 }
 
@@ -454,7 +455,7 @@ function beginRun() {
   S.mode = 'running'
   S.lastVT = -1
   S.keyCv = null
-  S.flash = null
+  S.flash = null; S.plumbBuf = []
   $('stop').hidden = false
   $('snap').hidden = false
   startRecording()
@@ -480,38 +481,75 @@ function captureKey(v, F) {
 
 function onRep() {
   const r = S.sess.reps.at(-1)
-  const out = (r.metrics || []).filter((m) => !m.inside).sort((a, b) => Math.abs(b.d) - Math.abs(a.d))
+  const out = (r.metrics || []).filter((m) => !m.inside).sort((x, y) => Math.abs(y.d) - Math.abs(x.d))
   const lf = (r.lineFails || [])[0]
-  S.flash = {
-    n: r.n, kind: lf ? 'line' : r.score == null ? 'learn' : out.length ? 'vary' : 'in', within: r.within, total: r.measuredN,
-    why: lf ? `${lf.label}: ${lf.txt}` : out[0] ? E.varyText(out[0]) : null, until: performance.now() + (lf ? 3200 : 2500),
-  }
+  const kind = lf ? 'line' : r.score == null ? 'learn' : out.length ? 'vary' : 'in'
+  const text = lf ? `Rep ${r.n}: fora do padrão do exercício · ${lf.label}: ${lf.txt}`
+    : kind === 'learn' ? `Rep ${r.n}: registrando o seu padrão`
+      : kind === 'vary' ? `Rep ${r.n}: variou do seu padrão · ${E.varyText(out[0])}`
+        : `Rep ${r.n}: no seu padrão`
+  S.flash = { n: r.n, kind, text }
   if (navigator.vibrate) try { navigator.vibrate(40) } catch {}
 }
 
 // ───────────────────────── desenho
-const BONES = [['shoulder', 'shoulder', 11, 12], ['hip', 'hip', 23, 24]]
-const LIMBS = [['shoulder', 'elbow'], ['elbow', 'wrist'], ['shoulder', 'hip'], ['hip', 'knee'], ['knee', 'ankle'], ['ankle', 'heel'], ['heel', 'foot'], ['ankle', 'foot']]
-const POINTS = [0, 7, 8, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32]
 const U = (W, H) => Math.max(W, H) / 640
 
+const LIME = '#c6f432'
+/** Lado do corpo mais visível (para vídeos de lado). */
+const nearSide = (F, side) => {
+  if (side !== 'both') return side
+  const vis = (s) => ['hip', 'knee', 'ankle', 'shoulder'].reduce((t, p) => t + (F.lm?.[E.IDX[p][s]]?.visibility ?? 0), 0)
+  return vis(1) > vis(0) ? 1 : 0
+}
+const sessSide = () => S.sess?.side ?? (S.sideSc[1] > S.sideSc[0] ? 1 : 0)
+/** Para onde o aluno olha: +1 direita, -1 esquerda. */
+const facingOf = (F, s) => { const n = F.lm?.[0], h = F.lm?.[E.IDX.hip[s]]; return n && h ? Math.sign((n.x - h.x) * F.W) || 1 : 1 }
+
+/** Esqueleto limpo: só o lado da câmera (ou os dois, de frente), linha fina e quatro pontos numerados (quadril, joelho, tronco, cabeça). */
 function skeleton(ctx, F, bad, k = 1) {
+  if (!F.lm) return
   const u = U(F.W, F.H) * k
-  const P = (i) => { const p = F.lm[i]; return { x: p.x * F.W * k, y: p.y * F.H * k, v: p.visibility ?? 0 } }
-  ctx.lineCap = 'round'
-  const line = (i, j, isBad) => {
-    const a = P(i), b = P(j)
-    if (a.v < 0.2 || b.v < 0.2) return
-    ctx.strokeStyle = isBad ? BAD : 'rgba(255,255,255,.85)'
-    ctx.lineWidth = (isBad ? 5 : 3) * u
-    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke()
+  const ex = S.ex
+  const lat = E.isLateral(F)
+  const sd0 = sessSide()
+  const both = (sd0 === 'both' || ex.view === 'frontal') && !lat
+  const sd = sd0 === 'both' ? nearSide(F, 'both') : sd0
+  const sides = both ? [0, 1] : [sd]
+  const arm = ['elbow', 'wrist'].some((p) => ex.joint.includes(p)) || ex.key.part === 'wrist'
+  const P = (part, s) => { const p = F.lm[E.IDX[part][s]]; return p && (p.visibility ?? 0) >= 0.3 ? { x: p.x * F.W * k, y: p.y * F.H * k } : null }
+  const segs = [['shoulder', 'hip'], ['hip', 'knee'], ['knee', 'ankle'], ['ankle', 'heel'], ['heel', 'foot'], ['ankle', 'foot'], ['ear', 'shoulder']]
+  if (arm) segs.push(['shoulder', 'elbow'], ['elbow', 'wrist'])
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round'
+  const dots = []
+  for (const s of sides) for (const [a, b] of segs) {
+    const A = P(a, s), B = P(b, s)
+    if (!A || !B) continue
+    const isBad = bad.has(`${a}-${b}`) || bad.has(`${b}-${a}`)
+    ctx.strokeStyle = isBad ? BAD : LIME; ctx.lineWidth = (isBad ? 5 : 3) * u
+    ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke()
+    dots.push(A, B)
   }
-  for (const [, , i, j] of BONES) line(i, j, false)
-  for (const [a, b] of LIMBS) for (const s of [0, 1]) line(E.IDX[a][s], E.IDX[b][s], bad.has(`${a}-${b}`) || bad.has(`${b}-${a}`))
-  for (const i of POINTS) {
-    const p = P(i)
-    ctx.fillStyle = p.v >= E.VIS ? OK : BAD
-    ctx.beginPath(); ctx.arc(p.x, p.y, 4.5 * u, 0, Math.PI * 2); ctx.fill()
+  if (both) for (const part of ['shoulder', 'hip']) {
+    const A = P(part, 0), B = P(part, 1)
+    if (A && B) { ctx.strokeStyle = LIME; ctx.lineWidth = 3 * u; ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke() }
+  }
+  for (const p of dots) {
+    ctx.fillStyle = '#fff'; ctx.strokeStyle = 'rgba(0,0,0,.5)'; ctx.lineWidth = 1.5 * u
+    ctx.beginPath(); ctx.arc(p.x, p.y, 4 * u, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
+  }
+  if (!both) {
+    const f = facingOf(F, sd)
+    ;[['hip', 1], ['knee', 2], ['shoulder', 3], ['ear', 4]].forEach(([part, n]) => {
+      const p = P(part, sd)
+      if (!p) return
+      const bx = p.x - f * 34 * u, by = p.y
+      ctx.strokeStyle = LIME; ctx.lineWidth = 2 * u
+      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(bx, by); ctx.stroke()
+      ctx.fillStyle = LIME; ctx.beginPath(); ctx.arc(bx, by, 11 * u, 0, Math.PI * 2); ctx.fill()
+      ctx.fillStyle = '#111'; ctx.font = `800 ${13 * u}px system-ui,sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
+      ctx.fillText(String(n), bx, by + 0.5 * u); ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'
+    })
   }
 }
 
@@ -547,6 +585,22 @@ function badBones(issues) {
   return s
 }
 
+const PLUMB = new Set(['agachamento', 'terra', 'stiff', 'remada', 'sumo'])
+const mediana = (v) => { const s = [...v].sort((x, y) => x - y); return s[Math.floor(s.length / 2)] }
+/** Meio do pé (média entre calcanhar e ponta), estável (mediana dos últimos quadros): prumo de referência para o peso. */
+function plumbOf(F, sd) {
+  const s = nearSide(F, sd)
+  const h = E.pt(F, 'heel', s), f = E.pt(F, 'foot', s)
+  if (h && f) { (S.plumbBuf ??= []).push((h.x + f.x) / 2); if (S.plumbBuf.length > 40) S.plumbBuf.shift() }
+  return S.plumbBuf?.length ? mediana(S.plumbBuf) : null
+}
+/** Distância do peso ao prumo do meio do pé, em cm (positivo = à frente). */
+function plumbOffset(F, sd, px, mpp) {
+  if (!mpp || px == null || !['wrist', 'shoulder'].includes(S.ex.key.part) || S.ex.id === 'sumo') return null
+  const s = nearSide(F, sd), kp = E.pt(F, S.ex.key.part, s)
+  return kp ? { kp, cm: (kp.x - px) * facingOf(F, s) * mpp * 100 } : null
+}
+
 function draw(ctx, F) {
   const { W, H } = F
   const u = U(W, H)
@@ -554,9 +608,23 @@ function draw(ctx, F) {
   const bad = badBones(sess?.liveIssues || [])
   if (F.lm) skeleton(ctx, F, bad)
   if (!sess || S.mode === 'framing') return
-
-  // trajetória e marcadores
   const last = sess.reps.at(-1)
+  const sd = sess.side
+
+  // prumo do meio do pé (agachamento, terra, stiff, remada, sumô de lado)
+  if (F.lm && ((PLUMB.has(S.ex.id) && S.ex.view !== 'frontal') || (S.ex.id === 'sumo' && E.isLateral(F)))) {
+    const px = plumbOf(F, sd)
+    if (px != null) {
+      const ank = E.pt(F, 'ankle', nearSide(F, sd))
+      ctx.save(); ctx.setLineDash([2 * u, 7 * u]); ctx.lineCap = 'round'; ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.lineWidth = 2.5 * u
+      ctx.beginPath(); ctx.moveTo(px, H * 0.06); ctx.lineTo(px, (ank?.y ?? H * 0.9) + 14 * u); ctx.stroke(); ctx.restore()
+      tag(ctx, 'meio do pé', px + 6 * u, (ank?.y ?? H * 0.9) + 34 * u, u, '#fff', 'rgba(0,0,0,.55)', 11)
+      const po = plumbOffset(F, sd, px, sess.mpp)
+      if (po) tag(ctx, `${po.cm >= 0 ? '+' : ''}${Math.round(po.cm)} cm`, po.kp.x + 12 * u, po.kp.y - 12 * u, u, '#fff', Math.abs(po.cm) <= 5 ? 'rgba(15,110,122,.9)' : 'rgba(176,112,0,.92)', 13)
+    }
+  }
+
+  // trajetória (só quando pedida)
   if (S.showPath) {
     if (sess.cur) {
       dotted(ctx, sess.lastPath, 'rgba(255,214,10,.35)', u)
@@ -565,86 +633,21 @@ function draw(ctx, F) {
   }
 
   // ângulo principal no vértice
-  const raw = F.lm ? E.signal(F, S.ex, sess.side) : null
+  const raw = F.lm ? E.signal(F, S.ex, sd) : null
   if (raw != null) {
-    const vx = E.mid(F, S.ex.joint[1], sess.side)
+    const vx = E.mid(F, S.ex.joint[1], sd)
     if (vx) tag(ctx, S.ex.sigShow ? S.ex.sigShow(raw)[1] : `${Math.round(raw)}°`, vx.x + 14 * u, vx.y - 10 * u, u, '#fff', 'rgba(15,110,122,.9)', 16)
   } else if (S.mode === 'running') {
-    tag(ctx, 'Ponto principal não visível: quadro fora das métricas', 16 * u, H - 20 * u, u, '#fff', 'rgba(217,58,43,.9)')
+    tag(ctx, 'Ponto principal não visível: quadro fora das métricas', 16 * u, H - 64 * u, u, '#fff', 'rgba(217,58,43,.9)')
   }
 
-  // painel ao vivo: compacto por padrão (não cobre ombros e braços); toque na tela alterna o detalhado
-  const full = S.expanded
-  const pw = full ? Math.min(W * 0.62, 300 * u) : Math.min(W * 0.4, 190 * u), x0 = 8 * u, y0 = 8 * u
-  const lines = (full ? 5 : 2) + (S.ex.checks.some((k) => k.pat) ? 1 : 0)
-  const ph = (full ? 40 + lines * 19 + 14 : 40 + lines * 22 + 12) * u
-  ctx.fillStyle = 'rgba(8,12,14,.6)'; roundRect(ctx, x0, y0, pw, ph, 12 * u); ctx.fill()
-  let y = y0 + 22 * u
-  const tx = x0 + 10 * u
-  ctx.fillStyle = '#9fd8df'; ctx.font = `600 ${11 * u}px system-ui,sans-serif`; ctx.fillText(S.ex.name.toUpperCase(), tx, y)
-  y += 30 * u
-  ctx.fillStyle = '#fff'; ctx.font = `800 ${28 * u}px system-ui,sans-serif`; ctx.fillText(`${sess.count}`, tx, y)
-  ctx.font = `600 ${12 * u}px system-ui,sans-serif`; ctx.fillStyle = '#c9d2d6'
-  ctx.fillText('reps', tx + (sess.count >= 10 ? 42 : 24) * u, y)
-  ctx.font = `700 ${14 * u}px system-ui,sans-serif`; ctx.fillStyle = YEL
-  ctx.fillText(sess.phaseName(F.lm ? F : null), tx + 84 * u, y - 4 * u)
-  const row = (label, val, color = '#fff') => {
-    y += (full ? 19 : 22) * u
-    ctx.font = `500 ${(full ? 12.5 : 13) * u}px system-ui,sans-serif`; ctx.fillStyle = '#aeb9be'; ctx.fillText(label, tx, y)
-    ctx.font = `700 ${(full ? 13.5 : 15) * u}px system-ui,sans-serif`; ctx.fillStyle = color; ctx.fillText(val, tx + (full ? 112 : 74) * u, y)
-  }
-  const scores = sess.reps.map((r) => r.score)
-  const anterior = scores.length > 1 ? scores.slice(-7, -1).map((x) => (x == null ? '—' : `${x}%`)).join(' · ') : '—'
-  const sh = raw != null ? (S.ex.sigShow ? S.ex.sigShow(raw) : ['Ângulo', `${Math.round(raw)}°`]) : [S.ex.sigShow ? S.ex.sigShow(0)[0] : 'Ângulo', 'não medido']
-  row(sh[0], sh[1], raw != null ? '#fff' : BAD)
-  if (S.ex.checks.some((k) => k.pat)) row('Movimento', !last ? '—' : last.lineFails?.length ? 'fora do padrão' : 'no padrão', !last ? '#fff' : last.lineFails?.length ? BAD : TEAL)
-  row('Padrão', !last ? '—' : last.score == null ? `registrando (${sess.count}/${E.MIN_PATTERN})` : `${last.within}/${last.measuredN} no padrão`, last?.score == null ? '#fff' : last.within === last.measuredN ? TEAL : AMBER)
-  if (full) {
-    row('Anteriores', anterior)
-    const mpp0 = sess.mpp
-    row('Velocidade', mpp0 ? `${n1(Math.abs(sess.vel ?? 0), 2)} m/s ${sess.vel > 0.05 ? '↑' : sess.vel < -0.05 ? '↓' : ''}` : 'sem altura = sem m/s')
-    row('Excêntrica', last ? `${n1(last.ecc)} s` : '—')
-  }
-  const mpp = sess.mpp
-  const items = last ? last.checks.filter((c) => c.measured).map((c) => ({ nm: !c.measured, line: !!c.pat && c.measured, bad: !!c.pat && c.measured && !c.ok, out: !c.pat && c.inside === false, txt: `${c.label}: ${c.txt}${!c.pat && c.inside === false ? ` · seu padrão ${c.patTxt}` : ''}` })) : []
-  const lh = 24 * u, bh = items.length ? items.length * lh + 14 * u : 0
-  const byBase = H - bh - 10 * u - (raw == null && S.mode === 'running' ? 34 * u : 0)
-
-  // gráfico: faixa fina logo acima das checagens (fora de ombros e braços)
-  {
-    const ch = 46 * u, cw = Math.min(W - 20 * u, 520 * u), cx = 10 * u, cy = byBase - ch - 26 * u
-    ctx.fillStyle = 'rgba(8,12,14,.6)'; roundRect(ctx, cx - 2 * u, cy - 20 * u, cw + 4 * u, ch + 26 * u, 10 * u); ctx.fill()
-    ctx.font = `600 ${13 * u}px system-ui,sans-serif`; ctx.fillStyle = '#c9d2d6'
-    const unit = mpp ? 'cm' : '× tronco'
-    ctx.fillText(`${S.ex.key.label} vs ${S.ex.ref.label} (${unit}) · acima da linha = ${S.ex.key.label} acima`, cx + 4 * u, cy - 5 * u)
-    const pts = sess.chart
-    if (pts.length > 2) {
-      const conv = (h) => (mpp ? h * mpp * 100 : sess.torso ? h / sess.torso : h)
-      const vals = pts.map((p) => conv(p.h))
-      let lo = Math.min(0, ...vals), hi = Math.max(0, ...vals)
-      if (hi - lo < 1e-6) hi = lo + 1
-      const t1 = pts.at(-1).t, t0 = t1 - 8
-      const X = (t) => cx + ((t - t0) / 8) * cw, Y = (v) => cy + ch - ((v - lo) / (hi - lo)) * ch
-      ctx.strokeStyle = 'rgba(255,255,255,.4)'; ctx.lineWidth = 1 * u
-      ctx.beginPath(); ctx.moveTo(cx, Y(0)); ctx.lineTo(cx + cw, Y(0)); ctx.stroke()
-      ctx.strokeStyle = YEL; ctx.lineWidth = 2 * u
-      ctx.beginPath(); pts.forEach((p, i) => (i ? ctx.lineTo(X(p.t), Y(vals[i])) : ctx.moveTo(X(p.t), Y(vals[i])))); ctx.stroke()
-      ctx.fillStyle = '#fff'; ctx.font = `700 ${13 * u}px system-ui,sans-serif`
-      ctx.fillText(mpp ? `${Math.round(vals.at(-1))}` : n1(vals.at(-1), 2), cx + cw - 40 * u, cy + 14 * u)
-    }
-  }
-
-  // painel inferior: sinais ao vivo ou checagens da última rep
-  if (items.length) {
-    const by = byBase
-    const bw = Math.min(W - 20 * u, 520 * u)
-    ctx.fillStyle = 'rgba(8,12,14,.72)'; roundRect(ctx, 10 * u, by, bw, bh, 12 * u); ctx.fill()
-    items.forEach((it, i) => {
-      ctx.font = `600 ${15 * u}px system-ui,sans-serif`
-      ctx.fillStyle = it.nm ? '#aeb9be' : it.bad ? '#ff6a5e' : it.out ? AMBER : '#fff'
-      ctx.fillText(`${it.nm ? '–' : it.bad ? '✗' : it.line ? '✓' : it.out ? '↔' : '•'} ${it.txt}`, 22 * u, by + 24 * u + i * lh)
-    })
-  }
+  // marcador mínimo: exercício, repetições e fase
+  const pw = Math.min(W * 0.4, 190 * u), ph = 58 * u
+  ctx.fillStyle = 'rgba(8,12,14,.6)'; roundRect(ctx, 8 * u, 8 * u, pw, ph, 12 * u); ctx.fill()
+  ctx.fillStyle = '#9fd8df'; ctx.font = `600 ${11 * u}px system-ui,sans-serif`; ctx.fillText(S.ex.name.toUpperCase(), 18 * u, 28 * u)
+  ctx.fillStyle = '#fff'; ctx.font = `800 ${28 * u}px system-ui,sans-serif`; ctx.fillText(`${sess.count}`, 18 * u, 58 * u)
+  ctx.font = `600 ${12 * u}px system-ui,sans-serif`; ctx.fillStyle = '#c9d2d6'; ctx.fillText('reps', (sess.count >= 10 ? 60 : 42) * u, 58 * u)
+  ctx.font = `700 ${14 * u}px system-ui,sans-serif`; ctx.fillStyle = YEL; ctx.fillText(sess.phaseName(F.lm ? F : null), 102 * u, 54 * u)
   flashBanner(ctx, W, H, u)
 }
 function flashBanner(ctx, W, H, u) {
@@ -657,17 +660,104 @@ function flashBanner(ctx, W, H, u) {
     ctx.fillStyle = el > MAX_S - 10 ? '#ffd60a' : '#fff'; ctx.fillText(txt, W - wdt - 8 * u + 8 * u, 8 * u + 20 * u)
   }
   const f = S.flash
-  if (f && performance.now() < f.until) {
-    const x = Math.max(W * 0.42, 150 * u), w = W - x - 8 * u, h = (f.why ? 58 : 38) * u, y = 8 * u
-    ctx.fillStyle = f.kind === 'line' ? 'rgba(190,40,30,.95)' : f.kind === 'vary' ? 'rgba(176,112,0,.93)' : f.kind === 'in' ? 'rgba(15,110,122,.93)' : 'rgba(60,70,76,.93)'
+  if (f) {
+    const h = 40 * u, x = 8 * u, w = W - 16 * u, y = H - h - 10 * u
+    ctx.fillStyle = f.kind === 'line' ? 'rgba(190,40,30,.95)' : f.kind === 'vary' ? 'rgba(176,112,0,.95)' : f.kind === 'in' ? 'rgba(15,110,122,.95)' : 'rgba(60,70,76,.95)'
     roundRect(ctx, x, y, w, h, 10 * u); ctx.fill()
-    ctx.fillStyle = '#fff'; ctx.font = `800 ${(f.kind === 'line' ? 14.5 : 16) * u}px system-ui,sans-serif`
-    const head = f.kind === 'line' ? `Rep ${f.n} · fora do padrão` : f.kind === 'learn' ? `Rep ${f.n} · registrando padrão` : f.kind === 'in' ? `Rep ${f.n} · no seu padrão` : `Rep ${f.n} · variou do padrão`
-    ctx.fillText(head, x + 10 * u, y + 24 * u)
-    if (f.why) { ctx.font = `600 ${13 * u}px system-ui,sans-serif`; ctx.fillText(f.why.length > 36 ? `${f.why.slice(0, 35)}…` : f.why, x + 10 * u, y + 45 * u) }
+    ctx.fillStyle = '#fff'; ctx.font = `700 ${15 * u}px system-ui,sans-serif`
+    let t = f.text
+    while (t.length > 8 && ctx.measureText(t).width > w - 20 * u) t = `${t.slice(0, -2)}…`
+    ctx.fillText(t, x + 10 * u, y + 26 * u)
   }
 }
 const jointName = (p) => partName(p)
+
+
+// ───────────────────────── painel em coluna (abaixo do vídeo; não cobre o aluno nem entra no vídeo gravado)
+const velArrow = (v) => (v > 0.05 ? '▲' : v < -0.05 ? '▼' : '')
+function liveNumbers(F, sd) {
+  if (!F?.lm) return []
+  const s = nearSide(F, sd), out = []
+  const lat = S.ex.view !== 'frontal' || E.isLateral(F)
+  if (lat) {
+    const hipA = E.jointAngle(F, ['shoulder', 'hip', 'knee'], s), kneeA = E.jointAngle(F, ['hip', 'knee', 'ankle'], s), lean = E.trunkLean(F, s, true)
+    const ear = E.pt(F, 'ear', s), sh = E.pt(F, 'shoulder', s), hp = E.pt(F, 'hip', s)
+    const head = ear && sh && hp ? E.angle3(ear, sh, hp) : null
+    out.push(['1', 'Quadril', hipA == null ? '—' : `${Math.round(hipA)}°`], ['2', 'Joelho', kneeA == null ? '—' : `${Math.round(kneeA)}°`],
+      ['3', 'Tronco inclinado', lean == null ? '—' : `${Math.round(Math.abs(lean))}°`], ['4', 'Cabeça × tronco', head == null ? '—' : `${Math.round(head)}°`])
+  } else {
+    const raw = E.signal(F, S.ex, sd)
+    out.push(['•', S.ex.sigShow ? S.ex.sigShow(0)[0] : 'Ângulo', raw == null ? '—' : S.ex.sigShow ? S.ex.sigShow(raw)[1] : `${Math.round(raw)}°`])
+  }
+  return out
+}
+
+function chartInto(cv, sess) {
+  const dpr = 2, w = cv.clientWidth || 320, h = 84
+  if (cv.width !== w * dpr) { cv.width = w * dpr; cv.height = h * dpr }
+  const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h)
+  const pts = sess.chart, mpp = sess.mpp
+  if (pts.length < 3) return
+  const vals = pts.map((p) => (mpp ? p.h * mpp * 100 : sess.torso ? p.h / sess.torso : p.h))
+  let lo = Math.min(0, ...vals), hi = Math.max(0, ...vals)
+  if (hi - lo < 1e-6) hi = lo + 1
+  const t1 = pts.at(-1).t, t0 = t1 - 10
+  const X = (t) => ((t - t0) / 10) * (w - 8) + 4, Y = (v) => h - 6 - ((v - lo) / (hi - lo)) * (h - 14)
+  c.strokeStyle = 'rgba(255,255,255,.25)'; c.lineWidth = 1; c.beginPath(); c.moveTo(0, Y(0)); c.lineTo(w, Y(0)); c.stroke()
+  c.strokeStyle = TEAL; c.lineWidth = 2; c.lineJoin = 'round'; c.beginPath()
+  pts.forEach((p, i) => (i ? c.lineTo(X(p.t), Y(vals[i])) : c.moveTo(X(p.t), Y(vals[i])))); c.stroke()
+  c.fillStyle = TEAL; c.beginPath(); c.arc(X(pts.at(-1).t), Y(vals.at(-1)), 4, 0, Math.PI * 2); c.fill()
+}
+
+function updatePanel(F) {
+  const lp = $('lp'), sess = S.sess
+  if (!lp || !sess || !['running', 'done'].includes(S.mode)) { if (lp) lp.hidden = true; return }
+  lp.hidden = false
+  const ex = S.ex, last = sess.reps.at(-1), mpp = sess.mpp
+  // fases
+  const ph = F ? sess.phaseName(F.lm ? F : null) : ''
+  $('lpTabs').innerHTML = ex.phases.map((p) => `<span class="${p === ph ? 'on' : ''}">${esc(p)}</span>`).join('')
+  // cartões de repetição: consistência com o próprio padrão + uma barrinha por medida
+  const cards = sess.reps.slice(-6)
+  $('lpReps').innerHTML = cards.length ? cards.map((r) => {
+    const seg = r.checks.map((c) => `<i class="${!c.measured ? 'g' : c.pat && !c.ok ? 'r' : !c.pat && c.inside === false ? 'a' : 'k'}"></i>`).join('')
+    return `<div class="rc ${r.lineFails?.length ? 'bad' : ''}"><small>rep ${r.n}</small><b>${r.score == null ? '—' : `${r.score}%`}</b><span class="seg">${seg}</span></div>`
+  }).join('') : '<p class="lpn">As repetições aparecem aqui.</p>'
+  // velocidade e curva
+  const v = sess.vel
+  $('lpVel').innerHTML = mpp ? `<b>${n1(Math.abs(v ?? 0), 2)}</b> <span>m/s ${velArrow(v ?? 0)}</span>` : '<span>informe a altura para ver m/s</span>'
+  chartInto($('lpChart'), sess)
+  // números da última repetição
+  if (last) {
+    const first = sess.reps.find((r) => r.peakVel != null)
+    const vsFirst = last.peakVel != null && first?.peakVel ? Math.round((last.peakVel / first.peakVel - 1) * 100) : null
+    $('lpNumsT').textContent = `Números da rep ${last.n}`
+    $('lpNums').innerHTML = [
+      ['Fase excêntrica', `${n1(last.ecc)} s`], ['Fase concêntrica', `${n1(last.conT)} s`],
+      ['Pico de velocidade', last.peakVel != null ? `${n1(last.peakVel, 2)} m/s` : '—'], [`Pico vs rep ${first?.n ?? 1}`, vsFirst == null ? '—' : `${vsFirst > 0 ? '+' : ''}${vsFirst}%`],
+      ['Amplitude', `${n1(last.rom, 0)}°`], ['Medidas no padrão', last.score == null ? 'registrando' : `${last.within}/${last.measuredN}`],
+    ].map(([k, x]) => `<div><small>${esc(k)}</small><b>${esc(x)}</b></div>`).join('')
+  } else { $('lpNumsT').textContent = 'Números da repetição'; $('lpNums').innerHTML = '<p class="lpn">Disponíveis ao fechar a 1ª repetição.</p>' }
+  // ao vivo
+  const live = liveNumbers(F, sess.side)
+  const extra = []
+  if (F?.lm && PLUMB.has(ex.id)) {
+    const px = plumbOf(F, sess.side), po = px != null ? plumbOffset(F, sess.side, px, mpp) : null
+    if (po) extra.push(['Peso vs meio do pé', `${po.cm >= 0 ? '+' : ''}${Math.round(po.cm)} cm ${po.cm >= 0 ? 'à frente' : 'atrás'}`])
+  }
+  if (mpp && F?.lm) {
+    const k = E.mid(F, ex.key.part, sess.side), rf = E.mid(F, ex.ref.part, sess.side)
+    if (k && rf) extra.push([`${ex.key.label.replace(/ \(.*/, '')} vs ${ex.ref.label}`, `${Math.round((rf.y - k.y) * mpp * 100)} cm`])
+  }
+  $('lpLive').innerHTML = live.map(([n, k, x]) => `<li><span class="nb">${n}</span>${esc(k)}<b>${esc(x)}</b></li>`).join('') + extra.map(([k, x]) => `<li><span class="nb p"></span>${esc(k)}<b>${esc(x)}</b></li>`).join('')
+  // checagens da última repetição: linha do exercício primeiro
+  if (last) {
+    const ck = last.checks.filter((c) => c.measured).sort((x, y) => (y.pat ? 1 : 0) - (x.pat ? 1 : 0))
+    const nm = last.checks.length - ck.length
+    $('lpChT').textContent = `Checagens da rep ${last.n}`
+    $('lpCh').innerHTML = ck.map((c) => `<li class="${c.pat && !c.ok ? 'r' : !c.pat && c.inside === false ? 'a' : ''}"><span>${c.pat ? (c.ok ? '✓' : '✗') : c.inside === false ? '↔' : '•'}</span>${esc(c.label)}<b>${esc(c.txt)}</b></li>`).join('') + (nm ? `<li class="g"><span>–</span>+${nm} no relatório</li>` : '')
+  } else { $('lpChT').textContent = 'Checagens'; $('lpCh').innerHTML = '<li class="g"><span>–</span>aguardando a 1ª repetição</li>' }
+}
 
 // ───────────────────────── foto anotada
 const CHECK_BONES = {
@@ -875,7 +965,7 @@ async function renderExport(opts) {
   const rows = report.reps.map((r) => packRep(r, 0))
   const fresh = new E.Session(S.ex, { side: S.sideUsed, heightCm: num('height') })
   for (const F of S.calibFrames || []) fresh.calibrate(F)
-  S.abort = false; S.auto = true; S.source = 'file'; S.mode = 'running'; S.flash = null; S.sess = fresh; S.showPath = false
+  S.abort = false; S.auto = true; S.source = 'file'; S.mode = 'running'; S.flash = null; S.plumbBuf = []; S.sess = fresh; S.showPath = false
   cv.width = W; cv.height = H
   show('stage'); $('framing').hidden = false
   for (const id of ['start', 'flip', 'stop', 'snap']) $(id).hidden = true
@@ -898,6 +988,7 @@ async function renderExport(opts) {
         ctx.drawImage(v, 0, 0, W, H)
         if (lastF) draw(ctx, lastF)
         drawGuides(ctx, 1, 0, 0, rows, t, opts, U(W, H))
+        if (performance.now() - (S.lpT || 0) > 250) { S.lpT = performance.now(); updatePanel(lastF) }
         uploadStage(`Gerando vídeo… ${Math.round((t / dur) * 100)}%`, t / dur)
         requestAnimationFrame(tick)
       }

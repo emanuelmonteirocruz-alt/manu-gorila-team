@@ -43,6 +43,19 @@ button:focus-visible,.btn:focus-within,select:focus-visible,input:focus-visible{
 .bar{display:flex;flex-wrap:wrap;gap:8px;padding:10px 12px;max-width:900px;margin:0 auto}
 .bar button{flex:1 1 140px;background:#1d2327;border-color:#333b40;color:#fff}
 .bar .danger{background:var(--bad);border-color:var(--bad)}
+
+#lp{max-width:900px;margin:0 auto;padding:8px 12px 4px;background:#10171b;color:#e8eef0;border-top:1px solid #222c31}
+#lp h4{margin:12px 0 6px;font-size:13px;color:#8fd3dc;border-bottom:1px solid #26343a;padding-bottom:4px;font-weight:700}
+#lp .tabs{display:flex;gap:6px}#lp .tabs span{flex:1;text-align:center;font-size:12.5px;padding:7px 2px;border-radius:8px;background:#1b252a;color:#8a979d}#lp .tabs span.on{background:#2aa7b8;color:#fff;font-weight:700}
+#lp .reps{display:flex;gap:6px;margin:8px 0;overflow-x:auto}.rc{min-width:74px;background:#1b252a;border:1px solid #26343a;border-radius:10px;padding:6px 8px}.rc.bad{border-color:#c0392b}
+.rc small{display:block;color:#8a979d;font-size:11px}.rc b{font-size:20px}.rc .seg{display:flex;gap:2px;margin-top:4px}.rc .seg i{flex:1;height:4px;border-radius:2px;background:#34c759}.rc .seg i.g{background:#3a464c}.rc .seg i.a{background:#ffb340}.rc .seg i.r{background:#ff5a4d}
+#lp .vrow{display:flex;gap:10px;align-items:flex-end;margin:6px 0}#lpVel{min-width:96px;font-size:13px;color:#8a979d}#lpVel b{font-size:30px;color:#fff;font-weight:800}
+#lpChart{flex:1;height:84px;width:100%;min-width:0}
+#lp .nums{display:grid;grid-template-columns:1fr 1fr;gap:8px 14px}#lp .nums small{display:block;color:#8a979d;font-size:12px}#lp .nums b{font-size:17px}
+#lp .lst{list-style:none;padding:0;margin:0}#lp .lst li{display:flex;align-items:center;gap:8px;padding:5px 0;font-size:14px;border-bottom:1px solid #1d282d}#lp .lst li b{margin-left:auto;font-weight:700}
+.nb{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:#c6f432;color:#111;font-size:12px;font-weight:800;flex:none}.nb.p{background:#9b8cff}
+#lp .chk li span{width:16px;text-align:center;flex:none;color:#34c759;font-weight:800}#lp .chk li.r{color:#ff6a5e}#lp .chk li.r span{color:#ff6a5e}#lp .chk li.a{color:#ffb340}#lp .chk li.a span{color:#ffb340}#lp .chk li.g{color:#8a979d}#lp .chk li.g span{color:#8a979d}
+.lpn{color:#8a979d;font-size:13px;margin:4px 0}
 #stage .note{color:#aab4ba;text-align:center;padding:0 12px}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
 .kpis div{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px}
@@ -113,6 +126,14 @@ ol,ul{padding-left:20px}li{margin:4px 0}
       <div id="pbar" hidden><i></i></div>
       <button id="start" class="primary" disabled>Iniciar</button>
     </div>
+  </div>
+  <div id="lp" hidden>
+    <div id="lpTabs" class="tabs"></div>
+    <div id="lpReps" class="reps"></div>
+    <div class="vrow"><div id="lpVel"></div><canvas id="lpChart"></canvas></div>
+    <h4 id="lpNumsT">Números da repetição</h4><div id="lpNums" class="nums"></div>
+    <h4>Ao vivo</h4><ul id="lpLive" class="lst"></ul>
+    <h4 id="lpChT">Checagens</h4><ul id="lpCh" class="lst chk"></ul>
   </div>
   <div class="bar">
     <button id="flip">Trocar câmera</button>
