@@ -163,6 +163,19 @@ function armsSpread(F) {
   return den ? (Math.acos(Math.max(-1, Math.min(1, d(v[0], v[1]) / den))) * 180) / Math.PI : null
 }
 
+
+/** Inclinação da coxa (quadril → joelho) em relação à vertical, como sinal 180° (em pé) → 90° (coxa paralela) → menos (mais fundo).
+ *  Conta a repetição pela profundidade da coxa, não pelo ângulo do joelho: quem leva o quadril mais para trás (fêmur longo, tornozelo com
+ *  pouca mobilidade) flexiona menos o joelho para a mesma profundidade e deixaria de ser contado. */
+function thighSignal(F, side) {
+  const h = pt(F, 'hip', side), k = pt(F, 'knee', side)
+  if (!h || !k) return null
+  const dx = k.x - h.x, dy = k.y - h.y, len = Math.hypot(dx, dy)
+  if (!len) return null
+  return 180 - (Math.acos(Math.max(-1, Math.min(1, dy / len))) * 180) / Math.PI
+}
+const thighShow = (v) => ['Coxa', `${Math.round(180 - v)}° da vertical`]
+
 /** Sinal principal da contagem: ângulo da articulação, ou `sig` quando o exercício não tem uma articulação única (voador). */
 export function signal(F, ex, side) { return ex.sig ? ex.sig(F, side) : ang(F, ex.joint, side) }
 
@@ -175,7 +188,7 @@ export function signal(F, ex, side) { return ex.sig ? ex.sig(F, side) : ang(F, e
  */
 export const EXERCISES = [
   {
-    id: 'agachamento', name: 'Agachamento', view: 'lateral', joint: KNEE, rest: 'high', lo: 140, hi: 160, alpha: 0.4, holdMs: 90, minRepMs: 700,
+    id: 'agachamento', name: 'Agachamento', view: 'lateral', joint: KNEE, sig: thighSignal, sigShow: thighShow, rest: 'high', lo: 140, hi: 160, alpha: 0.4, holdMs: 90, minRepMs: 700,
     phases: ['Descida', 'Fundo', 'Subida', 'Topo'], ecc: 'leave', conDir: 1,
     key: { part: 'shoulder', label: 'barra (ombros)' }, ref: { part: 'hip', label: 'quadril' }, keyFrame: 'fundo',
     required: ['shoulder', 'hip', 'knee', 'ankle'],
@@ -387,7 +400,7 @@ export const EXERCISES = [
     ],
   },
   {
-    id: 'hack', name: 'Agachamento no Hack / Smith', view: 'lateral', joint: KNEE, rest: 'high', lo: 140, hi: 160, alpha: 0.4, holdMs: 90, minRepMs: 800,
+    id: 'hack', name: 'Agachamento no Hack / Smith', view: 'lateral', joint: KNEE, sig: thighSignal, sigShow: thighShow, rest: 'high', lo: 140, hi: 160, alpha: 0.4, holdMs: 90, minRepMs: 800,
     phases: ['Descida', 'Fundo', 'Subida', 'Topo'], ecc: 'leave', conDir: 1,
     key: { part: 'shoulder', label: 'ombros' }, ref: { part: 'hip', label: 'quadril' }, keyFrame: 'fundo',
     required: ['shoulder', 'hip', 'knee', 'ankle'],
@@ -402,7 +415,7 @@ export const EXERCISES = [
     ],
   },
   {
-    id: 'bulgaro', name: 'Búlgaro / afundo (estacionário)', view: 'lateral', joint: KNEE, rest: 'high', lo: 140, hi: 160, alpha: 0.4, holdMs: 90, minRepMs: 800,
+    id: 'bulgaro', name: 'Búlgaro / afundo (estacionário)', view: 'lateral', joint: KNEE, sig: thighSignal, sigShow: thighShow, rest: 'high', lo: 140, hi: 160, alpha: 0.4, holdMs: 90, minRepMs: 800,
     phases: ['Descida', 'Fundo', 'Subida', 'Topo'], ecc: 'leave', conDir: 1,
     key: { part: 'shoulder', label: 'ombros' }, ref: { part: 'hip', label: 'quadril' }, keyFrame: 'fundo',
     required: ['shoulder', 'hip', 'knee', 'ankle'],
@@ -573,6 +586,25 @@ export const EXERCISES = [
 
 const GROUP = { agachamento: 'Pernas', legpress: 'Pernas', hack: 'Pernas', bulgaro: 'Pernas', stiff: 'Pernas', terra: 'Pernas', sumo: 'Pernas', pelvica: 'Pernas', supino: 'Peito', inclinado: 'Peito', paralelas: 'Peito', voador: 'Peito', puxada: 'Costas', barrafixa: 'Costas', remada: 'Costas', elevacao: 'Ombros', frontal: 'Ombros', desenvolvimento: 'Ombros', pushpress: 'Ombros', rosca: 'Braços' }
 for (const e of EXERCISES) e.group = GROUP[e.id] ?? 'Outros'
+
+/** Nomes neutros das medidas: descrevem o que é medido, sem dizer o que é certo (a referência fica em `crit`). */
+const NEUTRAL = {
+  'Fase excêntrica controlada': 'Tempo da fase excêntrica', 'Calcanhar no chão': 'Subida do calcanhar', 'Barra em linha reta': 'Desvio horizontal da barra',
+  'Quadril estendido no topo': 'Extensão do quadril no topo', 'Barra perto das pernas': 'Distância da barra às pernas', 'Quadril e ombro sobem juntos': 'Inclinação extra do tronco na saída',
+  'Sem jogar o tronco para trás': 'Inclinação do tronco para trás no topo', 'Joelho estendido no topo': 'Extensão do joelho no topo', 'Joelhos abertos': 'Abertura dos joelhos',
+  'Extensão completa no topo': 'Extensão no topo (joelho e quadril)', 'Simetria esquerda/direita': 'Diferença entre esquerda e direita', 'Tronco sem desviar para o lado': 'Inclinação lateral do tronco',
+  'Barra nivelada': 'Desnível da barra', 'Amplitude (descida)': 'Amplitude da descida', 'Barra estável': 'Desvio horizontal da barra', 'Quadril no banco': 'Movimento do quadril',
+  'Braço estendido na volta': 'Extensão do braço na volta', 'Tronco parado': 'Oscilação do tronco', 'Ombros longe das orelhas': 'Distância ombro–orelha', 'Contração completa': 'Flexão máxima do cotovelo',
+  'Extensão embaixo': 'Extensão do cotovelo embaixo', 'Cotovelo parado': 'Deslocamento do braço', 'Sem balanço do tronco': 'Oscilação do tronco', 'Altura': 'Altura do braço',
+  'Sem passar do ombro': 'Altura máxima do braço', 'Cotovelo fixo': 'Variação do ângulo do cotovelo', 'Cotovelo travado no topo': 'Extensão do cotovelo no topo', 'Sem arquear em cima': 'Inclinação para trás no topo',
+  'Costas no encosto': 'Oscilação do tronco', 'Sem balançar para frente': 'Deslocamento horizontal do corpo', 'Quadril para trás': 'Flexão do quadril', 'Joelho quase fixo': 'Variação do joelho',
+  'Joelho perto de 90° no topo': 'Ângulo do joelho no topo', 'Pés parados': 'Deslocamento dos pés', 'Cabeça acima da barra': 'Altura da cabeça em relação às mãos', 'Braço estendido embaixo': 'Extensão do braço embaixo',
+  'Sem balançar': 'Oscilação do corpo', 'Puxada completa': 'Flexão do cotovelo na puxada', 'Tronco inclinado': 'Inclinação do tronco', 'Sem arquear a lombar': 'Inclinação para trás no topo',
+  'Sem afundar demais': 'Flexão mínima do cotovelo', 'Tronco inclinado (ênfase peito)': 'Inclinação do tronco', 'Abertura (alongamento)': 'Abertura dos braços', 'Fechamento (contração)': 'Fechamento dos braços',
+  'Cotovelo semi-flexionado fixo': 'Variação do ângulo do cotovelo', 'Profundidade do dip': 'Flexão do joelho no dip', 'Tronco vertical no dip': 'Inclinação do tronco no dip', 'Extensão no topo': 'Extensão no topo',
+}
+const BY_ID = { 'pelvica.bottom': 'Flexão do quadril embaixo', 'desenvolvimento.depth': 'Flexão do cotovelo embaixo' }
+for (const e of EXERCISES) for (const c of e.checks) c.label = BY_ID[`${e.id}.${c.id}`] ?? NEUTRAL[c.label] ?? c.label
 
 export const getExercise = (id) => EXERCISES.find((e) => e.id === id)
 
@@ -765,12 +797,6 @@ export class Session {
             this.state = 3
           } else if (this.hold('out2', out, t)) { this.state = 1; delete this.pending.out2 }
         }
-        // sinais ao vivo
-        for (const k of ex.checks) {
-          if (!k.live) continue
-          const r = k.live(F, c, cur)
-          if (r && !r.ok) this.liveIssues.push({ id: k.id, ...r })
-        }
         break
       }
     }
@@ -799,6 +825,7 @@ export class Session {
     if (!r) { this.partials++; return false }
     r.n = this.reps.length + 1
     this.reps.push(r)
+    applyPattern(this.reps) // padrão do próprio aluno, recalculado a cada repetição
     return true
   }
 
@@ -851,11 +878,92 @@ export class Session {
       try { res = k.eval(r, c) } catch { res = null }
       return { id: k.id, label: k.label, weight: k.weight, crit: k.crit, measured: !!res, ...(res ?? { v: null, ok: null, txt: 'não medido' }) }
     })
-    r.score = score(r.checks)
+    r.score = null
     r.measuredWeight = r.checks.filter((x) => x.measured).reduce((a, b) => a + b.weight, 0)
     this.lastPath = r.path
     return r
   }
+}
+
+
+// ───────────────────────── padrão biomecânico do próprio aluno (sem certo/errado)
+const unitOf = (txt) => (/°\s*$/.test(txt) ? 'deg' : /%\s*$/.test(txt) ? 'pct' : /\ss\s*$/.test(txt) ? 'sec' : 'num')
+const FLOOR = { deg: 6, pct: 0.06, sec: 0.35, num: 0.08 }
+const fmtU = (v, unit) => (v == null || !Number.isFinite(v) ? '—' : unit === 'deg' ? `${Math.round(v)}°` : unit === 'pct' ? `${Math.round(v * 100)}%` : unit === 'sec' ? `${v.toFixed(1).replace('.', ',')} s` : v.toFixed(2).replace('.', ','))
+const med = (v) => percentile(v, 0.5)
+export const MIN_PATTERN = 3
+
+/** Tolerância de uma métrica = maior entre o piso do tipo (6°, 0,35 s…), 10% do valor típico e 2 desvios robustos do próprio aluno. */
+function tolerance(vals, unit) {
+  const m = med(vals), mad = med(vals.map((x) => Math.abs(x - m)))
+  return Math.max(FLOOR[unit], 0.1 * Math.abs(m), 2 * 1.4826 * mad)
+}
+
+function metricsOf(r) {
+  const out = r.checks.filter((c) => c.measured && Number.isFinite(c.v)).map((c) => ({ id: c.id, label: c.label, v: c.v, txt: c.txt, unit: unitOf(c.txt) }))
+  if (!r.checks.some((c) => c.id === 'ecc')) out.push({ id: '_ecc', label: 'Tempo da fase excêntrica', v: r.ecc, txt: sec(r.ecc), unit: 'sec' })
+  out.push({ id: '_con', label: 'Tempo da fase concêntrica', v: r.conT, txt: sec(r.conT), unit: 'sec' })
+  out.push({ id: '_rom', label: 'Amplitude do movimento', v: r.rom, txt: deg(r.rom), unit: 'deg' })
+  return out
+}
+
+/**
+ * Compara cada repetição com o valor típico (mediana) do próprio aluno na série. Não existe "certo" ou "errado":
+ * o que se mostra é o padrão dele e as repetições que saíram dele. Precisa de pelo menos MIN_PATTERN repetições.
+ */
+export function applyPattern(reps) {
+  const pat = {}
+  const all = reps.map(metricsOf)
+  for (const ms of all) for (const m of ms) (pat[m.id] ??= { id: m.id, label: m.label, unit: m.unit, vals: [] }).vals.push(m.v)
+  for (const p of Object.values(pat)) if (p.vals.length >= MIN_PATTERN) { p.median = med(p.vals); p.tol = tolerance(p.vals, p.unit) }
+  reps.forEach((r, i) => {
+    const dev = []
+    let within = 0, sumAbs = 0
+    for (const m of all[i]) {
+      const p = pat[m.id]
+      if (p.median == null) continue
+      const d = (m.v - p.median) / p.tol, inside = Math.abs(d) <= 1
+      if (inside) within++
+      sumAbs += Math.min(3, Math.abs(d))
+      dev.push({ id: m.id, label: m.label, v: m.v, txt: m.txt, unit: m.unit, median: p.median, medianTxt: fmtU(p.median, m.unit), tol: p.tol, d, inside })
+      const c = r.checks.find((x) => x.id === m.id)
+      if (c) { c.inside = inside; c.dev = d; c.patTxt = fmtU(p.median, m.unit) }
+    }
+    r.metrics = dev
+    r.within = within
+    r.measuredN = dev.length
+    r.meanAbs = dev.length ? sumAbs / dev.length : null
+    r.score = dev.length ? Math.round((100 * within) / dev.length) : null // consistência com o padrão do próprio aluno
+  })
+  return pat
+}
+
+/** Frase curta para o aluno/treinador sobre uma repetição que saiu do padrão. */
+export function varyText(m) {
+  const dir = m.d > 0 ? 'maior' : 'menor'
+  return `${m.label}: ${m.txt} (seu padrão ${m.medianTxt}, ${dir})`
+}
+
+/** Melhor execução = a repetição mais próxima do padrão do aluno (mais métricas dentro; desempate pelo menor desvio médio e maior amplitude). */
+export function bestRep(reps) {
+  const c = reps.filter((r) => r.measuredN > 0)
+  if (c.length < MIN_PATTERN) return null
+  return c.slice().sort((a, b) => b.within / b.measuredN - a.within / a.measuredN || a.meanAbs - b.meanAbs || b.rom - a.rom)[0]
+}
+
+/** Métricas que mudaram do começo para o fim da série mais do que a tolerância (sinal de fadiga ou de perda de controle). */
+export function trendOf(reps, pat) {
+  const n = reps.length
+  if (n < 6) return []
+  const k = Math.max(2, Math.floor(n / 3))
+  const pick = (rs, id) => rs.map((r) => r.metrics?.find((m) => m.id === id)?.v).filter(Number.isFinite)
+  const out = []
+  for (const p of Object.values(pat)) {
+    if (p.median == null) continue
+    const a = med(pick(reps.slice(0, k), p.id)), b = med(pick(reps.slice(-k), p.id))
+    if (Number.isFinite(a) && Number.isFinite(b) && Math.abs(b - a) > p.tol) out.push({ id: p.id, label: p.label, from: fmtU(a, p.unit), to: fmtU(b, p.unit), delta: b - a })
+  }
+  return out
 }
 
 export function score(checks) {
@@ -869,17 +977,17 @@ export function score(checks) {
 export function summarize(session, meta) {
   const ex = session.ex
   const reps = session.reps
-  const stats = ex.checks.map((k) => {
-    const res = reps.map((r) => r.checks.find((c) => c.id === k.id)).filter((c) => c?.measured)
-    const pass = res.filter((c) => c.ok).length
-    const vals = res.map((c) => c.v).filter(Number.isFinite)
-    return { id: k.id, label: k.label, weight: k.weight, crit: k.crit, cue: k.cue, fix: k.fix, measured: res.length, pass, rate: res.length ? pass / res.length : null, mean: vals.length ? MEAN(vals) : null, sample: res[0]?.txt }
+  const pat = applyPattern(reps)
+  const crit = Object.fromEntries(ex.checks.map((k) => [k.id, k.crit]))
+  const stats = Object.values(pat).map((p) => {
+    const dev = reps.map((r) => r.metrics?.find((m) => m.id === p.id)).filter(Boolean)
+    const out = dev.filter((m) => !m.inside)
+    return { id: p.id, label: p.label, unit: p.unit, ref: crit[p.id] ?? null, measured: p.vals.length, median: p.median ?? null, tol: p.tol ?? null, medianTxt: p.median != null ? fmtU(p.median, p.unit) : '—', min: fmtU(Math.min(...p.vals), p.unit), max: fmtU(Math.max(...p.vals), p.unit), outReps: reps.filter((r) => r.metrics?.some((m) => m.id === p.id && !m.inside)).map((r) => r.n), out: out.length }
   })
   const scores = reps.map((r) => r.score).filter((x) => x != null)
   const vel = reps.map((r) => r.peakVel).filter((x) => x != null)
-  const right = stats.filter((s) => s.measured && s.rate >= 0.8)
-  const fix = stats.filter((s) => s.measured && s.rate < 0.8).sort((a, b) => b.weight * (1 - b.rate) - a.weight * (1 - a.rate))
-  const notMeasured = stats.filter((s) => !s.measured)
+  const best = bestRep(reps)
+  const notMeasured = ex.checks.filter((k) => !reps.some((r) => r.checks.find((c) => c.id === k.id)?.measured))
   return {
     date: new Date().toISOString(),
     exercise: ex.id, exerciseName: ex.name, ...meta,
@@ -891,33 +999,35 @@ export function summarize(session, meta) {
     avgPeakVel: vel.length ? MEAN(vel) : null,
     calibrated: session.mpp != null,
     invalidPct: session.frames ? session.invalid / session.frames : 0,
-    stats, right, fix, notMeasured,
-    cue: fix[0]?.cue ?? null,
+    stats, notMeasured: notMeasured.map((k) => ({ id: k.id, label: k.label })),
+    trend: trendOf(reps, pat),
+    bestRep: best?.n ?? null,
+    bestText: best ? `${best.within} de ${best.measuredN} métricas dentro do padrão` : null,
   }
-}
-
-export function lossLines(r) {
-  return r.checks.filter((c) => c.measured && !c.ok).map((c) => `−${c.weight} ${c.label} (${c.txt}; critério ${c.crit})`)
 }
 
 const fmtN = (v, d = 0) => (v == null || !Number.isFinite(v) ? '—' : v.toFixed(d).replace('.', ','))
 
-/** Compara duas análises. Limiar de "igual" por métrica. */
+/** Compara duas análises. Sem "melhor" ou "pior": só mostra o que mudou em relação à análise anterior do mesmo aluno. */
 export function compare(prev, cur) {
   const rows = []
-  const add = (label, a, b, d, unit, eq, higherBetter = true) => {
+  const add = (label, a, b, d, unit, eq) => {
     if (a == null || b == null || !Number.isFinite(a) || !Number.isFinite(b)) { rows.push({ label, a: fmtN(a, d), b: fmtN(b, d), diff: '—', status: 'sem dado' }); return }
     const diff = b - a
-    const status = Math.abs(diff) <= eq ? 'igual' : (diff > 0) === higherBetter ? 'melhorou' : 'piorou'
+    const status = Math.abs(diff) <= eq ? 'igual' : diff > 0 ? 'maior' : 'menor'
     rows.push({ label, a: `${fmtN(a, d)}${unit}`, b: `${fmtN(b, d)}${unit}`, diff: `${diff > 0 ? '+' : ''}${fmtN(diff, d)}${unit}`, status })
   }
-  add('Nota média', prev.avgScore, cur.avgScore, 0, '', 2)
-  add('Amplitude média', prev.avgRom, cur.avgRom, 0, '°', 3)
-  add('Excêntrica média', prev.avgEcc, cur.avgEcc, 1, ' s', 0.2)
-  add('Velocidade de pico média', prev.avgPeakVel, cur.avgPeakVel, 2, ' m/s', 0.03)
+  add('Consistência média (métricas dentro do padrão)', prev.avgScore, cur.avgScore, 0, ' %', 8)
+  add('Amplitude média', prev.avgRom, cur.avgRom, 0, '°', 6)
+  add('Excêntrica média', prev.avgEcc, cur.avgEcc, 1, ' s', 0.35)
+  add('Velocidade de pico média', prev.avgPeakVel, cur.avgPeakVel, 2, ' m/s', 0.05)
   for (const s of cur.stats) {
     const p = prev.stats?.find((x) => x.id === s.id)
-    add(`${s.label} (% de reps dentro)`, p?.rate != null ? p.rate * 100 : null, s.rate != null ? s.rate * 100 : null, 0, ' p.p.', 10)
+    if (s.median == null) continue
+    if (s.unit === 'pct') add(`${s.label} (valor típico)`, p?.median != null ? p.median * 100 : null, s.median * 100, 0, ' %', (s.tol ?? 0.06) * 100)
+    else if (s.unit === 'sec') add(`${s.label} (valor típico)`, p?.median ?? null, s.median, 1, ' s', s.tol ?? 0.35)
+    else if (s.unit === 'deg') add(`${s.label} (valor típico)`, p?.median ?? null, s.median, 0, '°', s.tol ?? 6)
+    else add(`${s.label} (valor típico)`, p?.median ?? null, s.median, 2, '', s.tol ?? 0.08)
   }
   if (prev.load != null || cur.load != null) rows.push({ label: 'Carga', a: prev.load != null ? `${fmtN(prev.load, 1)} kg` : '—', b: cur.load != null ? `${fmtN(cur.load, 1)} kg` : '—', diff: prev.load != null && cur.load != null ? `${cur.load - prev.load > 0 ? '+' : ''}${fmtN(cur.load - prev.load, 1)} kg` : '—', status: 'referência' })
   return rows
@@ -938,37 +1048,39 @@ const rangeText = (ns) => {
   return out.join(', ')
 }
 
-/** Em que ponto da série a técnica caiu (nota < 80). Retorna texto ou null. Não afirma falha muscular: só aponta o padrão. */
+/** Em que ponto da série o aluno saiu do próprio padrão (consistência < 80%). Não afirma falha muscular nem erro: só aponta o padrão. */
 export function fatigueLine(rows) {
   const r = rows.filter((x) => x.score != null)
   if (r.length < 3) return null
-  const bad = r.filter((x) => x.score < 80).map((x) => x.n), good = r.filter((x) => x.score >= 80).map((x) => x.n)
-  if (!bad.length) return `Todas as ${r.length} repetições dentro do padrão (nota 80 ou mais).`
-  if (!good.length) return 'Nenhuma repetição chegou à nota 80.'
-  const first = bad[0]
-  if (good.every((n) => n < first) && first > r.length / 2) return `Repetições 1 a ${first - 1} dentro do padrão; os erros começam na ${first} (de ${r.length}). Padrão compatível com fadiga no fim da série.`
-  return `Dentro do padrão: ${rangeText(good)}. Fora (nota abaixo de 80): ${rangeText(bad)}.`
+  const varied = r.filter((x) => x.score < 80).map((x) => x.n), steady = r.filter((x) => x.score >= 80).map((x) => x.n)
+  if (!varied.length) return `As ${r.length} repetições ficaram dentro do padrão do aluno.`
+  if (!steady.length) return 'Muita variação entre as repetições: o padrão do aluno ainda não se firmou.'
+  const first = varied[0]
+  if (steady.every((n) => n < first) && first > r.length / 2) return `Repetições 1 a ${first - 1} dentro do padrão do aluno; a variação começa na ${first} (de ${r.length}). Compatível com fadiga no fim da série.`
+  return `Dentro do padrão: ${rangeText(steady)}. Com variação: ${rangeText(varied)}.`
 }
 
 export function summaryText(sum, reps) {
   const L = []
   const head = [sum.exerciseName, sum.student, sum.load != null ? `${fmtN(sum.load, 1)} kg` : null, new Date(sum.date).toLocaleDateString('pt-BR')].filter(Boolean).join(' · ')
   L.push(`*Análise de técnica — ${head}*`)
-  L.push(`${sum.reps} repetições · nota média ${sum.avgScore ?? '—'}/100`)
+  L.push(`${sum.reps} repetições · ${sum.avgScore != null ? `${sum.avgScore}% das métricas dentro do padrão do aluno (média)` : 'padrão ainda não definido (menos de 3 repetições)'}`)
   L.push(`Excêntrica média ${fmtN(sum.avgEcc, 1)} s · concêntrica ${fmtN(sum.avgCon, 1)} s · amplitude ${fmtN(sum.avgRom)}°${sum.avgPeakVel != null ? ` · velocidade de pico ${fmtN(sum.avgPeakVel, 2)} m/s` : ''}`)
-  L.push(`Notas por repetição: ${reps.map((r) => r.score ?? '—').join(' · ')}`)
   const fl = fatigueLine(reps.map((r) => ({ n: r.n, score: r.score })))
   if (fl) L.push(fl)
-  if (sum.right.length) L.push(`\n✅ Certo: ${sum.right.map((s) => `${s.label} (${s.pass}/${s.measured})`).join('; ')}`)
-  if (sum.fix.length) L.push(`\n🔧 Corrigir:\n${sum.fix.map((s, i) => `${i + 1}. ${s.label}: ${s.measured - s.pass}/${s.measured} fora (${s.crit}). ${s.fix}`).join('\n')}`)
-  if (sum.cue) L.push(`\n🗣 Comando: "${sum.cue}"`)
+  const typical = sum.stats.filter((s) => s.median != null && !s.id.startsWith('_')).slice(0, 6)
+  if (typical.length) L.push(`\n📐 Padrão do aluno: ${typical.map((s) => `${s.label} ${s.medianTxt}`).join('; ')}`)
+  const varied = reps.filter((r) => r.metrics?.some((m) => !m.inside))
+  if (varied.length) L.push(`\n↔ Variações:\n${varied.map((r) => `Rep ${r.n}: ${r.metrics.filter((m) => !m.inside).map(varyText).join('; ')}`).join('\n')}`)
+  if (sum.trend?.length) L.push(`\n📈 Do começo ao fim da série: ${sum.trend.map((t) => `${t.label} ${t.from} → ${t.to}`).join('; ')}`)
+  if (sum.bestRep) L.push(`\n⭐ Melhor execução: rep ${sum.bestRep} (${sum.bestText})`)
   return L.join('\n')
 }
 
 export function csv(reps, ex) {
-  const head = ['rep', 'tempo_excentrica_s', 'tempo_concentrica_s', 'amplitude_graus', 'velocidade_pico_m_s', 'nota', ...ex.checks.flatMap((k) => [`${k.id}_valor`, `${k.id}_ok`])]
+  const head = ['rep', 'tempo_excentrica_s', 'tempo_concentrica_s', 'amplitude_graus', 'velocidade_pico_m_s', 'consistencia_pct', ...ex.checks.flatMap((k) => [`${k.id}_valor`, `${k.id}_no_padrao`])]
   const rows = reps.map((r) => [r.n, r.ecc.toFixed(2), r.conT.toFixed(2), r.rom.toFixed(0), r.peakVel != null ? r.peakVel.toFixed(2) : '', r.score ?? '',
-    ...ex.checks.flatMap((k) => { const c = r.checks.find((x) => x.id === k.id); return c?.measured ? [Number.isFinite(c.v) ? c.v.toFixed(2) : '', c.ok ? 'sim' : 'nao'] : ['nao medido', ''] })])
+    ...ex.checks.flatMap((k) => { const c = r.checks.find((x) => x.id === k.id); return c?.measured ? [Number.isFinite(c.v) ? c.v.toFixed(2) : '', c.inside == null ? '' : c.inside ? 'sim' : 'nao'] : ['nao medido', ''] })])
   return [head, ...rows].map((r) => r.join(';')).join('\n')
 }
 
@@ -977,12 +1089,15 @@ export function claudePrompt(sum, reps, cmp) {
   L.push(`Sou personal trainer. Analisei por vídeo (1 câmera, MediaPipe) uma série de ${sum.exerciseName}${sum.student ? ` do aluno ${sum.student}` : ''}.`)
   const ficha = [sum.load != null && `carga ${sum.load} kg`, sum.heightCm && `altura ${sum.heightCm} cm`, sum.bodyKg && `peso ${sum.bodyKg} kg`, sum.goal && `objetivo: ${sum.goal}`].filter(Boolean)
   if (ficha.length) L.push(`Dados: ${ficha.join(', ')}.`)
-  L.push(`\nResultado: ${sum.reps} repetições, nota média ${sum.avgScore ?? '—'}/100, excêntrica média ${fmtN(sum.avgEcc, 1)} s, concêntrica ${fmtN(sum.avgCon, 1)} s, amplitude média ${fmtN(sum.avgRom)}°${sum.avgPeakVel != null ? `, velocidade de pico média ${fmtN(sum.avgPeakVel, 2)} m/s` : ''}.`)
-  L.push('Checagens (reps dentro do critério / medidas; média):')
-  for (const s of sum.stats) L.push(`- ${s.label} [${s.crit}]: ${s.measured ? `${s.pass}/${s.measured}; média ${s.sample?.includes('%') ? pct(s.mean) : fmtN(s.mean, s.mean < 3 ? 2 : 0)}` : 'não medido'}`)
-  L.push(`Notas por repetição: ${reps.map((r) => r.score ?? '—').join(', ')}.`)
-  if (cmp?.length) L.push(`\nComparação com a análise anterior: ${cmp.filter((r) => r.status === 'melhorou' || r.status === 'piorou').map((r) => `${r.label} ${r.a} → ${r.b} (${r.status})`).join('; ') || 'sem mudanças fora da margem'}.`)
-  L.push(`\nMonte o treino desta semana para corrigir os pontos fracos acima em ordem de prioridade (${sum.fix.map((s) => s.label).join(', ') || 'nenhum ponto fraco'}): exercícios, séries, repetições, intervalo, cadência e a progressão de carga para o ${sum.exerciseName}. Considere que a câmera mede geometria e tempo, não força nem ativação muscular.`)
+  L.push('Não existe certo ou errado absoluto: cada pessoa tem proporções (comprimento de fêmur e tronco) e mobilidade (tornozelo, quadril) diferentes, que mudam inclinação do tronco, posição do quadril e profundidade. Avalie a execução em relação ao padrão do próprio aluno.')
+  L.push(`\nResultado: ${sum.reps} repetições, ${sum.avgScore != null ? `${sum.avgScore}% das métricas dentro do padrão do aluno (média)` : 'padrão não definido'}, excêntrica média ${fmtN(sum.avgEcc, 1)} s, concêntrica ${fmtN(sum.avgCon, 1)} s, amplitude média ${fmtN(sum.avgRom)}°${sum.avgPeakVel != null ? `, velocidade de pico média ${fmtN(sum.avgPeakVel, 2)} m/s` : ''}.`)
+  L.push('Padrão do aluno (valor típico; variação medida entre as repetições):')
+  for (const s of sum.stats) if (s.median != null) L.push(`- ${s.label}: típico ${s.medianTxt} (de ${s.min} a ${s.max})${s.out ? `; saíram do padrão as reps ${s.outReps.join(', ')}` : ''}`)
+  const fl = fatigueLine(reps.map((r) => ({ n: r.n, score: r.score })))
+  if (fl) L.push(`\n${fl}`)
+  if (sum.trend?.length) L.push(`Do começo ao fim da série: ${sum.trend.map((t) => `${t.label} ${t.from} → ${t.to}`).join('; ')}.`)
+  if (cmp?.length) L.push(`\nComparação com a análise anterior: ${cmp.filter((r) => r.status === 'maior' || r.status === 'menor').map((r) => `${r.label} ${r.a} → ${r.b}`).join('; ') || 'sem mudanças fora da margem'}.`)
+  L.push(`\nMonte o treino desta semana respeitando a biomecânica individual deste aluno: exercícios e variações que cabem nas proporções e mobilidade dele, séries, repetições, intervalo, cadência e progressão de carga para o ${sum.exerciseName}, com atenção ao ponto da série em que o padrão começa a variar. Considere que a câmera mede geometria e tempo, não força nem ativação muscular.`)
   if (sum.bodyKg && sum.goal) L.push(`\nCom peso ${sum.bodyKg} kg${sum.heightCm ? `, altura ${sum.heightCm} cm` : ''} e objetivo "${sum.goal}", ajuste a dieta: calorias diárias, proteína (g/kg e total), e sugestões de pré e pós-treino.`)
   return L.join('\n')
 }

@@ -3,7 +3,7 @@ import * as E from './engine.js'
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0'
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task'
 const HKEY = 'manuLiveHistory.v1'
-const BR = '#0f6e7a', OK = '#34c759', BAD = '#ff3b30', YEL = '#ffd60a'
+const BR = '#0f6e7a', OK = '#34c759', BAD = '#ff3b30', YEL = '#ffd60a', TEAL = '#4fd1c5', AMBER = '#ffb340'
 
 const $ = (id) => document.getElementById(id)
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
@@ -76,7 +76,7 @@ function saveHistory(list) { try { localStorage.setItem(HKEY, JSON.stringify(lis
 function renderHistory() {
   const h = history().slice().reverse().slice(0, 12)
   $('hist').innerHTML = h.length
-    ? h.map((x) => `<div><span>${esc(new Date(x.date).toLocaleDateString('pt-BR'))} · ${esc(x.student || 'sem nome')} · ${esc(x.exerciseName)}${x.load ? ` · ${esc(n1(x.load))} kg` : ''}</span><b>${x.avgScore ?? '—'}/100</b>${x.hasVideo ? `<button data-rever="${esc(x.id)}">Rever vídeo</button>` : ''}</div>`).join('') + '<button id="clearHist" style="margin-top:8px">Apagar histórico</button>'
+    ? h.map((x) => `<div><span>${esc(new Date(x.date).toLocaleDateString('pt-BR'))} · ${esc(x.student || 'sem nome')} · ${esc(x.exerciseName)}${x.load ? ` · ${esc(n1(x.load))} kg` : ''}</span><b>${x.avgScore != null ? `${x.avgScore}% no padrão` : '—'}</b>${x.hasVideo ? `<button data-rever="${esc(x.id)}">Rever vídeo</button>` : ''}</div>`).join('') + '<button id="clearHist" style="margin-top:8px">Apagar histórico</button>'
     : '<p class="note">Nenhuma análise salva ainda.</p>'
   $('hist').querySelectorAll('[data-rever]').forEach((b) => (b.onclick = () => reviewSaved(h.find((x) => x.id === b.dataset.rever))))
   const c = $('clearHist')
@@ -420,9 +420,12 @@ function captureKey(v, F) {
 
 function onRep() {
   const r = S.sess.reps.at(-1)
-  const fail = r.checks.find((c) => c.measured && !c.ok)
-  S.flash = { ok: (r.score ?? 0) >= 80, n: r.n, score: r.score, why: fail ? `${fail.label}: ${fail.txt}` : null, until: performance.now() + 2500 }
-  if (navigator.vibrate) try { navigator.vibrate(r.score >= 80 ? 40 : [40, 60, 40]) } catch {}
+  const out = (r.metrics || []).filter((m) => !m.inside).sort((a, b) => Math.abs(b.d) - Math.abs(a.d))
+  S.flash = {
+    n: r.n, kind: r.score == null ? 'learn' : out.length ? 'vary' : 'in', within: r.within, total: r.measuredN,
+    why: out[0] ? E.varyText(out[0]) : null, until: performance.now() + 2500,
+  }
+  if (navigator.vibrate) try { navigator.vibrate(40) } catch {}
 }
 
 // ───────────────────────── desenho
@@ -487,7 +490,7 @@ function draw(ctx, F) {
   const { W, H } = F
   const u = U(W, H)
   const sess = S.sess
-  const bad = sess && S.mode === 'running' ? badBones(sess.liveIssues) : new Set()
+  const bad = new Set()
   if (F.lm) skeleton(ctx, F, bad)
   if (!sess || S.mode === 'framing') return
 
@@ -507,7 +510,7 @@ function draw(ctx, F) {
   const raw = F.lm ? E.signal(F, S.ex, sess.side) : null
   if (raw != null) {
     const vx = E.mid(F, S.ex.joint[1], sess.side)
-    if (vx) tag(ctx, `${Math.round(raw)}°`, vx.x + 14 * u, vx.y - 10 * u, u, '#fff', 'rgba(15,110,122,.9)', 16)
+    if (vx) tag(ctx, S.ex.sigShow ? S.ex.sigShow(raw)[1] : `${Math.round(raw)}°`, vx.x + 14 * u, vx.y - 10 * u, u, '#fff', 'rgba(15,110,122,.9)', 16)
   } else if (S.mode === 'running') {
     tag(ctx, 'Ponto principal não visível: quadro fora das métricas', 16 * u, H - 20 * u, u, '#fff', 'rgba(217,58,43,.9)')
   }
@@ -533,18 +536,18 @@ function draw(ctx, F) {
     ctx.font = `700 ${(full ? 13.5 : 15) * u}px system-ui,sans-serif`; ctx.fillStyle = color; ctx.fillText(val, tx + (full ? 112 : 62) * u, y)
   }
   const scores = sess.reps.map((r) => r.score)
-  row('Ângulo', raw != null ? `${Math.round(raw)}°` : 'não medido', raw != null ? '#fff' : BAD)
-  row('Nota', last ? `${last.score ?? '—'}/100` : '—', last ? scoreColor(last.score) : '#fff')
+  const anterior = scores.length > 1 ? scores.slice(-7, -1).map((x) => (x == null ? '—' : `${x}%`)).join(' · ') : '—'
+  const sh = raw != null ? (S.ex.sigShow ? S.ex.sigShow(raw) : ['Ângulo', `${Math.round(raw)}°`]) : [S.ex.sigShow ? S.ex.sigShow(0)[0] : 'Ângulo', 'não medido']
+  row(sh[0], sh[1], raw != null ? '#fff' : BAD)
+  row('Padrão', !last ? '—' : last.score == null ? `registrando (${sess.count}/${E.MIN_PATTERN})` : `${last.within}/${last.measuredN} no padrão`, last?.score == null ? '#fff' : last.within === last.measuredN ? TEAL : AMBER)
   if (full) {
-    row('Anteriores', scores.length > 1 ? scores.slice(-7, -1).map((x) => x ?? '—').join(' · ') : '—')
+    row('Anteriores', anterior)
     const mpp0 = sess.mpp
     row('Velocidade', mpp0 ? `${n1(Math.abs(sess.vel ?? 0), 2)} m/s ${sess.vel > 0.05 ? '↑' : sess.vel < -0.05 ? '↓' : ''}` : 'sem altura = sem m/s')
     row('Excêntrica', last ? `${n1(last.ecc)} s` : '—')
   }
   const mpp = sess.mpp
-  const items = S.mode === 'running' && sess.liveIssues.length
-    ? sess.liveIssues.map((i) => ({ ok: false, txt: i.msg }))
-    : last ? last.checks.map((c) => ({ ok: c.ok, nm: !c.measured, txt: `${c.label}: ${c.txt}${c.measured ? ` (${c.crit})` : ''}` })) : []
+  const items = last ? last.checks.map((c) => ({ nm: !c.measured, out: c.inside === false, txt: `${c.label}: ${c.txt}${c.inside === false ? ` · seu padrão ${c.patTxt}` : ''}` })) : []
   const lh = 24 * u, bh = items.length ? items.length * lh + 14 * u : 0
   const byBase = H - bh - 10 * u - (raw == null && S.mode === 'running' ? 34 * u : 0)
 
@@ -579,8 +582,8 @@ function draw(ctx, F) {
     ctx.fillStyle = 'rgba(8,12,14,.72)'; roundRect(ctx, 10 * u, by, bw, bh, 12 * u); ctx.fill()
     items.forEach((it, i) => {
       ctx.font = `600 ${15 * u}px system-ui,sans-serif`
-      ctx.fillStyle = it.nm ? '#aeb9be' : it.ok ? OK : BAD
-      ctx.fillText(`${it.nm ? '–' : it.ok ? '✓' : '✗'} ${it.txt}`, 22 * u, by + 24 * u + i * lh)
+      ctx.fillStyle = it.nm ? '#aeb9be' : it.out ? AMBER : '#fff'
+      ctx.fillText(`${it.nm ? '–' : it.out ? '↔' : '•'} ${it.txt}`, 22 * u, by + 24 * u + i * lh)
     })
   }
   flashBanner(ctx, W, H, u)
@@ -596,14 +599,15 @@ function flashBanner(ctx, W, H, u) {
   }
   const f = S.flash
   if (f && performance.now() < f.until) {
-    const x = Math.max(W * 0.42, 150 * u), w = W - x - 8 * u, h = (f.why && !f.ok ? 58 : 38) * u, y = 8 * u
-    ctx.fillStyle = f.ok ? 'rgba(26,158,99,.92)' : 'rgba(217,58,43,.93)'; roundRect(ctx, x, y, w, h, 10 * u); ctx.fill()
-    ctx.fillStyle = '#fff'; ctx.font = `800 ${17 * u}px system-ui,sans-serif`
-    ctx.fillText(`Rep ${f.n} ${f.ok ? '✓ certa' : '✗ errada'} · ${f.score ?? '—'}`, x + 10 * u, y + 25 * u)
-    if (f.why && !f.ok) { ctx.font = `600 ${13 * u}px system-ui,sans-serif`; ctx.fillText(f.why.length > 34 ? `${f.why.slice(0, 33)}…` : f.why, x + 10 * u, y + 46 * u) }
+    const x = Math.max(W * 0.42, 150 * u), w = W - x - 8 * u, h = (f.why ? 58 : 38) * u, y = 8 * u
+    ctx.fillStyle = f.kind === 'vary' ? 'rgba(176,112,0,.93)' : f.kind === 'in' ? 'rgba(15,110,122,.93)' : 'rgba(60,70,76,.93)'
+    roundRect(ctx, x, y, w, h, 10 * u); ctx.fill()
+    ctx.fillStyle = '#fff'; ctx.font = `800 ${16 * u}px system-ui,sans-serif`
+    const head = f.kind === 'learn' ? `Rep ${f.n} · registrando padrão` : f.kind === 'in' ? `Rep ${f.n} · no seu padrão` : `Rep ${f.n} · variou do padrão`
+    ctx.fillText(head, x + 10 * u, y + 24 * u)
+    if (f.why) { ctx.font = `600 ${13 * u}px system-ui,sans-serif`; ctx.fillText(f.why.length > 36 ? `${f.why.slice(0, 35)}…` : f.why, x + 10 * u, y + 45 * u) }
   }
 }
-const scoreColor = (s) => (s == null ? '#fff' : s >= 80 ? OK : s >= 60 ? YEL : BAD)
 const jointName = (p) => partName(p)
 
 // ───────────────────────── foto anotada
@@ -616,7 +620,7 @@ const CHECK_BONES = {
 function failedBones(rep, ex) {
   const s = new Set()
   for (const c of rep.checks) {
-    if (!c.measured || c.ok) continue
+    if (!c.measured || c.inside !== false) continue
     const b = CHECK_BONES[c.id] ?? (['depth', 'lockout', 'top', 'bottom', 'extend', 'height', 'cap', 'dip', 'knee', 'sym'].includes(c.id) ? [[ex.joint[0], ex.joint[1]], [ex.joint[1], ex.joint[2]]] : [])
     for (const [a, z] of b) s.add(`${a}-${z}`)
   }
@@ -630,7 +634,7 @@ function renderPhoto(rep) {
   if (key) { base = key.canvas; F = key.F; k = key.scale }
   else { base = $('cv'); F = null; k = 1 }
   const u0 = U(base.width, base.height)
-  const lines = rep && F ? rep.checks.map((x) => ({ col: !x.measured ? '#aeb9be' : x.ok ? OK : BAD, t: `${!x.measured ? '–' : x.ok ? '✓' : '✗'} ${x.label}: ${x.txt}${x.measured ? `  (${x.crit})` : ''}` })) : []
+  const lines = rep && F ? rep.checks.map((x) => ({ col: !x.measured ? '#aeb9be' : x.inside === false ? AMBER : '#fff', t: `${!x.measured ? '–' : x.inside === false ? '↔' : '•'} ${x.label}: ${x.txt}${x.inside === false ? `  · seu padrão ${x.patTxt}` : ''}` })) : []
   const lh = 21 * u0
   const foot = rep && F ? lines.length * lh + 70 * u0 : 0
   const c = document.createElement('canvas')
@@ -657,14 +661,14 @@ function renderPhoto(rep) {
     }
   } else {
     const sym = rep.checks.find((x) => x.id === 'sym')
-    if (sym?.measured) tag(ctx, `diferença E/D ${sym.txt}`, 16 * u, base.height * 0.5, u, sym.ok ? OK : BAD, 'rgba(0,0,0,.7)', 14)
+    if (sym?.measured) tag(ctx, `diferença E/D ${sym.txt}`, 16 * u, base.height * 0.5, u, sym.inside === false ? AMBER : '#fff', 'rgba(0,0,0,.7)', 14)
   }
   // nota
   const bw = 120 * u, bx = c.width - bw - 12 * u, by = 12 * u
   ctx.fillStyle = 'rgba(8,12,14,.8)'; roundRect(ctx, bx, by, bw, 78 * u, 14 * u); ctx.fill()
-  ctx.fillStyle = scoreColor(rep.score); ctx.font = `800 ${40 * u}px system-ui,sans-serif`; ctx.textAlign = 'center'
-  ctx.fillText(String(rep.score ?? '—'), bx + bw / 2, by + 48 * u)
-  ctx.fillStyle = '#c9d2d6'; ctx.font = `600 ${12 * u}px system-ui,sans-serif`; ctx.fillText(`nota · rep ${rep.n}`, bx + bw / 2, by + 68 * u)
+  ctx.fillStyle = rep.score == null ? '#fff' : rep.within === rep.measuredN ? TEAL : AMBER; ctx.font = `800 ${34 * u}px system-ui,sans-serif`; ctx.textAlign = 'center'
+  ctx.fillText(rep.score == null ? '—' : `${rep.within}/${rep.measuredN}`, bx + bw / 2, by + 46 * u)
+  ctx.fillStyle = '#c9d2d6'; ctx.font = `600 ${11 * u}px system-ui,sans-serif`; ctx.fillText(`no padrão · rep ${rep.n}`, bx + bw / 2, by + 68 * u)
   ctx.textAlign = 'left'
   // faixa de baixo: dados e checagens (fora da imagem, não cobre o corpo)
   const y0 = base.height
@@ -748,7 +752,8 @@ async function finish() {
   sum.repRows = S.sess.reps.map((r) => ({
     n: r.n, score: r.score, ecc: r.ecc, con: r.conT, rom: r.rom, peakVel: r.peakVel,
     t0: off != null ? Math.max(0, r.t0 - off) : null, t1: off != null ? Math.max(0, r.t1 - off) : null,
-    fails: r.checks.filter((c) => c.measured && !c.ok).map((c) => ({ label: c.label, txt: c.txt, crit: c.crit })),
+    within: r.within, total: r.measuredN,
+    varied: (r.metrics || []).filter((m) => !m.inside).map((m) => E.varyText(m)),
   }))
   S.entry = sum
   S.vidSaved = false
@@ -767,7 +772,7 @@ function reviewHtml(rows) {
   return `<div class="review">
     <video id="rvVid" controls playsinline preload="auto"></video>
     ${fl ? `<p class="note"><b>${esc(fl)}</b></p>` : ''}
-    <div class="chips" id="rvChips">${rows.map((r) => `<button class="chip ${r.score == null ? '' : r.score >= 80 ? 'good' : 'bad'}" data-rep="${r.n}">Rep ${r.n} ${r.score == null ? '' : r.score >= 80 ? '✓' : '✗'} <b>${r.score ?? '—'}</b></button>`).join('')}</div>
+    <div class="chips" id="rvChips">${rows.map((r) => `<button class="chip ${r.score == null ? '' : r.score >= 80 ? 'good' : 'bad'}" data-rep="${r.n}">Rep ${r.n}${r.varied?.length ? ' ↔' : ''}${r.total ? ` <b>${r.within}/${r.total}</b>` : ''}</button>`).join('')}</div>
     <div id="rvWhy" class="note">Toque numa repetição para ver só aquele trecho e o que errou.</div>
   </div>`
 }
@@ -784,9 +789,11 @@ function bindReview(root, rows, blob) {
     const r = rows.find((x) => x.n === +b.dataset.rep)
     if (!r) return
     root.querySelectorAll('.chip').forEach((c) => c.classList.toggle('sel', c === b))
-    root.querySelector('#rvWhy').innerHTML = r.fails?.length
-      ? `<b>Rep ${r.n} — nota ${r.score ?? '—'}:</b><ul>${r.fails.map((f) => `<li>${esc(f.label)}: ${esc(f.txt)} <small>(critério ${esc(f.crit)})</small></li>`).join('')}</ul>`
-      : `<b>Rep ${r.n} — nota ${r.score ?? '—'}:</b> tudo dentro do critério.`
+    root.querySelector('#rvWhy').innerHTML = r.score == null
+      ? `<b>Rep ${r.n}:</b> usada para registrar o padrão do aluno (precisa de ${E.MIN_PATTERN} repetições).`
+      : r.varied?.length
+        ? `<b>Rep ${r.n} — ${r.within} de ${r.total} métricas no padrão do aluno. Variou:</b><ul>${r.varied.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>`
+        : `<b>Rep ${r.n} — ${r.within} de ${r.total}:</b> toda a execução dentro do padrão do aluno.`
     if (r.t0 != null) { stopAt = r.t1 + 0.5; v.currentTime = Math.max(0, r.t0 - 0.5); v.play().catch(() => {}) }
   }))
   return url
@@ -802,7 +809,7 @@ async function reviewSaved(x) {
   let blob = null
   try { blob = await vGet(x.id) } catch {}
   if (!blob) { toast('Vídeo não está mais neste aparelho.'); return }
-  openSheet(`<h2 style="margin-top:0">${esc(x.exerciseName)} · ${esc(x.student || 'sem nome')}</h2><p class="note">${esc(new Date(x.date).toLocaleDateString('pt-BR'))}${x.load ? ` · ${esc(n1(x.load))} kg` : ''} · nota média ${x.avgScore ?? '—'}</p>
+  openSheet(`<h2 style="margin-top:0">${esc(x.exerciseName)} · ${esc(x.student || 'sem nome')}</h2><p class="note">${esc(new Date(x.date).toLocaleDateString('pt-BR'))}${x.load ? ` · ${esc(n1(x.load))} kg` : ''} · ${x.avgScore != null ? `${x.avgScore}% das métricas no padrão` : ''}</p>
     ${reviewHtml(x.repRows || [])}
     <div class="actions"><button id="svSh" class="primary">Compartilhar vídeo</button><button id="svDl">Baixar</button><button id="svDel" class="danger">Apagar vídeo</button><button id="svX">Fechar</button></div>`, (el) => {
     const url = bindReview(el, x.repRows || [], blob)
@@ -822,7 +829,9 @@ function renderReport(cmpDays = null) {
   const cmp = prev ? E.compare(prev, sum) : null
   S.cmp = cmp
   const desc = (r) => (ex.conDir > 0 ? r.ecc : r.conT), asc = (r) => (ex.conDir > 0 ? r.conT : r.ecc)
-  const cell = (c) => `<td class="${!c.measured ? 'nm' : c.ok ? 'ok' : 'bad'}">${!c.measured ? 'não medido' : `${c.ok ? '✓' : '✗'} ${esc(c.txt)}`}</td>`
+  const cell = (c) => `<td class="${!c.measured ? 'nm' : c.inside === false ? 'var' : ''}">${!c.measured ? 'não medido' : `${c.inside === false ? '↔ ' : ''}${esc(c.txt)}`}</td>`
+  const flLine = E.fatigueLine(sum.repRows)
+  const typical = sum.stats.filter((p) => p.median != null)
   const headline = [sum.student, new Date(sum.date).toLocaleDateString('pt-BR'), sum.load ? `${n1(sum.load)} kg` : null].filter(Boolean).map(esc).join(' · ')
   const vAvg = sum.avgPeakVel != null ? `${n1(sum.avgPeakVel, 2)} m/s` : sum.calibrated ? '—' : 'sem calibração'
   $('report').innerHTML = `
@@ -831,7 +840,7 @@ function renderReport(cmpDays = null) {
   ${!reps.length ? '<div class="warn"><b>Nenhuma repetição completa contada.</b>Confira o enquadramento (corpo inteiro, ângulo indicado) e se o movimento passou dos limiares do exercício.</div>' : ''}
   <div class="kpis">
     <div><span>Repetições</span><b>${sum.reps}</b></div>
-    <div><span>Nota média</span><b style="color:${sum.avgScore >= 80 ? 'var(--ok)' : sum.avgScore >= 60 ? '#b08900' : 'var(--bad)'}">${sum.avgScore ?? '—'}</b></div>
+    <div><span>Métricas no padrão do aluno</span><b>${sum.avgScore != null ? `${sum.avgScore}%` : '—'}</b></div>
     <div><span>Descida média</span><b>${n1(reps.length ? E.MEAN(reps.map(desc)) : null)} s</b></div>
     <div><span>Subida média</span><b>${n1(reps.length ? E.MEAN(reps.map(asc)) : null)} s</b></div>
     <div><span>Amplitude média</span><b>${n1(sum.avgRom, 0)}°</b></div>
@@ -844,24 +853,31 @@ function renderReport(cmpDays = null) {
     S.saved ? 'Análise salva neste aparelho.' : reps.length ? 'Não foi possível salvar no aparelho (armazenamento bloqueado).' : '',
   ].filter(Boolean).join(' ')}</p>
 
-  ${sum.cue ? `<h2>Comando para o aluno</h2><p class="cue">“${esc(sum.cue)}”</p>` : reps.length ? '<h2>Comando para o aluno</h2><p class="cue">“Repete igual”</p>' : ''}
+  ${reps.length < E.MIN_PATTERN ? `<div class="warn"><b>Poucas repetições para definir o padrão.</b>O app compara cada repetição com o valor típico do próprio aluno e precisa de pelo menos ${E.MIN_PATTERN}. Abaixo estão só os valores medidos.</div>` : `
+  ${flLine ? `<p class="cue" style="font-size:18px">${esc(flLine)}</p>` : ''}
+  ${sum.bestRep ? `<h2>Melhor execução</h2><p>Repetição <b>${sum.bestRep}</b>: ${esc(sum.bestText)}. É a mais próxima do padrão deste aluno nesta série, não um modelo universal.</p>` : ''}
 
-  ${sum.fix.length ? `<h2>O que corrigir (ordem de prioridade)</h2><ol>${sum.fix.map((s) => `<li><b>${esc(s.label)}</b>: ${s.measured - s.pass} de ${s.measured} reps fora do critério (${esc(s.crit)}). ${esc(s.fix)}.</li>`).join('')}</ol>` : ''}
-  ${sum.right.length ? `<h2>O que está certo</h2><ul>${sum.right.map((s) => `<li><b>${esc(s.label)}</b>: ${s.pass} de ${s.measured} reps dentro (${esc(s.crit)}).</li>`).join('')}</ul>` : ''}
-  ${reps.length && sum.notMeasured.length ? `<h2>Não medido</h2><p class="note">${sum.notMeasured.map((s) => esc(s.label)).join(', ')}: ponto fora do quadro ou escondido. Ajuste o enquadramento para medir.</p>` : ''}
+  <h2>Padrão do aluno nesta série</h2>
+  <div class="scroll"><table><thead><tr><th>Métrica</th><th>Valor típico</th><th>Variou entre</th><th>Saíram do padrão</th></tr></thead>
+  <tbody>${typical.map((p) => `<tr><td>${esc(p.label)}</td><td><b>${esc(p.medianTxt)}</b></td><td>${esc(p.min)} a ${esc(p.max)}</td><td>${p.outReps.length ? `reps ${p.outReps.join(', ')}` : '—'}</td></tr>`).join('')}</tbody></table></div>
+  <p class="note">Valor típico = mediana das repetições. Uma repetição sai do padrão quando passa da variação natural do aluno (no mínimo 6°, 0,35 s ou 6 pontos percentuais, ou 10% do valor típico).</p>
+
+  ${reps.length >= 6 ? `<h2>Do começo ao fim da série</h2>${sum.trend.length ? `<ul>${sum.trend.map((t) => `<li><b>${esc(t.label)}</b>: ${esc(t.from)} → ${esc(t.to)}</li>`).join('')}</ul><p class="note">Mudanças maiores que a variação natural, comparando o primeiro e o último terço da série. Compatível com fadiga ou perda de controle; a câmera não mede força.</p>` : '<p class="note">Nenhuma métrica mudou além da variação natural do começo ao fim da série.</p>'}` : ''}
+
+  ${reps.some((r) => r.metrics?.some((m) => !m.inside)) ? `<h2>Onde variou, repetição a repetição</h2><ul>${reps.filter((r) => r.metrics?.some((m) => !m.inside)).map((r) => `<li><b>Rep ${r.n}</b>: ${r.metrics.filter((m) => !m.inside).map((m) => esc(E.varyText(m))).join('; ')}</li>`).join('')}</ul>` : ''}`}
+  ${reps.length && sum.notMeasured.length ? `<h2>Não medido</h2><p class="note">${sum.notMeasured.map((k) => esc(k.label)).join(', ')}: ponto fora do quadro ou escondido. Ajuste o enquadramento para medir.</p>` : ''}
 
   ${reps.length ? `<h2>Repetição a repetição</h2><div class="scroll"><table>
-    <thead><tr><th>Rep</th><th>Descida</th><th>Subida</th><th>Amplitude</th><th>Vel. pico</th>${ex.checks.map((k) => `<th>${esc(k.label)}<small>${esc(k.crit)}</small></th>`).join('')}<th>Nota</th><th>Foto</th></tr></thead>
-    <tbody>${reps.map((r) => `<tr><td>${r.n}</td><td>${n1(desc(r))} s</td><td>${n1(asc(r))} s</td><td>${n1(r.rom, 0)}°</td><td>${r.peakVel != null ? `${n1(r.peakVel, 2)} m/s` : '—'}</td>${ex.checks.map((k) => cell(r.checks.find((c) => c.id === k.id))).join('')}<td><b>${r.score ?? '—'}</b></td><td><button data-photo="${r.n}">Ver</button></td></tr>`).join('')}</tbody>
-  </table></div>
+    <thead><tr><th>Rep</th><th>Descida</th><th>Subida</th><th>Amplitude</th><th>Vel. pico</th>${ex.checks.map((k) => `<th>${esc(k.label)}</th>`).join('')}<th>No padrão</th><th>Foto</th></tr></thead>
+    <tbody>${reps.map((r) => `<tr><td>${r.n}</td><td>${n1(desc(r))} s</td><td>${n1(asc(r))} s</td><td>${n1(r.rom, 0)}°</td><td>${r.peakVel != null ? `${n1(r.peakVel, 2)} m/s` : '—'}</td>${ex.checks.map((k) => cell(r.checks.find((c) => c.id === k.id))).join('')}<td><b>${r.score == null ? '—' : `${r.within}/${r.measuredN}`}</b></td><td><button data-photo="${r.n}">Ver</button></td></tr>`).join('')}</tbody>
+  </table></div><p class="note">↔ marca o valor que saiu do padrão do próprio aluno.</p>` : ''}
 
-  <h2>Onde perdeu pontos</h2>
-  <ul>${reps.map((r) => { const l = E.lossLines(r); return `<li><b>Rep ${r.n} (${r.score ?? '—'}/100)</b>: ${l.length ? l.map(esc).join('; ') : 'sem perda'}${r.checks.some((c) => !c.measured) ? ` · não medido: ${r.checks.filter((c) => !c.measured).map((c) => esc(c.label)).join(', ')}` : ''}</li>` }).join('')}</ul>` : ''}
-
-  <h2>Como a nota é calculada</h2>
-  <div class="scroll"><table><thead><tr><th>Checagem</th><th>Critério</th><th>Peso</th></tr></thead>
-  <tbody>${ex.checks.map((k) => `<tr><td>${esc(k.label)}</td><td>${esc(k.crit)}</td><td>${k.weight}</td></tr>`).join('')}</tbody></table></div>
-  <p class="note">Nota da rep = soma dos pesos aprovados ÷ soma dos pesos medidos × 100. Checagem não medida não tira nem dá ponto.</p>
+  <details class="card"><summary>Referências gerais (não são certo ou errado)</summary>
+    <div class="scroll"><table><thead><tr><th>Medida</th><th>Referência</th></tr></thead>
+    <tbody>${ex.checks.map((k) => `<tr><td>${esc(k.label)}</td><td>${esc(k.crit)}</td></tr>`).join('')}</tbody></table></div>
+    ${ex.note ? `<p class="note">${esc(ex.note)}</p>` : ''}
+    <p class="note">Valores da literatura ou de convenção de treino, só como referência. Proporções (fêmur, tronco) e mobilidade (principalmente de tornozelo) mudam a inclinação do tronco, a posição do quadril e a profundidade: no agachamento, a mobilidade de dorsiflexão explicou 45% da variação na inclinação do tronco, e as proporções dos segmentos acrescentaram cerca de 15% (Fuglsang et al., 2017). Por isso o app compara cada repetição com o padrão do próprio aluno.</p>
+  </details>
 
   <h2>Comparação</h2>
   ${cmp ? `<p class="note">Comparando com ${esc(new Date(prev.date).toLocaleDateString('pt-BR'))}${prev.load ? ` (${n1(prev.load)} kg)` : ''}.</p>
@@ -886,8 +902,8 @@ function renderReport(cmpDays = null) {
 
   const R = $('report')
   R.querySelectorAll('[data-photo]').forEach((b) => (b.onclick = () => showPhoto(reps.find((r) => r.n === +b.dataset.photo))))
-  const worst = reps.slice().sort((a, b) => (a.score ?? 101) - (b.score ?? 101))[0]
-  $('rPhoto').onclick = () => (worst ? showPhoto(worst) : toast('Sem repetição para fotografar.'))
+  const bestR = reps.find((r) => r.n === sum.bestRep) ?? reps[0]
+  $('rPhoto').onclick = () => (bestR ? showPhoto(bestR) : toast('Sem repetição para fotografar.'))
   $('rTxt').onclick = () => copy(E.summaryText(sum, reps))
   $('rCsv').onclick = () => download(new Blob(['\ufeff' + E.csv(reps, ex)], { type: 'text/csv' }), `tecnica-${ex.id}-${sum.date.slice(0, 10)}.csv`)
   if (S.recBlob && reps.length) {
