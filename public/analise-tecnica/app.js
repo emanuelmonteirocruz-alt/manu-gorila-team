@@ -124,6 +124,7 @@ async function openCamera() {
   } catch (e) { return camHelp(e) }
   S.source = 'camera'
   S.auto = false
+  keepAwake(true)
   enterFraming()
 }
 
@@ -297,7 +298,13 @@ function loop() {
   const F = { t, lm: res.landmarks?.[0] ?? null, wl: res.worldLandmarks?.[0] ?? null, W, H }
 
   if (S.mode === 'framing') framing(F, ts / 1000)
-  else if (S.mode === 'running') {
+  else if (S.mode === 'countdown') {
+    S.calib.push(F); if (S.calib.length > 90) S.calib.shift()
+    const left = Math.ceil((S.countEnd - performance.now()) / 1000)
+    if (left <= 0) beginRun()
+    else if (left !== S.lastBeep) { S.lastBeep = left; beep(left <= 2 ? 880 : 660, 90) }
+  } else if (S.mode === 'running') {
+    if (S.source === 'camera' && (performance.now() - S.runT0) / 1000 >= MAX_S) { toast('Limite de 1 minuto: série encerrada.'); finish() }
     if (S.source !== 'file' || t !== S.lastVT) {
       S.lastVT = t
       const ev = S.sess.push(F)
@@ -306,6 +313,15 @@ function loop() {
     }
   }
   draw(ctx, F)
+  if (S.mode === 'countdown') countdownOverlay(ctx, W, H)
+}
+
+function countdownOverlay(ctx, W, H) {
+  const u = U(W, H), left = Math.max(1, Math.ceil((S.countEnd - performance.now()) / 1000))
+  ctx.fillStyle = 'rgba(8,12,14,.45)'; ctx.fillRect(0, 0, W, H)
+  ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.font = `800 ${150 * u}px system-ui,sans-serif`; ctx.fillText(String(left), W / 2, H / 2 + 50 * u)
+  ctx.font = `600 ${18 * u}px system-ui,sans-serif`; ctx.fillText('Entre na posição inicial', W / 2, H / 2 + 110 * u)
+  ctx.textAlign = 'left'
 }
 
 function framing(F, now) {
@@ -340,18 +356,53 @@ function framing(F, now) {
 }
 const partName = (p) => ({ shoulder: 'ombro', elbow: 'cotovelo', wrist: 'punho', hip: 'quadril', knee: 'joelho', ankle: 'tornozelo', heel: 'calcanhar', foot: 'pé', nose: 'rosto', ear: 'orelha' }[p] || p)
 
+// ───────────────────────── tela ligada, bip e contagem regressiva
+let audioCtx = null
+function beep(freq = 880, ms = 120) {
+  try {
+    audioCtx ??= new (window.AudioContext || window.webkitAudioContext)()
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain()
+    o.frequency.value = freq; g.gain.value = 0.15
+    o.connect(g); g.connect(audioCtx.destination); o.start(); o.stop(audioCtx.currentTime + ms / 1000)
+  } catch {}
+}
+let wake = null
+async function keepAwake(on) {
+  try {
+    if (on) { if (navigator.wakeLock && !wake) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null }) } }
+    else { await wake?.release(); wake = null }
+  } catch { wake = null }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.source === 'camera' && ['framing', 'countdown', 'running'].includes(S.mode)) keepAwake(true) })
+
+const COUNT_S = 5, MAX_S = 60
 function start() {
+  $('framing').hidden = true
+  $('stop').hidden = true; $('snap').hidden = true
+  S.mode = 'countdown'
+  S.countEnd = performance.now() + COUNT_S * 1000
+  S.lastBeep = null
+  keepAwake(true)
+  beep(660, 80) // libera o áudio no toque do usuário
+  $('stageNote').textContent = 'Posicione o celular e entre na posição inicial.'
+}
+
+function beginRun() {
   const side = S.sideSc[1] > S.sideSc[0] ? 1 : 0
   S.sess = new E.Session(S.ex, { side, heightCm: num('height') })
   for (const F of S.calib) S.sess.calibrate(F)
   S.mode = 'running'
   S.lastVT = -1
   S.keyCv = null
-  $('framing').hidden = true
+  S.flash = null
   $('stop').hidden = false
   $('snap').hidden = false
   startRecording()
-  $('stageNote').textContent = S.recNote || 'Gravando o vídeo anotado.'
+  S.runT0 = performance.now()
+  beep(1320, 220)
+  const webm = S.rec && !/mp4/.test(S.recType || '')
+  const warn = webm ? ' Este navegador grava em WebM: no WhatsApp do iPhone pode não abrir. Se acontecer, grave pelo Safari ou use a gravação de tela.' : ''
+  $('stageNote').textContent = (S.recNote || 'Gravando o vídeo anotado. Máximo de 1 minuto.') + warn
 }
 
 function captureKey(v, F) {
@@ -369,6 +420,8 @@ function captureKey(v, F) {
 
 function onRep() {
   const r = S.sess.reps.at(-1)
+  const fail = r.checks.find((c) => c.measured && !c.ok)
+  S.flash = { ok: (r.score ?? 0) >= 80, n: r.n, score: r.score, why: fail ? `${fail.label}: ${fail.txt}` : null, until: performance.now() + 2500 }
   if (navigator.vibrate) try { navigator.vibrate(r.score >= 80 ? 40 : [40, 60, 40]) } catch {}
 }
 
@@ -530,6 +583,25 @@ function draw(ctx, F) {
       ctx.fillText(`${it.nm ? '–' : it.ok ? '✓' : '✗'} ${it.txt}`, 22 * u, by + 24 * u + i * lh)
     })
   }
+  flashBanner(ctx, W, H, u)
+}
+function flashBanner(ctx, W, H, u) {
+  if (S.source === 'camera' && S.mode === 'running') {
+    const el = Math.min(MAX_S, (performance.now() - S.runT0) / 1000)
+    const txt = `${Math.floor(el / 60)}:${String(Math.floor(el % 60)).padStart(2, '0')} / 1:00`
+    ctx.font = `700 ${14 * u}px system-ui,sans-serif`
+    const wdt = ctx.measureText(txt).width + 16 * u
+    ctx.fillStyle = 'rgba(8,12,14,.6)'; roundRect(ctx, W - wdt - 8 * u, 8 * u, wdt, 28 * u, 8 * u); ctx.fill()
+    ctx.fillStyle = el > MAX_S - 10 ? '#ffd60a' : '#fff'; ctx.fillText(txt, W - wdt - 8 * u + 8 * u, 8 * u + 20 * u)
+  }
+  const f = S.flash
+  if (f && performance.now() < f.until) {
+    const x = Math.max(W * 0.42, 150 * u), w = W - x - 8 * u, h = (f.why && !f.ok ? 58 : 38) * u, y = 8 * u
+    ctx.fillStyle = f.ok ? 'rgba(26,158,99,.92)' : 'rgba(217,58,43,.93)'; roundRect(ctx, x, y, w, h, 10 * u); ctx.fill()
+    ctx.fillStyle = '#fff'; ctx.font = `800 ${17 * u}px system-ui,sans-serif`
+    ctx.fillText(`Rep ${f.n} ${f.ok ? '✓ certa' : '✗ errada'} · ${f.score ?? '—'}`, x + 10 * u, y + 25 * u)
+    if (f.why && !f.ok) { ctx.font = `600 ${13 * u}px system-ui,sans-serif`; ctx.fillText(f.why.length > 34 ? `${f.why.slice(0, 33)}…` : f.why, x + 10 * u, y + 46 * u) }
+  }
 }
 const scoreColor = (s) => (s == null ? '#fff' : s >= 80 ? OK : s >= 60 ? YEL : BAD)
 const jointName = (p) => partName(p)
@@ -661,6 +733,7 @@ function stopRecording() {
 // ───────────────────────── encerrar e relatório
 async function finish() {
   if (S.mode !== 'running') return
+  keepAwake(false)
   S.mode = 'done'
   S.sess.flush()
   const v = $('vid')
@@ -848,6 +921,7 @@ function openSheet(html, bind) { $('sheet').innerHTML = html; $('modal').hidden 
 function closeSheet() { $('modal').hidden = true; $('sheet').innerHTML = '' }
 
 function back() {
+  keepAwake(false)
   S.abort = true; S.auto = false
   S.mode = 'idle'
   cancelAnimationFrame(S.raf)
