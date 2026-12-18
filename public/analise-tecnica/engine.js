@@ -120,6 +120,52 @@ const symCheck = (joint, limit, weight, cue) =>
       return d <= limit * 1.5 ? { ok: true } : { ok: false, bones: joint.includes('knee') ? [['hip', 'knee'], ['knee', 'ankle']] : [['shoulder', 'elbow'], ['elbow', 'wrist']], msg: `Lados diferentes: ${deg(d)}` }
     })
 
+
+// ───────────────────────── construtores de checagem (exercícios novos)
+const angLE = (id, label, w, what, joint, lim, cue, fix, pick = (r) => r.samples) =>
+  chk(id, label, w, `${what} ≤ ${lim}°`, cue, fix, (r, c) => { const v = measure(pick(r), (F) => ang(F, joint, c.side), MIN); return v == null ? null : R(v, Math.round(v) <= lim, deg(v)) })
+const angGE = (id, label, w, what, joint, lim, cue, fix, pick = (r) => r.samples) =>
+  chk(id, label, w, `${what} ≥ ${lim}°`, cue, fix, (r, c) => { const v = measure(pick(r), (F) => ang(F, joint, c.side), MAX); return v == null ? null : R(v, Math.round(v) >= lim, deg(v)) })
+const trunkRange = (id, label, w, lim, cue, fix) =>
+  chk(id, label, w, `oscilação ≤ ${lim}°`, cue, fix, (r, c) => { const v = measure(r.samples, (F) => trunkLean(F, c.side, false), RANGE); return v == null ? null : R(v, Math.round(v) <= lim, deg(v)) })
+const trunkFwdMax = (id, label, w, lim, cue, fix) =>
+  chk(id, label, w, `≤ ${lim}° da vertical`, cue, fix,
+    (r, c) => { const v = measure(r.samples, (F) => trunkLean(F, c.side, true), MAX); return v == null ? null : R(v, Math.round(v) <= lim, deg(v)) },
+    (F, c) => { const v = trunkLean(F, c.side, true); return v == null ? null : v <= lim + 5 ? { ok: true } : { ok: false, bones: [['shoulder', 'hip']], msg: `Tronco ${deg(v)} (máx. ${lim}°)` } })
+const trunkBackMax = (id, label, w, lim, cue, fix, pick = (r) => r.top) =>
+  chk(id, label, w, `inclinação para trás ≤ ${lim}°`, cue, fix, (r, c) => { const v = measure(pick(r), (F) => trunkLean(F, c.side, true), MIN); return v == null ? null : R(Math.max(0, -v), -v <= lim, deg(Math.max(0, -v))) })
+const xPath = (id, label, w, lim, part, cue, fix, pick = (r) => r.samples) =>
+  chk(id, label, w, `desvio horizontal ≤ ${Math.round(lim * 100)}% do tronco`, cue, fix, (r, c) => { const v = measure(pick(r), (F) => mid(F, part, c.side)?.x, RANGE); return v == null || !c.torso ? null : R(v / c.torso, v / c.torso <= lim, pct(v / c.torso)) })
+const yRange = (id, label, w, lim, part, cue, fix) =>
+  chk(id, label, w, `sobe/desce ≤ ${Math.round(lim * 100)}% do tronco`, cue, fix, (r, c) => { const v = measure(r.samples, (F) => mid(F, part, c.side)?.y, RANGE); return v == null || !c.torso ? null : R(v / c.torso, v / c.torso <= lim, pct(v / c.torso)) })
+const heelChk = (w) =>
+  chk('heel', 'Calcanhar no chão', w, 'subida ≤ 8% da canela', 'Calcanhar no chão', 'Manter o calcanhar apoiado: peso no meio do pé',
+    (r, c) => {
+      const s0 = r.samples.slice(0, 3).map((s) => pt(s.F, 'heel', c.side)).filter(Boolean)
+      const sh = MEAN(over(r.samples.slice(0, 5), (F) => { const k = pt(F, 'knee', c.side), a = pt(F, 'ankle', c.side); return k && a ? dist(k, a) : null }))
+      if (!s0.length || !Number.isFinite(sh)) return null
+      const base = MEAN(s0.map((p) => p.y))
+      const v = measure(r.samples, (F) => { const h = pt(F, 'heel', c.side); return h ? (base - h.y) / sh : null }, MAX)
+      return v == null ? null : R(v, v <= 0.08, pct(Math.max(0, v)))
+    })
+
+/** Ângulo (3D) entre os dois braços (ombro → cotovelo): 0° = paralelos à frente, ~180° = abertos para os lados. */
+function armsSpread(F) {
+  const v = []
+  for (const s of [0, 1]) {
+    const a = pt(F, 'shoulder', s), b = pt(F, 'elbow', s)
+    if (!a || !b) return null
+    const i = IDX.shoulder[s], j = IDX.elbow[s]
+    v.push(F.wl?.[i] && F.wl?.[j] ? { x: F.wl[j].x - F.wl[i].x, y: F.wl[j].y - F.wl[i].y, z: F.wl[j].z - F.wl[i].z } : { x: b.x - a.x, y: b.y - a.y, z: 0 })
+  }
+  const d = (p, q) => p.x * q.x + p.y * q.y + p.z * q.z, n = (p) => Math.hypot(p.x, p.y, p.z)
+  const den = n(v[0]) * n(v[1])
+  return den ? (Math.acos(Math.max(-1, Math.min(1, d(v[0], v[1]) / den))) * 180) / Math.PI : null
+}
+
+/** Sinal principal da contagem: ângulo da articulação, ou `sig` quando o exercício não tem uma articulação única (voador). */
+export function signal(F, ex, side) { return ex.sig ? ex.sig(F, side) : ang(F, ex.joint, side) }
+
 /**
  * rest: posição de repouso do ângulo principal ('high' = começa estendido).
  * lo/hi: limiares com histerese. Fora do repouso = passou de `lo` (rest high) ou de `hi` (rest low); volta ao repouso só cruzando o outro limiar.
@@ -253,7 +299,7 @@ export const EXERCISES = [
       eccCheck(1.2, 15, 'Sobe a barra devagar'),
       chk('sway', 'Tronco parado', 10, 'oscilação ≤ 8°', 'Tronco parado', 'Puxar sem balançar o tronco para os lados',
         (r) => { const v = measure(r.samples, (F) => trunkLean(F, 'both', false), RANGE); return v == null ? null : R(v, Math.round(v) <= 8, deg(v)) }),
-      chk('shrug', 'Ombros longe das orelhas', 10, 'distância ombro–orelha na contração ≥ início', 'Ombros para baixo', 'Na contração, levar os ombros para baixo, longe das orelhas',
+      chk('shrug', 'Ombros longe das orelhas', 10, 'distância ombro–orelha na contração ≥ 1,00× a do início', 'Ombros para baixo', 'Na contração, levar os ombros para baixo, longe das orelhas',
         (r) => {
           const d = (F) => { const s = mid(F, 'shoulder', 'both'), e = mid(F, 'ear', 'both'); return s && e ? s.y - e.y : null }
           const a = measure(r.samples.slice(0, 4), d, MEAN), b = measure(r.top, d, MEAN)
@@ -325,7 +371,208 @@ export const EXERCISES = [
       eccCheck(0.6, 10, 'Desce a barra controlando'),
     ],
   },
+  {
+    id: 'legpress', name: 'Leg press 45°', view: 'lateral', joint: KNEE, rest: 'high', lo: 140, hi: 160, alpha: 0.4, holdMs: 90, minRepMs: 800,
+    phases: ['Descida', 'Fundo', 'Empurrada', 'Topo'], ecc: 'leave', conDir: 1,
+    key: { part: 'ankle', label: 'pés' }, ref: { part: 'hip', label: 'quadril' }, keyFrame: 'fundo',
+    required: ['shoulder', 'hip', 'knee', 'ankle'],
+    tip: { angle: 'De lado (perfil), câmera perpendicular ao aparelho', dist: '2,5 a 3,5 m', height: 'Na altura do quadril (~0,8 m), celular na vertical e apoiado' },
+    note: 'Hipertrofia de quadríceps foi semelhante com ~100° e ~154° de flexão do joelho em 8 semanas (Larsen 2025). Descer mais pode ajudar glúteo e adutores, com evidência limitada. O app mede geometria, não ativação.',
+    checks: [
+      angLE('depth', 'Profundidade', 30, 'joelho', KNEE, 100, 'Desce até 90 a 100°', 'Descer o carrinho até o joelho chegar a 100° ou menos'),
+      angGE('lockout', 'Extensão no topo', 10, 'joelho', KNEE, 150, 'Estende as pernas em cima', 'Subir até o joelho chegar a 150° ou mais, sem travar com força', (r) => r.end),
+      eccCheck(1, 20, 'Desce em 2 tempos'),
+      trunkRange('back', 'Costas no encosto', 20, 8, 'Costas coladas no encosto', 'Manter costas e quadril apoiados no encosto; se o quadril descolar, reduzir a profundidade'),
+      yRange('hips', 'Quadril no banco', 20, 0.1, 'hip', 'Quadril no banco', 'Não deixar o quadril levantar nem rolar para baixo da pelve no fundo'),
+    ],
+  },
+  {
+    id: 'hack', name: 'Agachamento no Hack / Smith', view: 'lateral', joint: KNEE, rest: 'high', lo: 140, hi: 160, alpha: 0.4, holdMs: 90, minRepMs: 800,
+    phases: ['Descida', 'Fundo', 'Subida', 'Topo'], ecc: 'leave', conDir: 1,
+    key: { part: 'shoulder', label: 'ombros' }, ref: { part: 'hip', label: 'quadril' }, keyFrame: 'fundo',
+    required: ['shoulder', 'hip', 'knee', 'ankle'],
+    tip: { angle: 'De lado (perfil), câmera a 90° do aluno', dist: '2,5 a 3,5 m', height: 'Na altura do quadril (~1 m), celular na vertical e apoiado' },
+    note: 'Mesmo critério de profundidade do leg press (joelho ~100°). Trajetória guiada: a barra não precisa de checagem de desvio.',
+    checks: [
+      angLE('depth', 'Profundidade', 30, 'joelho', KNEE, 100, 'Desce mais', 'Descer até o joelho chegar a 100° ou menos'),
+      trunkFwdMax('trunk', 'Inclinação do tronco', 15, 45, 'Peito para cima', 'Manter o tronco mais vertical (até 45°)'),
+      eccCheck(1, 15, 'Desce em 2 tempos'),
+      angGE('lockout', 'Extensão no topo', 10, 'joelho', KNEE, 165, 'Estende em cima', 'Terminar com o joelho estendido (165° ou mais)', (r) => r.end),
+      heelChk(15),
+    ],
+  },
+  {
+    id: 'bulgaro', name: 'Búlgaro / afundo (estacionário)', view: 'lateral', joint: KNEE, rest: 'high', lo: 140, hi: 160, alpha: 0.4, holdMs: 90, minRepMs: 800,
+    phases: ['Descida', 'Fundo', 'Subida', 'Topo'], ecc: 'leave', conDir: 1,
+    key: { part: 'shoulder', label: 'ombros' }, ref: { part: 'hip', label: 'quadril' }, keyFrame: 'fundo',
+    required: ['shoulder', 'hip', 'knee', 'ankle'],
+    tip: { angle: 'De lado, com a perna da FRENTE no lado da câmera', dist: '2,5 a 3,5 m', height: 'Na altura do quadril (~1 m), celular na vertical e apoiado' },
+    note: 'Limites de profundidade e tronco são de convenção de treino (não há estudo que fixe valores). Mais inclinação do tronco desloca o esforço para o glúteo, mais vertical para o quadríceps: o app só mede, não escolhe a ênfase.',
+    checks: [
+      angLE('depth', 'Profundidade', 25, 'joelho da frente', KNEE, 100, 'Desce mais', 'Descer até o joelho da frente chegar a 100° ou menos'),
+      trunkFwdMax('trunk', 'Inclinação do tronco', 15, 45, 'Tronco firme', 'Manter o tronco sem passar de 45° da vertical'),
+      eccCheck(1, 15, 'Desce em 2 tempos'),
+      angGE('lockout', 'Extensão no topo', 10, 'joelho', KNEE, 160, 'Sobe até estender', 'Terminar com o joelho da frente estendido (160° ou mais)', (r) => r.end),
+      heelChk(15),
+      xPath('path', 'Sem balançar para frente', 20, 0.2, 'shoulder', 'Desce e sobe na vertical', 'Descer e subir na mesma vertical, sem deslocar o corpo para frente e para trás'),
+    ],
+  },
+  {
+    id: 'stiff', name: 'Stiff / romeno', view: 'lateral', joint: HIP, rest: 'high', lo: 125, hi: 160, alpha: 0.4, holdMs: 90, minRepMs: 900,
+    phases: ['Descida', 'Alongado', 'Subida', 'Em pé'], ecc: 'leave', conDir: 1,
+    key: { part: 'wrist', label: 'barra (punhos)' }, ref: { part: 'hip', label: 'quadril' }, keyFrame: 'fundo',
+    required: ['shoulder', 'hip', 'knee', 'ankle', 'wrist'],
+    tip: { angle: 'De lado (perfil), câmera a 90° do aluno', dist: '2,5 a 3,5 m', height: 'Na altura do joelho (~0,6 m), celular na vertical e apoiado' },
+    note: 'Treinar o posterior com o quadril flexionado (músculo alongado) gerou mais hipertrofia que o encurtado em estudo de mesa flexora (Maeo 2021). Para o stiff isso é plausível, não comprovado. Limites de joelho e barra são convenção.',
+    checks: [
+      angLE('hinge', 'Quadril para trás', 25, 'quadril', HIP, 100, 'Leva o quadril para trás', 'Descer empurrando o quadril para trás até o ângulo do quadril chegar a 100° ou menos'),
+      chk('kneefix', 'Joelho quase fixo', 20, 'joelho varia ≤ 20°', 'Joelho quase fixo', 'Manter o mesmo ângulo de joelho (levemente flexionado) a repetição inteira',
+        (r, c) => { const v = measure(r.samples, (F) => jointAngle(F, KNEE, c.side), RANGE); return v == null ? null : R(v, Math.round(v) <= 20, deg(v)) }),
+      chk('close', 'Barra perto das pernas', 15, 'afastamento ≤ 25% do tronco', 'Barra raspando a perna', 'Deslizar a barra rente às coxas e canelas',
+        (r, c) => { const v = measure(r.samples, (F) => { const w = pt(F, 'wrist', c.side), a = pt(F, 'ankle', c.side); return w && a ? Math.abs(w.x - a.x) : null }, MAX); return v == null || !c.torso ? null : R(v / c.torso, v / c.torso <= 0.25, pct(v / c.torso)) }),
+      angGE('lockout', 'Quadril estendido no topo', 15, 'quadril', HIP, 168, 'Termina em pé', 'Terminar em pé com o quadril estendido (168° ou mais)', (r) => r.end),
+      trunkBackMax('arch', 'Sem jogar o tronco para trás', 10, 8, 'Termina reto', 'No topo, parar com o tronco vertical, sem inclinar para trás', (r) => r.end),
+      eccCheck(1.5, 15, 'Desce em 3 tempos'),
+    ],
+  },
+  {
+    id: 'pelvica', name: 'Elevação pélvica', view: 'lateral', joint: HIP, rest: 'low', lo: 135, hi: 158, alpha: 0.4, holdMs: 90, minRepMs: 800,
+    phases: ['Subida', 'Topo', 'Descida', 'Embaixo'], ecc: 'return', conDir: 1,
+    key: { part: 'hip', label: 'quadril' }, ref: { part: 'ankle', label: 'tornozelo' }, keyFrame: 'topo',
+    required: ['shoulder', 'hip', 'knee', 'ankle'],
+    tip: { angle: 'De lado (perfil), câmera a 90° do aluno', dist: '2,5 a 3,5 m', height: 'Na altura do quadril (~0,5 m), celular na vertical e apoiado' },
+    note: 'Hip thrust e agachamento deram hipertrofia de glúteo semelhante em 9 semanas (2023), e a ativação EMG maior do hip thrust não previu hipertrofia. Joelho ~90° no topo é convenção de treino, não resultado de estudo.',
+    checks: [
+      angGE('lockout', 'Quadril estendido no topo', 30, 'quadril', HIP, 170, 'Sobe até alinhar o corpo', 'Subir até o tronco e a coxa ficarem alinhados (quadril a 170° ou mais)', (r) => r.top),
+      chk('kneetop', 'Joelho perto de 90° no topo', 20, 'joelho entre 80° e 105°', 'Pés no lugar, canela vertical', 'Ajustar os pés para o joelho ficar perto de 90° no topo',
+        (r, c) => { const v = measure(r.top, (F) => jointAngle(F, KNEE, c.side), MEAN); return v == null ? null : R(v, Math.round(v) >= 80 && Math.round(v) <= 105, deg(v)) }),
+      angLE('bottom', 'Descida completa', 15, 'quadril', HIP, 140, 'Desce até embaixo', 'Voltar até o quadril chegar a 140° ou menos antes de subir', (r) => r.end),
+      eccCheck(1, 20, 'Desce controlando'),
+      xPath('feet', 'Pés parados', 15, 0.1, 'ankle', 'Pés fixos', 'Manter os pés no mesmo lugar a repetição inteira'),
+    ],
+  },
+  {
+    id: 'barrafixa', name: 'Barra fixa', view: 'frontal', joint: ELBOW, rest: 'high', lo: 100, hi: 145, alpha: 0.4, holdMs: 90, minRepMs: 900,
+    phases: ['Subida', 'Topo', 'Descida', 'Pendurado'], ecc: 'return', conDir: 1,
+    key: { part: 'nose', label: 'cabeça' }, ref: { part: 'wrist', label: 'mãos' }, keyFrame: 'topo',
+    required: ['shoulder', 'elbow', 'wrist', 'hip'],
+    tip: { angle: 'De frente (ou de costas) para o aluno, centralizado', dist: '3 a 4 m', height: 'Na altura do peito (~1,3 m), celular na vertical e apoiado' },
+    note: 'Não há estudo que ligue amplitude completa ou depressão escapular a hipertrofia de dorsal; os critérios de amplitude completa (queixo acima da barra, braço estendido embaixo) são convenção. Pegada mais aberta tende a enfatizar o dorsal e a fechada o bíceps (consenso de treino).',
+    checks: [
+      chk('chin', 'Cabeça acima da barra', 25, 'nariz acima das mãos (≥ 0% do tronco)', 'Passa o queixo da barra', 'Subir até o queixo passar da barra (nariz acima das mãos)',
+        (r, c) => {
+          const v = measure(r.samples, (F) => { const n = pt(F, 'nose', 0), w = mid(F, 'wrist', 'both'); return n && w && c.torso ? (w.y - n.y) / c.torso : null }, MAX)
+          return v == null ? null : R(v, v >= 0, pct(Math.max(0, v)))
+        }),
+      angGE('extend', 'Braço estendido embaixo', 20, 'cotovelo', ELBOW, 160, 'Desce até esticar', 'Descer até os cotovelos quase estendidos (160° ou mais)', (r) => r.samples.slice(0, 4).concat(r.end)),
+      symCheck(ELBOW, 12, 15, 'Sobe com os dois lados iguais'),
+      eccCheck(1.5, 15, 'Desce em 3 tempos'),
+      trunkRange('sway', 'Sem balançar', 15, 10, 'Corpo parado', 'Subir sem balançar o corpo; se precisar de impulso, reduzir repetições ou usar elástico'),
+    ],
+  },
+  {
+    id: 'remada', name: 'Remada curvada', view: 'lateral', joint: ELBOW, rest: 'high', lo: 120, hi: 150, alpha: 0.4, holdMs: 90, minRepMs: 700,
+    phases: ['Puxada', 'Contração', 'Descida', 'Braços estendidos'], ecc: 'return', conDir: 1,
+    key: { part: 'wrist', label: 'barra (punhos)' }, ref: { part: 'hip', label: 'quadril' }, keyFrame: 'topo',
+    required: ['shoulder', 'elbow', 'wrist', 'hip'],
+    tip: { angle: 'De lado (perfil), câmera a 90° do aluno', dist: '2,5 a 3,5 m', height: 'Na altura do quadril (~1 m), celular na vertical e apoiado' },
+    note: 'Limites de inclinação e balanço do tronco são convenção (sem estudo que fixe valores). O app mede geometria, não qual músculo trabalhou.',
+    checks: [
+      angLE('depth', 'Puxada completa', 25, 'cotovelo', ELBOW, 90, 'Puxa a barra ao abdômen', 'Puxar até o cotovelo fechar a 90° ou menos'),
+      angGE('extend', 'Braço estendido embaixo', 15, 'cotovelo', ELBOW, 150, 'Estica os braços embaixo', 'Voltar até os braços quase estendidos (150° ou mais)', (r) => r.samples.slice(0, 4).concat(r.end)),
+      trunkRange('sway', 'Tronco parado', 25, 12, 'Tronco firme, sem impulso', 'Puxar sem balançar o tronco; se precisar de impulso, reduzir a carga'),
+      chk('hinge', 'Tronco inclinado', 20, 'tronco ≥ 25° da vertical', 'Mantém o tronco inclinado', 'Manter o tronco inclinado (25° ou mais) a repetição inteira, sem levantar para puxar',
+        (r, c) => { const v = measure(r.samples, (F) => trunkLean(F, c.side, false), MIN); return v == null ? null : R(v, Math.round(v) >= 25, deg(v)) }),
+      eccCheck(1, 15, 'Desce em 2 tempos'),
+    ],
+  },
+  {
+    id: 'inclinado', name: 'Supino inclinado', view: 'lateral', joint: ELBOW, rest: 'high', lo: 120, hi: 150, alpha: 0.4, holdMs: 90, minRepMs: 600,
+    phases: ['Descida', 'Peito', 'Subida', 'Topo'], ecc: 'leave', conDir: 1,
+    key: { part: 'wrist', label: 'barra (punhos)' }, ref: { part: 'shoulder', label: 'ombro' }, keyFrame: 'fundo',
+    required: ['shoulder', 'elbow', 'wrist', 'hip'],
+    tip: { angle: 'De lado, na altura do banco, perpendicular à barra', dist: '2 a 3 m', height: 'Na altura do banco (~50 cm), celular na vertical e apoiado. Banco entre 30° e 45°' },
+    note: 'Não há estudo que prove ângulo ideal de banco para o peitoral superior; 30° a 45° e cotovelos a 30°–60° do tronco são convenção. A abertura dos cotovelos exige câmera de frente e não é medida aqui.',
+    checks: [
+      angLE('depth', 'Amplitude (descida)', 25, 'cotovelo', ELBOW, 90, 'Leva a barra ao peito', 'Descer a barra até o cotovelo passar de 90°'),
+      angGE('lockout', 'Cotovelo estendido no topo', 15, 'cotovelo', ELBOW, 160, 'Estende os braços em cima', 'Estender os cotovelos no topo (160° ou mais)', (r) => r.end.concat(r.samples.slice(0, 3))),
+      eccCheck(1, 20, 'Desce em 2 tempos'),
+      xPath('path', 'Barra estável', 25, 0.25, 'wrist', 'Barra no mesmo trilho', 'Descer e subir a barra no mesmo trajeto, sem oscilar'),
+      yRange('hips', 'Quadril no banco', 15, 0.05, 'hip', 'Quadril no banco', 'Manter o quadril apoiado no banco a repetição inteira'),
+    ],
+  },
+  {
+    id: 'desenvolvimento', name: 'Desenvolvimento (ombros)', view: 'lateral', joint: ELBOW, rest: 'low', lo: 105, hi: 150, alpha: 0.4, holdMs: 90, minRepMs: 700,
+    phases: ['Subida', 'Topo', 'Descida', 'Ombros'], ecc: 'return', conDir: 1,
+    key: { part: 'wrist', label: 'barra (punhos)' }, ref: { part: 'shoulder', label: 'ombro' }, keyFrame: 'topo',
+    required: ['shoulder', 'elbow', 'wrist', 'hip'],
+    tip: { angle: 'De lado (perfil), câmera a 90° do aluno', dist: '2,5 a 3,5 m', height: 'Na altura do peito (~1,2 m), celular na vertical e apoiado' },
+    note: 'Convenção de treino: descer até o cotovelo fechar ~90° e travar em cima sem arquear. O app mede geometria, não qual parte do deltoide trabalhou.',
+    checks: [
+      angGE('lockout', 'Cotovelo estendido no topo', 20, 'cotovelo', ELBOW, 165, 'Estende em cima', 'Terminar com os cotovelos estendidos (165° ou mais)'),
+      angLE('depth', 'Descida completa', 20, 'cotovelo', ELBOW, 95, 'Desce até o ombro', 'Descer a barra até o cotovelo fechar a 95° ou menos', (r) => r.samples.slice(0, 4).concat(r.end)),
+      trunkBackMax('arch', 'Sem arquear a lombar', 25, 10, 'Abdômen firme', 'No topo, manter o tronco vertical, sem inclinar para trás'),
+      xPath('path', 'Barra em linha reta', 20, 0.15, 'wrist', 'Barra sobe reta', 'Subir a barra na vertical, tirando a cabeça do caminho'),
+      eccCheck(1, 15, 'Desce em 2 tempos'),
+    ],
+  },
+  {
+    id: 'paralelas', name: 'Paralelas (peito e tríceps)', view: 'lateral', joint: ELBOW, rest: 'high', lo: 110, hi: 145, alpha: 0.4, holdMs: 90, minRepMs: 800,
+    phases: ['Descida', 'Fundo', 'Subida', 'Topo'], ecc: 'leave', conDir: 1,
+    key: { part: 'shoulder', label: 'ombros' }, ref: { part: 'wrist', label: 'mãos' }, keyFrame: 'fundo',
+    required: ['shoulder', 'elbow', 'wrist', 'hip'],
+    tip: { angle: 'De lado (perfil), câmera a 90° do aluno', dist: '2,5 a 3,5 m', height: 'Na altura do peito (~1,2 m), celular na vertical e apoiado' },
+    note: 'Inclinar o tronco à frente desloca o esforço para o peitoral (consenso de treino). Cotovelo ~90° no fundo é convenção; o risco por profundidade tem evidência fraca (relatos de caso). Quem quer ênfase de tríceps usa tronco mais vertical e vai reprovar a checagem de inclinação.',
+    checks: [
+      angLE('depth', 'Profundidade', 25, 'cotovelo', ELBOW, 90, 'Desce até 90°', 'Descer até o cotovelo chegar a 90° ou menos'),
+      chk('cap', 'Sem afundar demais', 10, 'cotovelo ≥ 60°', 'Não afunda demais', 'Parar a descida antes do cotovelo fechar abaixo de 60°, para poupar o ombro',
+        (r, c) => { const v = measure(r.samples, (F) => ang(F, ELBOW, c.side), MIN); return v == null ? null : R(v, Math.round(v) >= 60, deg(v)) }),
+      angGE('lockout', 'Cotovelo estendido no topo', 15, 'cotovelo', ELBOW, 160, 'Sobe até estender', 'Terminar com os cotovelos estendidos (160° ou mais)', (r) => r.end),
+      chk('lean', 'Tronco inclinado (ênfase peito)', 20, 'tronco entre 15° e 45°', 'Inclina o peito à frente', 'Inclinar o tronco entre 15° e 45° à frente para enfatizar o peitoral',
+        (r, c) => { const v = measure(r.samples, (F) => trunkLean(F, c.side, true), MEAN); return v == null ? null : R(v, Math.round(v) >= 15 && Math.round(v) <= 45, deg(v)) }),
+      eccCheck(1, 15, 'Desce em 2 tempos'),
+      xPath('sway', 'Sem balançar', 15, 0.15, 'shoulder', 'Corpo parado', 'Descer e subir sem balançar o corpo para frente e para trás'),
+    ],
+  },
+  {
+    id: 'frontal', name: 'Elevação frontal', view: 'lateral', joint: ABD, rest: 'low', lo: 35, hi: 60, alpha: 0.4, holdMs: 90, minRepMs: 600, still: { trunk: 30, hip: 0.35 },
+    phases: ['Subida', 'Topo', 'Descida', 'Início'], ecc: 'return', conDir: 1,
+    key: { part: 'wrist', label: 'punho' }, ref: { part: 'shoulder', label: 'ombro' }, keyFrame: 'topo',
+    required: ['shoulder', 'elbow', 'wrist', 'hip'],
+    tip: { angle: 'De lado (perfil), do lado do braço que sobe', dist: '2,5 a 3,5 m', height: 'Na altura do peito (~1,2 m), celular na vertical e apoiado' },
+    note: 'Isolador do deltoide anterior, que já trabalha bastante em supino e desenvolvimento: priorize os compostos. Altura até a linha do ombro é convenção.',
+    checks: [
+      angGE('height', 'Altura', 25, 'braço', ABD, 80, 'Sobe até a linha do ombro', 'Subir até o braço chegar a 80° (linha do ombro)'),
+      chk('cap', 'Sem passar do ombro', 10, 'braço ≤ 105°', 'Para na linha do ombro', 'Parar na linha do ombro (até 105°)',
+        (r, c) => { const v = measure(r.samples, (F) => ang(F, ABD, c.side), MAX); return v == null ? null : R(v, Math.round(v) <= 105, deg(v)) }),
+      trunkRange('sway', 'Tronco parado', 25, 6, 'Tronco parado', 'Subir sem balançar o tronco; se precisar balançar, reduzir a carga'),
+      chk('elbow', 'Cotovelo fixo', 10, 'cotovelo varia ≤ 20°', 'Cotovelo travado', 'Manter o mesmo ângulo de cotovelo a repetição inteira',
+        (r, c) => { const v = measure(r.samples, (F) => ang(F, ELBOW, c.side), RANGE); return v == null ? null : R(v, Math.round(v) <= 20, deg(v)) }),
+      eccCheck(1, 20, 'Desce devagar'),
+    ],
+  },
+  {
+    id: 'voador', name: 'Voador / crucifixo', view: 'frontal', joint: ['elbow', 'shoulder', 'elbow'], sig: (F) => armsSpread(F), rest: 'high', lo: 100, hi: 130, alpha: 0.4, holdMs: 90, minRepMs: 800,
+    phases: ['Fechando', 'Contração', 'Abrindo', 'Alongado'], ecc: 'return', conDir: 1,
+    key: { part: 'wrist', label: 'punhos' }, ref: { part: 'shoulder', label: 'ombro' }, keyFrame: 'topo',
+    required: ['shoulder', 'elbow', 'wrist', 'hip'],
+    tip: { angle: 'De frente para o aluno, centralizado', dist: '2,5 a 3,5 m', height: 'Na altura do peito (~1,2 m), celular na vertical e apoiado' },
+    note: 'Isolador: o ângulo medido é o que os dois braços fazem entre si (aberto ~150°, fechado perto de 0° a 40°). Poucas checagens porque a câmera de frente enxerga pouco da geometria. Compostos (supino, paralelas) têm prioridade.',
+    checks: [
+      chk('open', 'Abertura (alongamento)', 25, 'ângulo entre os braços ≥ 120°', 'Abre até alongar o peito', 'Abrir os braços até o ângulo entre eles chegar a 120° ou mais, sem forçar o ombro',
+        (r) => { const v = measure(r.samples, (F) => armsSpread(F), MAX); return v == null ? null : R(v, Math.round(v) >= 120, deg(v)) }),
+      chk('close', 'Fechamento (contração)', 25, 'ângulo entre os braços ≤ 60°', 'Fecha à frente do peito', 'Fechar os braços à frente do peito, até o ângulo entre eles chegar a 60° ou menos',
+        (r) => { const v = measure(r.samples, (F) => armsSpread(F), MIN); return v == null ? null : R(v, Math.round(v) <= 60, deg(v)) }),
+      chk('elbow', 'Cotovelo semi-flexionado fixo', 20, 'cotovelo varia ≤ 25°', 'Cotovelo no mesmo ângulo', 'Manter o cotovelo levemente flexionado e no mesmo ângulo, como um arco',
+        (r) => { const v = measure(r.samples, (F) => ang(F, ELBOW, 'both'), RANGE); return v == null ? null : R(v, Math.round(v) <= 25, deg(v)) }),
+      symCheck(ELBOW, 15, 15, 'Abre os dois lados iguais'),
+      eccCheck(1.5, 15, 'Abre devagar'),
+    ],
+  },
 ]
+
+const GROUP = { agachamento: 'Pernas', legpress: 'Pernas', hack: 'Pernas', bulgaro: 'Pernas', stiff: 'Pernas', terra: 'Pernas', sumo: 'Pernas', pelvica: 'Pernas', supino: 'Peito', inclinado: 'Peito', paralelas: 'Peito', voador: 'Peito', puxada: 'Costas', barrafixa: 'Costas', remada: 'Costas', elevacao: 'Ombros', frontal: 'Ombros', desenvolvimento: 'Ombros', pushpress: 'Ombros', rosca: 'Braços' }
+for (const e of EXERCISES) e.group = GROUP[e.id] ?? 'Outros'
 
 export const getExercise = (id) => EXERCISES.find((e) => e.id === id)
 
@@ -423,7 +670,7 @@ export class Session {
     const ex = this.ex, t = F.t
     this.frames++
     this.calibrate(F)
-    const raw = ang(F, ex.joint, this.side)
+    const raw = signal(F, ex, this.side)
     this.liveIssues = []
     if (raw == null) {
       this.invalid++

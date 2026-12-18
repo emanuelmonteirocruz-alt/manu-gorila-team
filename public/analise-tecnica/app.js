@@ -39,13 +39,14 @@ const S = {
 
 // ───────────────────────── setup
 function fillExercises() {
-  $('ex').innerHTML = E.EXERCISES.map((e) => `<option value="${e.id}">${esc(e.name)}</option>`).join('')
+  const groups = [...new Set(E.EXERCISES.map((e) => e.group))]
+  $('ex').innerHTML = groups.map((g) => `<optgroup label="${esc(g)}">${E.EXERCISES.filter((e) => e.group === g).map((e) => `<option value="${e.id}">${esc(e.name)}</option>`).join('')}</optgroup>`).join('')
   $('ex').onchange = () => { S.ex = E.getExercise($('ex').value); showTip() }
   showTip()
 }
 function showTip() {
   const t = S.ex.tip
-  $('exTip').innerHTML = `<b>${S.ex.view === 'lateral' ? 'Vista lateral' : 'Vista frontal'}</b> · ${esc(t.angle)} · distância ${esc(t.dist)} · ${esc(t.height)}.`
+  $('exTip').innerHTML = `<b>${S.ex.view === 'lateral' ? 'Vista lateral' : 'Vista frontal'}</b> · ${esc(t.angle)} · distância ${esc(t.dist)} · ${esc(t.height)}.${S.ex.note ? `<br><small>${esc(S.ex.note)}</small>` : ''}`
 }
 
 function history() { try { return JSON.parse(localStorage.getItem(HKEY) || '[]') } catch { return [] } }
@@ -99,25 +100,130 @@ async function openCamera() {
     await startCamera()
   } catch (e) { return camHelp(e) }
   S.source = 'camera'
+  S.auto = false
   enterFraming()
 }
 
-function openFile(f) {
+// ───────────────────────── upload de vídeo: análise automática (quadro a quadro, sem reproduzir em tempo real)
+const seek = (v, t) => new Promise((res) => {
+  if (Math.abs(v.currentTime - t) < 1e-3 && v.readyState >= 2) return res()
+  let done = false
+  // espera o quadro novo ser apresentado (evita ler o quadro anterior logo após o seek)
+  const f = () => { if (done) return; done = true; v.removeEventListener('seeked', f); requestAnimationFrame(() => res()) }
+  v.addEventListener('seeked', f)
+  v.currentTime = t
+  setTimeout(f, 2000)
+})
+const idle = () => new Promise((r) => setTimeout(r, 0))
+
+function detectAt(v, W, H, t) {
+  const ts = S.tsBase + t * 1000
+  S.lastTs = Math.max(S.lastTs, ts)
+  let res = null
+  try { res = lmk.detectForVideo(v, ts) } catch {}
+  return { t, lm: res?.landmarks?.[0] ?? null, wl: res?.worldLandmarks?.[0] ?? null, W, H }
+}
+
+function uploadStage(msg, pct) {
+  $('fInd').className = 'ind bad'
+  $('fInd').textContent = msg
+  $('pbar').hidden = pct == null
+  $('pbar').firstElementChild.style.width = `${Math.round((pct ?? 0) * 100)}%`
+}
+
+async function openFile(f) {
   if (!f) return
-  stopStream()
+  stopStream(); stopRecording()
+  cancelAnimationFrame(S.raf)
   const v = $('vid')
   v.srcObject = null
   if (v._url) URL.revokeObjectURL(v._url)
   v._url = URL.createObjectURL(f)
   v.src = v._url
   v.loop = false
-  v.playbackRate = 1
-  v.onloadeddata = () => { v.currentTime = Math.min(0.05, v.duration || 0) }
-  S.source = 'file'
-  enterFraming()
+  S.source = 'file'; S.auto = true; S.abort = false; S.mode = 'scan'
+  S.sess = null; S.recBlob = null; S.rec = null; S.recNote = 'Vídeo enviado: o vídeo anotado só existe na análise ao vivo pela câmera. Use a foto anotada de cada repetição.'
+  S.tsBase = S.lastTs + 1000
+  $('fTitle').textContent = `${S.ex.name} — analisando o vídeo`
+  $('fTips').innerHTML = '<li>Não feche nem troque de aba até terminar.</li>'
+  $('start').hidden = true; $('flip').hidden = true; $('stop').hidden = true; $('snap').hidden = true
+  $('framing').hidden = false
+  $('stageNote').textContent = ''
+  show('stage')
+  uploadStage('Abrindo o vídeo…', 0)
+  try {
+    await new Promise((res, rej) => {
+      v.onloadedmetadata = res
+      v.onerror = () => rej(new Error('formato'))
+      setTimeout(() => rej(new Error('formato')), 15000)
+    })
+    if (!Number.isFinite(v.duration) || v.duration <= 0) throw new Error('duracao')
+    uploadStage('Carregando o modelo de pose…', 0)
+    await loadModel()
+    await analyzeUpload(v)
+  } catch (e) {
+    if (S.abort) return
+    S.auto = false; S.mode = 'idle'
+    const msg = e?.message === 'formato' || e?.message === 'duracao'
+      ? '<b>Este navegador não abriu esse vídeo.</b>Vídeos do iPhone em HEVC/.mov podem falhar fora do Safari. Abra o app no Safari (iPhone) ou no Chrome (Android), ou peça o vídeo em MP4/H.264.'
+      : `<b>Não foi possível analisar o vídeo.</b>${esc(e?.message || '')}`
+    renderHistory(); show('setup')
+    $('camHelp').innerHTML = msg; $('camHelp').hidden = false
+  }
+}
+
+async function analyzeUpload(v) {
+  const ex = S.ex, W = v.videoWidth, H = v.videoHeight, dur = v.duration
+  const cv = $('cv'), ctx = cv.getContext('2d')
+  cv.width = W; cv.height = H
+  // 1) procura o corpo inteiro nos primeiros 20 s (passo de 0,1 s: o rastreador perde a pessoa em saltos maiores): define o lado e calibra
+  const scanEnd = Math.min(dur, 20)
+  const sc = [0, 0], oks = [], miss = {}
+  let side = 0
+  for (let t = 0, i = 0; t <= scanEnd && oks.length < 12; t += 0.1, i++) {
+    if (S.abort) return
+    await seek(v, Math.min(t, dur))
+    const F = detectAt(v, W, H, v.currentTime)
+    ctx.drawImage(v, 0, 0, W, H)
+    if (F.lm) {
+      const s = E.sideScore(F, ex.required); sc[0] += s[0]; sc[1] += s[1]
+      side = sc[1] > sc[0] ? 1 : 0
+      const m = E.framingOk(F, ex, side)
+      if (!m.length) oks.push(F); else for (const p of new Set(m)) miss[p] = (miss[p] || 0) + 1
+      skeleton(ctx, F, new Set())
+    } else miss.pessoa = (miss.pessoa || 0) + 1
+    uploadStage('Procurando o corpo inteiro no vídeo…', (t / Math.max(scanEnd, 1)) * 0.1)
+    if (i % 3 === 0) await idle()
+  }
+  if (oks.length < 3) {
+    const worst = Object.entries(miss).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([p]) => (p === 'pessoa' ? 'nenhuma pessoa detectada' : partName(p))).join(', ')
+    throw new Error(`Não achei o corpo inteiro nos primeiros 20 s (${worst || 'sem detalhes'}). Grave de novo seguindo a dica: ${ex.tip.angle}, a ${ex.tip.dist}, ${ex.tip.height}.`)
+  }
+  // 2) análise completa
+  S.sess = new E.Session(ex, { side, heightCm: num('height') })
+  for (const F of oks) S.sess.calibrate(F)
+  S.tsBase = S.lastTs + 1000
+  S.mode = 'running'; S.keyCv = null
+  $('framing').hidden = false
+  const step = Math.max(1 / 20, dur / 1500)
+  for (let t = 0, i = 0; t <= dur && !S.abort; t += step, i++) {
+    await seek(v, Math.min(t, dur))
+    const F = detectAt(v, W, H, v.currentTime)
+    const ev = S.sess.push(F)
+    if (ev.includes('extreme')) captureKey(v, F)
+    ctx.drawImage(v, 0, 0, W, H)
+    draw(ctx, F)
+    uploadStage(`Analisando… ${S.sess.count} rep(s) até agora`, 0.1 + 0.9 * Math.min(1, t / dur))
+    if (i % 2 === 0) await idle()
+  }
+  if (S.abort) return
+  S.auto = false
+  await finish()
 }
 
 function enterFraming() {
+  S.auto = false
+  $('start').hidden = false; $('pbar').hidden = true
   S.mode = 'framing'
   S.okSince = null
   S.sideSc = [0, 0]
@@ -148,6 +254,7 @@ function enterFraming() {
 
 // ───────────────────────── loop principal
 function loop() {
+  if (S.auto) return
   S.raf = requestAnimationFrame(loop)
   const v = $('vid')
   if (v.readyState < 2 || !v.videoWidth) return
@@ -221,20 +328,14 @@ function start() {
   $('stop').hidden = false
   $('snap').hidden = false
   startRecording()
-  const v = $('vid')
-  if (S.source === 'file') {
-    v.playbackRate = parseFloat($('rate').value) || 1
-    v.onended = () => { if (S.mode === 'running') finish() }
-    v.play().catch(() => {})
-    $('stageNote').textContent = 'Analisando o vídeo… a série encerra sozinha no fim.'
-  } else $('stageNote').textContent = S.recNote || 'Gravando o vídeo anotado.'
+  $('stageNote').textContent = S.recNote || 'Gravando o vídeo anotado.'
 }
 
 function captureKey(v, F) {
   const cur = S.sess.cur
   if (!cur) return
   const now = performance.now()
-  if (cur.key && now - S.lastKeyAt < 100) { cur.keyPending = F; return }
+  if (S.source !== 'file' && cur.key && now - S.lastKeyAt < 100) { cur.keyPending = F; return }
   S.lastKeyAt = now
   const scale = Math.min(1, 1280 / Math.max(F.W, F.H))
   const c = cur.key?.canvas ?? document.createElement('canvas')
@@ -327,7 +428,7 @@ function draw(ctx, F) {
   }
 
   // ângulo principal no vértice
-  const raw = F.lm ? E.ang(F, S.ex.joint, sess.side) : null
+  const raw = F.lm ? E.signal(F, S.ex, sess.side) : null
   if (raw != null) {
     const vx = E.mid(F, S.ex.joint[1], sess.side)
     if (vx) tag(ctx, `${Math.round(raw)}°`, vx.x + 14 * u, vx.y - 10 * u, u, '#fff', 'rgba(15,110,122,.9)', 16)
@@ -414,6 +515,7 @@ const jointName = (p) => partName(p)
 const CHECK_BONES = {
   trunk: [['shoulder', 'hip']], sway: [['shoulder', 'hip']], arch: [['shoulder', 'hip']], dipTrunk: [['shoulder', 'hip']], shift: [['shoulder', 'hip']], together: [['shoulder', 'hip']],
   arm: [['shoulder', 'elbow']], elbow: [['shoulder', 'elbow'], ['elbow', 'wrist']], knees: [['hip', 'knee'], ['knee', 'ankle']], heel: [['ankle', 'heel'], ['heel', 'foot']],
+  hinge: [['shoulder', 'hip'], ['hip', 'knee']], kneefix: [['hip', 'knee'], ['knee', 'ankle']], kneetop: [['hip', 'knee'], ['knee', 'ankle']], feet: [['knee', 'ankle']], chin: [['shoulder', 'elbow']], lean: [['shoulder', 'hip']], open: [['shoulder', 'elbow']], back: [['shoulder', 'hip']],
   close: [['elbow', 'wrist']], path: [['elbow', 'wrist']], level: [['elbow', 'wrist']], hips: [['shoulder', 'hip']], shrug: [['shoulder', 'elbow']],
 }
 function failedBones(rep, ex) {
@@ -446,9 +548,9 @@ function renderPhoto(rep) {
   dotted(ctx, rep.path, YEL, u, k)
   marker(ctx, rep.kpStart, 1, u, k); marker(ctx, rep.kpExt, 2, u, k); marker(ctx, rep.kpEnd, 3, u, k)
   // ângulos medidos
-  const sides = side === 'both' ? [0, 1] : [side]
+  const sides = ex.sig ? [0] : side === 'both' ? [0, 1] : [side]
   for (const s of sides) {
-    const a = E.jointAngle(F, ex.joint, s), vx = E.pt(F, ex.joint[1], s)
+    const a = ex.sig ? E.signal(F, ex, 'both') : E.jointAngle(F, ex.joint, s), vx = ex.sig ? E.mid(F, 'shoulder', 'both') : E.pt(F, ex.joint[1], s)
     if (a != null && vx) tag(ctx, `${jointName(ex.joint[1])} ${Math.round(a)}°`, vx.x * k + 14 * u, vx.y * k - 8 * u, u, '#fff', 'rgba(15,110,122,.92)', 15)
   }
   if (ex.view === 'lateral') {
@@ -655,6 +757,7 @@ function openSheet(html, bind) { $('sheet').innerHTML = html; $('modal').hidden 
 function closeSheet() { $('modal').hidden = true; $('sheet').innerHTML = '' }
 
 function back() {
+  S.abort = true; S.auto = false
   S.mode = 'idle'
   cancelAnimationFrame(S.raf)
   stopRecording()
