@@ -30,6 +30,28 @@ function loadModel() {
   return lmkP
 }
 
+// ───────────────────────── vídeos salvos no aparelho (IndexedDB; o histórico fica no localStorage)
+const VMAX = 15
+const idb = () => new Promise((res, rej) => {
+  if (!window.indexedDB) return rej(new Error('sem IndexedDB'))
+  const q = indexedDB.open('manuLiveVideos', 1)
+  q.onupgradeneeded = () => q.result.createObjectStore('v')
+  q.onsuccess = () => res(q.result)
+  q.onerror = () => rej(q.error)
+})
+const tx = async (mode, fn) => { const db = await idb(); return new Promise((res, rej) => { const t = db.transaction('v', mode); const r = fn(t.objectStore('v')); t.oncomplete = () => { db.close(); res(r?.result) }; t.onerror = t.onabort = () => { db.close(); rej(t.error) } }) }
+const vPut = (id, blob) => tx('readwrite', (s) => s.put(blob, id))
+const vGet = (id) => tx('readonly', (s) => s.get(id))
+const vDel = (id) => tx('readwrite', (s) => s.delete(id))
+const vClear = () => tx('readwrite', (s) => s.clear())
+async function vPrune() {
+  // guarda só os VMAX mais recentes (os ids são datas); o histórico perde o botão "Rever" dos apagados
+  const keys = (await tx('readonly', (s) => s.getAllKeys())).sort()
+  const drop = keys.slice(0, Math.max(0, keys.length - VMAX))
+  for (const k of drop) await vDel(k)
+  if (drop.length) { const h = history().map((x) => (drop.includes(x.id) ? { ...x, hasVideo: false } : x)); saveHistory(h) }
+}
+
 // ───────────────────────── estado
 const S = {
   ex: E.EXERCISES[0], mode: 'idle', source: null, stream: null, facing: 'environment',
@@ -54,11 +76,12 @@ function saveHistory(list) { try { localStorage.setItem(HKEY, JSON.stringify(lis
 function renderHistory() {
   const h = history().slice().reverse().slice(0, 12)
   $('hist').innerHTML = h.length
-    ? h.map((x) => `<div><span>${esc(new Date(x.date).toLocaleDateString('pt-BR'))} · ${esc(x.student || 'sem nome')} · ${esc(x.exerciseName)}${x.load ? ` · ${esc(n1(x.load))} kg` : ''}</span><b>${x.avgScore ?? '—'}/100</b></div>`).join('') + '<button id="clearHist" style="margin-top:8px">Apagar histórico</button>'
+    ? h.map((x) => `<div><span>${esc(new Date(x.date).toLocaleDateString('pt-BR'))} · ${esc(x.student || 'sem nome')} · ${esc(x.exerciseName)}${x.load ? ` · ${esc(n1(x.load))} kg` : ''}</span><b>${x.avgScore ?? '—'}/100</b>${x.hasVideo ? `<button data-rever="${esc(x.id)}">Rever vídeo</button>` : ''}</div>`).join('') + '<button id="clearHist" style="margin-top:8px">Apagar histórico</button>'
     : '<p class="note">Nenhuma análise salva ainda.</p>'
+  $('hist').querySelectorAll('[data-rever]').forEach((b) => (b.onclick = () => reviewSaved(h.find((x) => x.id === b.dataset.rever))))
   const c = $('clearHist')
-  if (c) c.onclick = () => openSheet(`<p>Apagar todas as análises salvas neste aparelho?</p><div class="actions"><button id="yes" class="danger">Apagar</button><button id="no">Cancelar</button></div>`, (el) => {
-    el.querySelector('#yes').onclick = () => { try { localStorage.removeItem(HKEY) } catch {} closeSheet(); renderHistory() }
+  if (c) c.onclick = () => openSheet(`<p>Apagar todas as análises e vídeos salvos neste aparelho?</p><div class="actions"><button id="yes" class="danger">Apagar</button><button id="no">Cancelar</button></div>`, (el) => {
+    el.querySelector('#yes').onclick = () => { try { localStorage.removeItem(HKEY) } catch {} vClear().catch(() => {}); closeSheet(); renderHistory() }
     el.querySelector('#no').onclick = closeSheet
   })
 }
@@ -620,6 +643,7 @@ function startRecording() {
     rec.ondataavailable = (e) => { if (e.data?.size) S.chunks.push(e.data) }
     rec.onstop = () => { S.recBlob = S.chunks.length ? new Blob(S.chunks, { type: (rec.mimeType || type || 'video/webm').split(';')[0] }) : null; S.onRecStop?.() }
     rec.start(1000)
+    S.recT0 = performance.now() / 1000
     S.rec = rec
     S.recType = type
   } catch {
@@ -647,12 +671,74 @@ async function finish() {
   const meta = { student: $('student').value.trim(), load: num('load'), heightCm: num('height'), bodyKg: num('body'), goal: $('goal').value || null }
   const sum = E.summarize(S.sess, meta)
   sum.id = `${Date.now()}`
-  sum.repRows = S.sess.reps.map((r) => ({ n: r.n, score: r.score, ecc: r.ecc, con: r.conT, rom: r.rom, peakVel: r.peakVel }))
+  const off = S.source === 'camera' ? S.recT0 : null
+  sum.repRows = S.sess.reps.map((r) => ({
+    n: r.n, score: r.score, ecc: r.ecc, con: r.conT, rom: r.rom, peakVel: r.peakVel,
+    t0: off != null ? Math.max(0, r.t0 - off) : null, t1: off != null ? Math.max(0, r.t1 - off) : null,
+    fails: r.checks.filter((c) => c.measured && !c.ok).map((c) => ({ label: c.label, txt: c.txt, crit: c.crit })),
+  }))
   S.entry = sum
+  S.vidSaved = false
+  if (S.recBlob && sum.reps > 0) {
+    try { await vPut(sum.id, S.recBlob); S.vidSaved = true; sum.hasVideo = true; await vPrune() } catch { S.vidSaved = false; sum.hasVideo = false }
+  }
   const h = history()
   if (sum.reps > 0) { h.push(sum); S.saved = saveHistory(h) } else S.saved = false
   renderReport()
   show('report')
+}
+
+/** Player do vídeo anotado + uma ficha por repetição (toque para ir direto àquela repetição). */
+function reviewHtml(rows) {
+  const fl = E.fatigueLine(rows)
+  return `<div class="review">
+    <video id="rvVid" controls playsinline preload="auto"></video>
+    ${fl ? `<p class="note"><b>${esc(fl)}</b></p>` : ''}
+    <div class="chips" id="rvChips">${rows.map((r) => `<button class="chip ${r.score == null ? '' : r.score >= 80 ? 'good' : 'bad'}" data-rep="${r.n}">Rep ${r.n} ${r.score == null ? '' : r.score >= 80 ? '✓' : '✗'} <b>${r.score ?? '—'}</b></button>`).join('')}</div>
+    <div id="rvWhy" class="note">Toque numa repetição para ver só aquele trecho e o que errou.</div>
+  </div>`
+}
+function bindReview(root, rows, blob) {
+  const v = root.querySelector('#rvVid')
+  const url = URL.createObjectURL(blob)
+  v.src = url
+  // vídeos gravados pelo navegador (WebM) chegam sem duração: força o cálculo para o seek funcionar
+  v.addEventListener('loadedmetadata', () => { if (v.duration === Infinity) { v.currentTime = 1e101; v.addEventListener('timeupdate', () => { v.currentTime = 0 }, { once: true }) } })
+  let stopAt = null
+  v.addEventListener('timeupdate', () => { if (stopAt != null && v.currentTime >= stopAt) { v.pause(); stopAt = null } })
+  v.addEventListener('seeking', () => { if (stopAt != null && v.currentTime > stopAt + 0.3) stopAt = null })
+  root.querySelectorAll('[data-rep]').forEach((b) => (b.onclick = () => {
+    const r = rows.find((x) => x.n === +b.dataset.rep)
+    if (!r) return
+    root.querySelectorAll('.chip').forEach((c) => c.classList.toggle('sel', c === b))
+    root.querySelector('#rvWhy').innerHTML = r.fails?.length
+      ? `<b>Rep ${r.n} — nota ${r.score ?? '—'}:</b><ul>${r.fails.map((f) => `<li>${esc(f.label)}: ${esc(f.txt)} <small>(critério ${esc(f.crit)})</small></li>`).join('')}</ul>`
+      : `<b>Rep ${r.n} — nota ${r.score ?? '—'}:</b> tudo dentro do critério.`
+    if (r.t0 != null) { stopAt = r.t1 + 0.5; v.currentTime = Math.max(0, r.t0 - 0.5); v.play().catch(() => {}) }
+  }))
+  return url
+}
+async function shareVideo(blob, name) {
+  const file = new File([blob], name, { type: blob.type || 'video/mp4' })
+  if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], title: 'Análise de técnica' }) } catch (e) { if (e?.name !== 'AbortError') toast('Compartilhamento recusado: use Baixar.') } }
+  else { download(blob, name); toast('Este navegador não compartilha vídeo direto: baixei o arquivo para você enviar.') }
+}
+const vname = (id, blob) => `tecnica-${id}.${(blob.type || '').includes('mp4') ? 'mp4' : 'webm'}`
+
+async function reviewSaved(x) {
+  let blob = null
+  try { blob = await vGet(x.id) } catch {}
+  if (!blob) { toast('Vídeo não está mais neste aparelho.'); return }
+  openSheet(`<h2 style="margin-top:0">${esc(x.exerciseName)} · ${esc(x.student || 'sem nome')}</h2><p class="note">${esc(new Date(x.date).toLocaleDateString('pt-BR'))}${x.load ? ` · ${esc(n1(x.load))} kg` : ''} · nota média ${x.avgScore ?? '—'}</p>
+    ${reviewHtml(x.repRows || [])}
+    <div class="actions"><button id="svSh" class="primary">Compartilhar vídeo</button><button id="svDl">Baixar</button><button id="svDel" class="danger">Apagar vídeo</button><button id="svX">Fechar</button></div>`, (el) => {
+    const url = bindReview(el, x.repRows || [], blob)
+    const close = () => { URL.revokeObjectURL(url); closeSheet() }
+    el.querySelector('#svSh').onclick = () => shareVideo(blob, vname(x.id, blob))
+    el.querySelector('#svDl').onclick = () => download(blob, vname(x.id, blob))
+    el.querySelector('#svDel').onclick = async () => { try { await vDel(x.id) } catch {} saveHistory(history().map((h) => (h.id === x.id ? { ...h, hasVideo: false } : h))); close(); renderHistory() }
+    el.querySelector('#svX').onclick = close
+  })
 }
 
 function renderReport(cmpDays = null) {
@@ -668,6 +754,7 @@ function renderReport(cmpDays = null) {
   const vAvg = sum.avgPeakVel != null ? `${n1(sum.avgPeakVel, 2)} m/s` : sum.calibrated ? '—' : 'sem calibração'
   $('report').innerHTML = `
   <h1>${esc(ex.name)}</h1><p class="note">${headline}</p>
+  ${S.recBlob && reps.length ? `<h2>Vídeo da série</h2>${reviewHtml(sum.repRows)}<div class="actions"><button id="rvSh" class="primary">Compartilhar vídeo</button><button id="rvDl">Baixar vídeo</button></div>${S.vidSaved ? '<p class="note">Vídeo salvo neste aparelho: fica no histórico em "Rever vídeo".</p>' : '<p class="note">Não foi possível guardar o vídeo no aparelho (sem espaço ou armazenamento bloqueado): baixe agora.</p>'}` : ''}
   ${!reps.length ? '<div class="warn"><b>Nenhuma repetição completa contada.</b>Confira o enquadramento (corpo inteiro, ângulo indicado) e se o movimento passou dos limiares do exercício.</div>' : ''}
   <div class="kpis">
     <div><span>Repetições</span><b>${sum.reps}</b></div>
@@ -718,11 +805,10 @@ function renderReport(cmpDays = null) {
     <button id="rTxt" class="primary">Copiar resumo (WhatsApp)</button>
     <button id="rCsv">Baixar CSV das repetições</button>
     <button id="rPhoto">Foto anotada</button>
-    <button id="rVid" ${S.recBlob ? '' : 'disabled'}>Baixar vídeo anotado</button>
     <button id="rPrompt">Copiar prompt para o Claude</button>
     <button id="rNew">Nova série</button>
   </div>
-  ${S.recBlob ? '' : `<p class="note">${esc(S.recNote || 'Vídeo anotado indisponível nesta série.')}</p>`}
+  ${S.recBlob && reps.length ? '' : `<p class="note">${esc(S.recNote || 'Vídeo anotado indisponível nesta série.')}</p>`}
   <p class="note">A câmera mede geometria e tempo do movimento, não força nem ativação muscular.</p>`
 
   const R = $('report')
@@ -731,7 +817,12 @@ function renderReport(cmpDays = null) {
   $('rPhoto').onclick = () => (worst ? showPhoto(worst) : toast('Sem repetição para fotografar.'))
   $('rTxt').onclick = () => copy(E.summaryText(sum, reps))
   $('rCsv').onclick = () => download(new Blob(['\ufeff' + E.csv(reps, ex)], { type: 'text/csv' }), `tecnica-${ex.id}-${sum.date.slice(0, 10)}.csv`)
-  $('rVid').onclick = () => S.recBlob && download(S.recBlob, `tecnica-${ex.id}.${S.recBlob.type.includes('mp4') ? 'mp4' : 'webm'}`)
+  if (S.recBlob && reps.length) {
+    if (S.rvUrl) URL.revokeObjectURL(S.rvUrl)
+    S.rvUrl = bindReview(R, sum.repRows, S.recBlob)
+    $('rvSh').onclick = () => shareVideo(S.recBlob, vname(sum.id, S.recBlob))
+    $('rvDl').onclick = () => download(S.recBlob, vname(sum.id, S.recBlob))
+  }
   $('rPrompt').onclick = () => copy(E.claudePrompt(sum, reps, S.cmp))
   $('rNew').onclick = () => { renderHistory(); show('setup') }
   if ($('cmp30')) $('cmp30').onclick = () => renderReport(30)

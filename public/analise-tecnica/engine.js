@@ -932,6 +932,24 @@ export function findPrevious(history, cur, daysAgo = null) {
   return near[0]?.h ?? null
 }
 
+const rangeText = (ns) => {
+  const out = []
+  for (let i = 0; i < ns.length;) { let j = i; while (j + 1 < ns.length && ns[j + 1] === ns[j] + 1) j++; out.push(j > i + 1 ? `${ns[i]} a ${ns[j]}` : ns.slice(i, j + 1).join(', ')); i = j + 1 }
+  return out.join(', ')
+}
+
+/** Em que ponto da série a técnica caiu (nota < 80). Retorna texto ou null. Não afirma falha muscular: só aponta o padrão. */
+export function fatigueLine(rows) {
+  const r = rows.filter((x) => x.score != null)
+  if (r.length < 3) return null
+  const bad = r.filter((x) => x.score < 80).map((x) => x.n), good = r.filter((x) => x.score >= 80).map((x) => x.n)
+  if (!bad.length) return `Todas as ${r.length} repetições dentro do padrão (nota 80 ou mais).`
+  if (!good.length) return 'Nenhuma repetição chegou à nota 80.'
+  const first = bad[0]
+  if (good.every((n) => n < first) && first > r.length / 2) return `Repetições 1 a ${first - 1} dentro do padrão; os erros começam na ${first} (de ${r.length}). Padrão compatível com fadiga no fim da série.`
+  return `Dentro do padrão: ${rangeText(good)}. Fora (nota abaixo de 80): ${rangeText(bad)}.`
+}
+
 export function summaryText(sum, reps) {
   const L = []
   const head = [sum.exerciseName, sum.student, sum.load != null ? `${fmtN(sum.load, 1)} kg` : null, new Date(sum.date).toLocaleDateString('pt-BR')].filter(Boolean).join(' · ')
@@ -939,6 +957,8 @@ export function summaryText(sum, reps) {
   L.push(`${sum.reps} repetições · nota média ${sum.avgScore ?? '—'}/100`)
   L.push(`Excêntrica média ${fmtN(sum.avgEcc, 1)} s · concêntrica ${fmtN(sum.avgCon, 1)} s · amplitude ${fmtN(sum.avgRom)}°${sum.avgPeakVel != null ? ` · velocidade de pico ${fmtN(sum.avgPeakVel, 2)} m/s` : ''}`)
   L.push(`Notas por repetição: ${reps.map((r) => r.score ?? '—').join(' · ')}`)
+  const fl = fatigueLine(reps.map((r) => ({ n: r.n, score: r.score })))
+  if (fl) L.push(fl)
   if (sum.right.length) L.push(`\n✅ Certo: ${sum.right.map((s) => `${s.label} (${s.pass}/${s.measured})`).join('; ')}`)
   if (sum.fix.length) L.push(`\n🔧 Corrigir:\n${sum.fix.map((s, i) => `${i + 1}. ${s.label}: ${s.measured - s.pass}/${s.measured} fora (${s.crit}). ${s.fix}`).join('\n')}`)
   if (sum.cue) L.push(`\n🗣 Comando: "${sum.cue}"`)

@@ -61,6 +61,11 @@ ol,ul{padding-left:20px}li{margin:4px 0}
 .sheet textarea{width:100%;min-height:200px;font:13px/1.4 ui-monospace,monospace;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#15191c;color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:10;max-width:90vw}
 #toast.on{opacity:1}
+.review video{width:100%;max-height:70vh;background:#000;border-radius:12px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.chip{min-height:40px;padding:6px 12px;border-radius:20px;font-size:14px}
+.chip.good{border-color:var(--ok);color:var(--ok)}.chip.bad{border-color:var(--bad);color:var(--bad)}.chip.sel{outline:3px solid var(--br)}
+.hist button{min-height:34px;padding:2px 10px;font-size:13px}
 .hist{display:grid;gap:6px;font-size:14px}.hist div{display:flex;justify-content:space-between;gap:8px;border-bottom:1px solid var(--line);padding:6px 0}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
