@@ -271,8 +271,8 @@ export const EXERCISES = [
   {
     id: 'sumo', name: 'Terra sumô', view: 'frontal', joint: KNEE, rest: 'low', lo: 140, hi: 160, alpha: 0.4, holdMs: 90, minRepMs: 700,
     phases: ['Subida', 'Lockout', 'Descida', 'Chão'], ecc: 'return', conDir: 1,
-    key: { part: 'wrist', label: 'barra (punhos)' }, ref: { part: 'hip', label: 'quadril' }, keyFrame: 'topo',
-    required: ['shoulder', 'hip', 'knee', 'ankle', 'wrist'],
+    key: { part: 'hip', label: 'quadril' }, ref: { part: 'ankle', label: 'tornozelo' }, keyFrame: 'topo',
+    required: ['shoulder', 'hip', 'knee', 'ankle'],
     tip: { angle: 'De lado (mede subida do quadril e calcanhar) ou de frente (mede base, joelhos e barra)', dist: '3 a 4 m', height: 'Na altura do quadril (~80 cm), celular na vertical e apoiado' },
     checks: [
       chk('knees', 'Joelhos abertos', 25, 'distância joelhos/tornozelos ≥ 0,85', 'Joelhos para fora', 'Empurrar os joelhos para fora, na direção dos pés, na saída',
@@ -281,12 +281,12 @@ export const EXERCISES = [
           return v == null ? null : R(v, v >= 0.85, v.toFixed(2).replace('.', ','))
         },
         (F) => { const k0 = pt(F, 'knee', 0), k1 = pt(F, 'knee', 1), a0 = pt(F, 'ankle', 0), a1 = pt(F, 'ankle', 1); if (!k0 || !k1 || !a0 || !a1) return null; const v = Math.abs(k0.x - k1.x) / Math.max(1, Math.abs(a0.x - a1.x)); return v >= 0.85 ? { ok: true } : { ok: false, bones: [['hip', 'knee'], ['knee', 'ankle']], msg: `Joelhos fechando: ${v.toFixed(2).replace('.', ',')}` } }),
-      chk('lockout', 'Extensão completa no topo', 15, 'joelho e quadril ≥ 165°', 'Termina em pé', 'Terminar com joelhos e quadril estendidos (165° ou mais)',
+      chk('lockout', 'Extensão completa no topo', 15, 'joelho e quadril ≥ 160°', 'Termina em pé', 'Terminar com joelhos e quadril estendidos (160° ou mais)',
         (r) => {
           const k = measure(r.samples, (F) => ang(F, KNEE, 'both'), MAX), h = measure(r.samples, (F) => ang(F, HIP, 'both'), MAX)
           if (k == null || h == null) return null
           const v = Math.min(k, h)
-          return R(v, Math.round(v) >= 165, deg(v))
+          return R(v, Math.round(v) >= 160, deg(v))
         }),
       chk('stance', 'Largura da base', 15, 'tornozelos ≥ 1,25× a largura dos ombros', 'Base larga, pés para fora', 'Abrir a base: tornozelos a pelo menos 1,25× a largura dos ombros (no sumô a base é bem mais larga que a do terra convencional)',
         (r) => {
@@ -313,6 +313,15 @@ export const EXERCISES = [
           if (!L) return null
           const v = Math.max(...L.series.map((p) => p.hp - p.sp))
           return v <= 0.3 ? { ok: true } : { ok: false, bones: [['shoulder', 'hip'], ['hip', 'knee']], msg: `Quadril subindo antes: ${Math.round(v * 100)}% à frente` }
+        }),
+      chk('hipline', 'Quadril na linha do calcanhar', 20, 'quadril a ≤ 35% do tronco da linha do calcanhar, na saída (só de lado)', 'Quadril sobe na linha do calcanhar', 'Conduzir o quadril para baixo e para cima na vertical do calcanhar, com o tronco mais ereto, em vez de jogar o quadril para trás',
+        (r) => {
+          if (!lateralRep(r)) return null
+          const v = measure(r.samples.slice(0, 8), (F) => {
+            const h = mid(F, 'hip', 'both'), a = mid(F, 'heel', 'both') ?? mid(F, 'ankle', 'both'), tr = torsoPx(F, 'both')
+            return h && a && tr ? Math.abs(h.x - a.x) / tr : null
+          }, MEAN)
+          return v == null ? null : R(v, v <= 0.35, pct(v) + ' do tronco')
         }),
       heelChk(10),
       eccCheck(0.8, 10, 'Desce controlando'),
@@ -657,6 +666,7 @@ const FRONTAL_ONLY = { sumo: ['knees', 'stance', 'level', 'shift', 'sym'] }
 for (const ex of EXERCISES) {
   for (const k of ex.checks) {
     if (!FRONTAL_ONLY[ex.id]?.includes(k.id)) continue
+    k.frontalOnly = true
     const ev = k.eval, lv = k.live
     k.eval = (r, c) => (lateralRep(r) ? null : ev(r, c))
     if (lv) k.live = (F, c, cur) => (isLateral(F) ? null : lv(F, c, cur))
@@ -664,7 +674,7 @@ for (const ex of EXERCISES) {
 }
 const LINE = {
   agachamento: ['depth', 'heel', 'path'],
-  sumo: ['knees', 'lockout', 'stance', 'kneeflex', 'level', 'hipfirst', 'heel'],
+  sumo: ['knees', 'lockout', 'stance', 'kneeflex', 'level', 'hipfirst', 'hipline', 'heel'],
   stiff: ['hinge', 'kneefix', 'close', 'lockout', 'arch'],
   supino: ['depth', 'lockout'],
   supinohalter: ['flare', 'depth', 'lockout'],
@@ -673,7 +683,7 @@ const LINE = {
 }
 const LINE_NOTE = {
   agachamento: 'Linha do exercício: coxa perto do paralelo, calcanhar apoiado e barra sobre o meio do pé. A inclinação do tronco e a posição do quadril variam com fêmur, tronco e mobilidade de tornozelo, por isso só são comparadas com o padrão do aluno. Profundidade parcial vs total deu hipertrofia de quadríceps semelhante em estudos de leg press; aqui a linha é convenção do agachamento.',
-  sumo: 'Linha do exercício: quadril e ombro sobem juntos (se o quadril sobe antes, vira stiff), saída com joelho dobrado e calcanhar no chão, base bem mais larga que a do convencional (~70 cm contra ~32 cm em Escamilla 2000, ou seja, mais de 1,25× a largura dos ombros), joelhos abertos na direção dos pés, saída com joelho dobrado e barra nivelada.',
+  sumo: 'Linha do exercício: quadril conduzido na vertical do calcanhar (só de lado, limite provisório de 35% do tronco), quadril e ombro sobem juntos (se o quadril sobe antes, vira stiff), calcanhar no chão, base bem mais larga que a do convencional (~70 cm contra ~32 cm em Escamilla 2000, ou seja, mais de 1,25× a largura dos ombros), joelhos abertos na direção dos pés, saída com joelho dobrado e barra nivelada. As medidas de base, joelhos e barra só valem com a câmera de frente.',
   stiff: 'Linha do exercício: joelho quase fixo, movimento no quadril, barra rente às pernas e sem hiperextensão no topo. A profundidade exata depende da flexibilidade do posterior. Limites são convenção de treino.',
   supino: 'Linha do exercício: a barra desce até o cotovelo passar de ~95° e sobe até estender. Largura de pegada e arco variam por pessoa. A abertura do cotovelo só se mede com câmera de frente (use "Supino com halteres (de frente)").',
   supinohalter: 'Linha do exercício: cotovelo até 80° do tronco no fundo (90° = cotovelo na linha dos halteres, o extremo), amplitude completa e extensão no topo. Entre 45° e 80° é estilo do aluno.',
@@ -980,7 +990,7 @@ export class Session {
     r.checks = ex.checks.map((k) => {
       let res = null
       try { res = k.eval(r, c) } catch { res = null }
-      return { id: k.id, label: k.label, weight: k.weight, crit: k.crit, measured: !!res, ...(res ?? { v: null, ok: null, txt: 'não medido' }) }
+      return { id: k.id, label: k.label, weight: k.weight, crit: k.crit, pat: !!k.pat, frontalOnly: !!k.frontalOnly, measured: !!res, ...(res ?? { v: null, ok: null, txt: 'não medido' }) }
     })
     r.target = ex.id === 'sumo' ? hipTarget(r.con) : null
     r.lineChecks = r.checks.filter((c) => c.pat && c.measured)
@@ -993,16 +1003,18 @@ export class Session {
 }
 
 
-/** Trajetória-alvo do quadril (simulação, não medida): mesma x do aluno, y do quadril subindo na mesma proporção do ombro. */
+/** Trajetória-alvo do quadril (simulação, não medida): na vertical da linha do calcanhar, subindo na mesma proporção do ombro. */
 export function hipTarget(samples) {
   const L = riseLead(samples)
   if (!L) return null
+  const hx = samples.slice(0, 8).map((s) => (mid(s.F, 'heel', 'both') ?? mid(s.F, 'ankle', 'both'))?.x).filter((x) => x != null)
+  const lineX = hx.length ? hx.reduce((p, c) => p + c, 0) / hx.length : null
   const out = []
   for (const s of samples) {
     const h = mid(s.F, 'hip', 'both'), sh = mid(s.F, 'shoulder', 'both')
     if (!h || !sh) continue
     const sp = Math.max(0, Math.min(1, (L.a.s - sh.y) / L.S))
-    out.push({ t: s.t, x: h.x, y: L.a.h - L.H * sp, ax: h.x, ay: h.y })
+    out.push({ t: s.t, x: lineX ?? h.x, y: L.a.h - L.H * sp, ax: h.x, ay: h.y })
   }
   return out.length > 3 ? out : null
 }
@@ -1126,6 +1138,7 @@ export function summarize(session, meta) {
       const bad = rs.filter((x) => !x.c.ok)
       return { id: k.id, label: k.label, crit: k.crit, measured: rs.length, fail: bad.length, failReps: bad.map((x) => x.n), worst: bad.length ? bad.map((x) => x.c.txt).join(' · ') : null }
     }),
+    lateral: reps.length > 0 && reps.every((r) => r.checks.some((c) => c.frontalOnly) && lateralRep(r)),
     lineRepsOut: reps.filter((r) => r.lineFails?.length).map((r) => r.n),
     trend: trendOf(reps, pat),
     bestRep: best?.n ?? null,
