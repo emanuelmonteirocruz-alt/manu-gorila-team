@@ -12,13 +12,17 @@ const num = (id) => { const v = parseFloat($(id).value.replace(',', '.')); retur
 const toast = (msg) => { const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 2600) }
 
 // ───────────────────────── modelo
-let lmk = null, lmkP = null
+let PoseLandmarker_ = null
+let lmk = null, lmkP = null, lmkDel = 'GPU', lmkFs = null, lmkOpt = null
 function loadModel() {
   lmkP ??= (async () => {
     const { FilesetResolver, PoseLandmarker } = await import(`${MP}/vision_bundle.mjs`)
     const fs = await FilesetResolver.forVisionTasks(`${MP}/wasm`)
-    const opt = (delegate) => ({ baseOptions: { modelAssetPath: MODEL, delegate }, runningMode: 'VIDEO', numPoses: 1, minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.5 })
-    try { lmk = await PoseLandmarker.createFromOptions(fs, opt('GPU')) } catch { lmk = await PoseLandmarker.createFromOptions(fs, opt('CPU')) }
+    lmkFs = fs
+    const opt = lmkOpt = (delegate) => ({ baseOptions: { modelAssetPath: MODEL, delegate }, runningMode: 'VIDEO', numPoses: 1, minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.5 })
+    if (location.search.includes('cpu')) { lmk = await PoseLandmarker.createFromOptions(fs, opt('CPU')); lmkDel = 'CPU' }
+    else try { lmk = await PoseLandmarker.createFromOptions(fs, opt('GPU')); lmkDel = 'GPU' } catch { lmk = await PoseLandmarker.createFromOptions(fs, opt('CPU')); lmkDel = 'CPU' }
+    PoseLandmarker_ = PoseLandmarker
     $('mstat').textContent = 'Modelo pronto'
     return lmk
   })().catch((e) => {
@@ -148,6 +152,26 @@ function detectAt(v, W, H, t) {
   return { t, lm: res?.landmarks?.[0] ?? null, wl: res?.worldLandmarks?.[0] ?? null, W, H }
 }
 
+const bench = { ms: 0, n: 0, tried: false, gpuAvg: 0 }
+/** Mede o tempo por quadro; se o GPU estiver lento (comum em aparelhos sem GPU útil), testa o CPU e fica com o mais rápido. Mesmo modelo, mesma qualidade. */
+async function tuneDelegate() {
+  if (bench.n < 10 || (bench.tried && !bench.after)) return false
+  const avg = bench.ms / bench.n
+  if (bench.after) {
+    bench.after = false
+    if (lmkDel === 'CPU' && avg >= bench.gpuAvg) {
+      try { const back = await PoseLandmarker_.createFromOptions(lmkFs, lmkOpt('GPU')); lmk.close?.(); lmk = back; lmkDel = 'GPU'; return true } catch { return false }
+    }
+    return false
+  }
+  if (lmkDel === 'GPU' && avg > 110 && PoseLandmarker_) {
+    bench.tried = true; bench.gpuAvg = avg
+    try { const next = await PoseLandmarker_.createFromOptions(lmkFs, lmkOpt('CPU')); lmk.close?.(); lmk = next; lmkDel = 'CPU'; bench.ms = 0; bench.n = 0; bench.after = true; return true } catch { return false }
+  }
+  bench.tried = true
+  return false
+}
+
 function uploadStage(msg, pct) {
   $('fInd').className = 'ind bad'
   $('fInd').textContent = msg
@@ -242,11 +266,16 @@ async function analyzeUpload(v) {
         if (S.abort || ended) return done()
         const t0 = performance.now()
         const F = detectAt(v, W, H, meta.mediaTime)
+        const tDet = performance.now() - t0
         S.frames.push(F)
         const ev = S.sess.push(F)
         if (ev.includes('extreme')) captureKey(v, F)
         if (n++ % 3 === 0) { ctx.drawImage(v, 0, 0, W, H); skeleton(ctx, F, new Set()) }
         avg = 0.7 * avg + 0.3 * (performance.now() - t0)
+        if (!bench.tried || bench.after) {
+          bench.ms += tDet; bench.n++
+          if (bench.n >= 10) { v.pause(); tuneDelegate().then((sw) => { if (sw) { bench.ms = 0; bench.n = 0 } avg = 100; v.play().catch(done); v.requestVideoFrameCallback(onFrame) }); return }
+        }
         try { v.playbackRate = Math.max(0.25, Math.min(1, 110 / avg)) } catch {}
         uploadStage(`Analisando… ${S.sess.count} rep(s) até agora`, 0.1 + 0.9 * Math.min(1, meta.mediaTime / dur))
         if (meta.mediaTime >= dur - 0.05) return done()
