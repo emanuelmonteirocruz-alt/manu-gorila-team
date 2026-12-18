@@ -56,7 +56,7 @@ async function vPrune() {
 const S = {
   ex: E.EXERCISES[0], mode: 'idle', source: null, stream: null, facing: 'environment',
   sess: null, sideSc: [0, 0], okSince: null, calib: [], lastTs: 0, lastVT: -1, raf: 0,
-  expanded: false, rec: null, chunks: [], recBlob: null, recNote: '', recType: '', entry: null, keyCv: null, lastKeyAt: 0,
+  expanded: false, showPath: false, frames: [], rec: null, chunks: [], recBlob: null, recNote: '', recType: '', entry: null, keyCv: null, lastKeyAt: 0,
 }
 
 // ───────────────────────── setup
@@ -166,7 +166,7 @@ async function openFile(f) {
   v.src = v._url
   v.loop = false
   S.source = 'file'; S.auto = true; S.abort = false; S.mode = 'scan'
-  S.sess = null; S.recBlob = null; S.rec = null; S.recNote = 'Vídeo enviado: o vídeo anotado só existe na análise ao vivo pela câmera. Use a foto anotada de cada repetição.'
+  S.sess = null; S.recBlob = null; S.rec = null; S.recNote = 'Vídeo enviado: use "Gerar vídeo anotado" para criar o vídeo com a análise.'
   S.tsBase = S.lastTs + 1000
   $('fTitle').textContent = `${S.ex.name} — analisando o vídeo`
   $('fTips').innerHTML = '<li>Não feche nem troque de aba até terminar.</li>'
@@ -229,16 +229,17 @@ async function analyzeUpload(v) {
   S.tsBase = S.lastTs + 1000
   S.mode = 'running'; S.keyCv = null
   $('framing').hidden = false
-  const step = Math.max(1 / 20, dur / 1500)
+  const step = Math.max(1 / 15, dur / 1200)
+  S.frames = []; S.calibFrames = oks; S.sideUsed = side
   for (let t = 0, i = 0; t <= dur && !S.abort; t += step, i++) {
     await seek(v, Math.min(t, dur))
     const F = detectAt(v, W, H, v.currentTime)
+    S.frames.push(F)
     const ev = S.sess.push(F)
     if (ev.includes('extreme')) captureKey(v, F)
-    ctx.drawImage(v, 0, 0, W, H)
-    draw(ctx, F)
+    if (i % 5 === 0) { ctx.drawImage(v, 0, 0, W, H); skeleton(ctx, F, new Set()) }
     uploadStage(`Analisando… ${S.sess.count} rep(s) até agora`, 0.1 + 0.9 * Math.min(1, t / dur))
-    if (i % 2 === 0) await idle()
+    if (i % 4 === 0) await idle()
   }
   if (S.abort) return
   S.auto = false
@@ -497,14 +498,11 @@ function draw(ctx, F) {
 
   // trajetória e marcadores
   const last = sess.reps.at(-1)
-  if (sess.cur) {
-    dotted(ctx, sess.lastPath, 'rgba(255,214,10,.35)', u)
-    dotted(ctx, sess.cur.path, YEL, u)
-    marker(ctx, sess.cur.kpStart, 1, u)
-    if (sess.state >= 1 && sess.state <= 2) marker(ctx, sess.cur.kpExt, 2, u)
-  } else if (last) {
-    dotted(ctx, last.path, YEL, u)
-    marker(ctx, last.kpStart, 1, u); marker(ctx, last.kpExt, 2, u); marker(ctx, last.kpEnd, 3, u)
+  if (S.showPath) {
+    if (sess.cur) {
+      dotted(ctx, sess.lastPath, 'rgba(255,214,10,.35)', u)
+      dotted(ctx, sess.cur.path, YEL, u)
+    } else if (last) dotted(ctx, last.path, YEL, u)
   }
 
   // ângulo principal no vértice
@@ -736,6 +734,41 @@ function stopRecording() {
   })
 }
 
+// ───────────────────────── guias sobre o vídeo (trajetória e correção simulada), compartilhadas por revisão e exportação
+const sub = (arr, n) => (arr.length <= n ? arr : Array.from({ length: n }, (_, i) => arr[Math.round((i * (arr.length - 1)) / (n - 1))]))
+function packRep(r, off) {
+  const o = off ?? 0
+  return {
+    t0: Math.max(0, r.t0 - o), t1: Math.max(0, r.t1 - o),
+    path: sub(r.path || [], 24).map((p) => [Math.round(p.x), Math.round(p.y)]),
+    target: r.target ? sub(r.target, 30).map((p) => [+(Math.max(0, p.t - o)).toFixed(2), Math.round(p.x), Math.round(p.y), Math.round(p.ay)]) : null,
+  }
+}
+/** Desenha as guias da repetição que está em andamento em t. k = escala do vídeo original para o canvas. */
+function drawGuides(ctx, k, ox, oy, rows, t, opts, u) {
+  const r = rows.find((x) => t >= x.t0 - 0.2 && t <= x.t1 + 0.8)
+  if (!r) return
+  const P = (x, y) => [ox + x * k, oy + y * k]
+  if (opts.path && r.path?.length > 1) {
+    ctx.save(); ctx.setLineDash([2 * u, 6 * u]); ctx.lineCap = 'round'; ctx.strokeStyle = YEL; ctx.lineWidth = 3 * u
+    ctx.beginPath(); r.path.forEach(([x, y], i) => { const [a, b] = P(x, y); i ? ctx.lineTo(a, b) : ctx.moveTo(a, b) }); ctx.stroke(); ctx.restore()
+  }
+  if (opts.target && r.target?.length > 3) {
+    ctx.save(); ctx.lineCap = 'round'
+    ctx.setLineDash([10 * u, 8 * u]); ctx.strokeStyle = '#34c759'; ctx.lineWidth = 4 * u
+    ctx.beginPath(); r.target.forEach(([, x, y], i) => { const [a, b] = P(x, y); i ? ctx.lineTo(a, b) : ctx.moveTo(a, b) }); ctx.stroke()
+    ctx.setLineDash([]); ctx.strokeStyle = '#ff6a5e'; ctx.lineWidth = 4 * u
+    ctx.beginPath(); let first = true
+    for (const [pt, x, , ay] of r.target) { if (pt > t) break; const [a, b] = P(x, ay); first ? ctx.moveTo(a, b) : ctx.lineTo(a, b); first = false }
+    ctx.stroke(); ctx.restore()
+    const last = r.target.filter((p) => p[0] <= t).at(-1) ?? r.target[0]
+    const [a, b] = P(last[1], last[2])
+    ctx.fillStyle = '#34c759'; ctx.beginPath(); ctx.arc(a, b, 7 * u, 0, Math.PI * 2); ctx.fill()
+    tag(ctx, 'verde: como o quadril deveria subir (simulação)', ox + 12 * u, oy + 18 * u + 74 * u, u, '#fff', 'rgba(15,110,122,.9)', 13)
+    tag(ctx, 'vermelho: como subiu', ox + 12 * u, oy + 18 * u + 98 * u, u, '#fff', 'rgba(190,40,30,.9)', 13)
+  }
+}
+
 // ───────────────────────── encerrar e relatório
 async function finish() {
   if (S.mode !== 'running') return
@@ -751,13 +784,16 @@ async function finish() {
   const sum = E.summarize(S.sess, meta)
   sum.id = `${Date.now()}`
   const off = S.source === 'camera' ? S.recT0 : null
+  S.camOff = off
   sum.repRows = S.sess.reps.map((r) => ({
     n: r.n, score: r.score, ecc: r.ecc, con: r.conT, rom: r.rom, peakVel: r.peakVel,
     t0: off != null ? Math.max(0, r.t0 - off) : null, t1: off != null ? Math.max(0, r.t1 - off) : null,
     within: r.within, total: r.measuredN,
     varied: (r.metrics || []).filter((m) => !m.inside).map((m) => E.varyText(m)),
     lineFails: (r.lineFails || []).map((c) => `${c.label}: ${c.txt} (referência ${c.crit})`),
+    guide: packRep(r, off),
   }))
+  sum.vw = $('cv').width; sum.vh = $('cv').height
   S.entry = sum
   S.vidSaved = false
   if (S.recBlob && sum.reps > 0) {
@@ -769,18 +805,83 @@ async function finish() {
   show('report')
 }
 
+/** Gera o vídeo anotado do vídeo enviado (reproduz em tempo normal sobre o canvas e grava), com guias opcionais fixas no vídeo. */
+async function renderExport(opts) {
+  const v = $('vid'), cv = $('cv'), ctx = cv.getContext('2d')
+  const report = S.sess, sum = S.entry, W = v.videoWidth, H = v.videoHeight, dur = v.duration
+  const rows = report.reps.map((r) => packRep(r, 0))
+  const fresh = new E.Session(S.ex, { side: S.sideUsed, heightCm: num('height') })
+  for (const F of S.calibFrames || []) fresh.calibrate(F)
+  S.abort = false; S.auto = true; S.source = 'file'; S.mode = 'running'; S.flash = null; S.sess = fresh; S.showPath = false
+  cv.width = W; cv.height = H
+  show('stage'); $('framing').hidden = false
+  for (const id of ['start', 'flip', 'stop', 'snap']) $(id).hidden = true
+  $('fTitle').textContent = `${S.ex.name} — gerando o vídeo anotado`
+  $('fTips').innerHTML = '<li>Roda em tempo normal, sem pular. Não troque de aba até terminar.</li>'
+  v.muted = true; v.pause()
+  await seek(v, 0)
+  ctx.drawImage(v, 0, 0, W, H)
+  startRecording()
+  S.recT0 = performance.now() / 1000
+  const frames = S.frames
+  let fi = 0, lastF = null
+  try {
+    await v.play()
+    await new Promise((done) => {
+      const tick = () => {
+        if (S.abort || v.ended || v.currentTime >= dur - 0.04) return done()
+        const t = v.currentTime
+        while (fi < frames.length && frames[fi].t <= t) { lastF = frames[fi++]; if (fresh.push(lastF).includes('rep')) onRep() }
+        ctx.drawImage(v, 0, 0, W, H)
+        if (lastF) draw(ctx, lastF)
+        drawGuides(ctx, 1, 0, 0, rows, t, opts, U(W, H))
+        uploadStage(`Gerando vídeo… ${Math.round((t / dur) * 100)}%`, t / dur)
+        requestAnimationFrame(tick)
+      }
+      tick()
+    })
+  } catch {}
+  v.pause()
+  await stopRecording()
+  S.sess = report; S.mode = 'done'; S.auto = false
+  if (S.abort || !S.recBlob) { renderReport(); show('report'); toast('Não foi possível gerar o vídeo neste navegador.'); return }
+  sum.repRows = report.reps.map((r) => ({ ...sum.repRows.find((x) => x.n === r.n), t0: Math.max(0, r.t0), t1: Math.max(0, r.t1), guide: null }))
+  sum.baked = { path: !!opts.path, target: !!opts.target }
+  S.vidSaved = false
+  try { await vPut(sum.id, S.recBlob); S.vidSaved = true; sum.hasVideo = true; await vPrune() } catch { sum.hasVideo = false }
+  saveHistory(history().map((h) => (h.id === sum.id ? { ...h, hasVideo: sum.hasVideo, repRows: sum.repRows, baked: sum.baked, vw: W, vh: H } : h)))
+  renderReport(); show('report')
+}
+
 /** Player do vídeo anotado + uma ficha por repetição (toque para ir direto àquela repetição). */
-function reviewHtml(rows) {
+function reviewHtml(rows, overlay = true) {
   const fl = E.fatigueLine(rows)
+  const hasTarget = rows.some((r) => r.guide?.target)
   return `<div class="review">
-    <video id="rvVid" controls playsinline preload="auto"></video>
+    <div class="vw"><video id="rvVid" controls playsinline preload="auto"></video><canvas id="rvOv"></canvas></div>
+    ${overlay ? `<div class="actions"><button id="rvPath" aria-pressed="false">Trajetória: off</button>${hasTarget ? '<button id="rvTgt" aria-pressed="false">Correção: off</button>' : ''}</div>` : ''}
     ${fl ? `<p class="note"><b>${esc(fl)}</b></p>` : ''}
     <div class="chips" id="rvChips">${rows.map((r) => `<button class="chip ${r.lineFails?.length ? 'line' : r.score == null ? '' : r.score >= 80 ? 'good' : 'bad'}" data-rep="${r.n}">Rep ${r.n}${r.lineFails?.length ? ' ✗' : r.varied?.length ? ' ↔' : ''}${r.total ? ` <b>${r.within}/${r.total}</b>` : ''}</button>`).join('')}</div>
     <div id="rvWhy" class="note">Toque numa repetição para ver só aquele trecho e o que errou.</div>
   </div>`
 }
-function bindReview(root, rows, blob) {
+function bindReview(root, rows, blob, vw = 0, vh = 0) {
   const v = root.querySelector('#rvVid')
+  const ov = root.querySelector('#rvOv'), opts = { path: false, target: false }
+  const paint = () => {
+    if (!ov) return
+    const cw = v.clientWidth, ch = v.clientHeight
+    if (ov.width !== cw || ov.height !== ch) { ov.width = cw; ov.height = ch }
+    const ctx = ov.getContext('2d')
+    ctx.clearRect(0, 0, cw, ch)
+    if (!(opts.path || opts.target) || !vw || !vh) return
+    const k = Math.min(cw / vw, ch / vh), ox = (cw - vw * k) / 2, oy = (ch - vh * k) / 2
+    drawGuides(ctx, k, ox, oy, rows.map((r) => ({ ...r.guide })).filter((g) => g.t1 != null), v.currentTime, opts, Math.max(0.6, cw / 640))
+  }
+  const loopPaint = () => { paint(); if (!v.paused && !v.ended) requestAnimationFrame(loopPaint) }
+  for (const ev of ['play', 'seeked', 'timeupdate', 'pause', 'loadeddata']) v.addEventListener(ev, () => { if (ev === 'play') loopPaint(); else paint() })
+  const tog = (id, key, label) => { const b = root.querySelector(id); if (b) b.onclick = () => { opts[key] = !opts[key]; b.textContent = `${label}: ${opts[key] ? 'on' : 'off'}`; b.setAttribute('aria-pressed', String(opts[key])); paint() } }
+  tog('#rvPath', 'path', 'Trajetória'); tog('#rvTgt', 'target', 'Correção')
   const url = URL.createObjectURL(blob)
   v.src = url
   // vídeos gravados pelo navegador (WebM) chegam sem duração: força o cálculo para o seek funcionar
@@ -816,7 +917,7 @@ async function reviewSaved(x) {
   openSheet(`<h2 style="margin-top:0">${esc(x.exerciseName)} · ${esc(x.student || 'sem nome')}</h2><p class="note">${esc(new Date(x.date).toLocaleDateString('pt-BR'))}${x.load ? ` · ${esc(n1(x.load))} kg` : ''} · ${x.avgScore != null ? `${x.avgScore}% das métricas no padrão` : ''}</p>
     ${reviewHtml(x.repRows || [])}
     <div class="actions"><button id="svSh" class="primary">Compartilhar vídeo</button><button id="svDl">Baixar</button><button id="svDel" class="danger">Apagar vídeo</button><button id="svX">Fechar</button></div>`, (el) => {
-    const url = bindReview(el, x.repRows || [], blob)
+    const url = bindReview(el, x.repRows || [], blob, x.vw, x.vh)
     const close = () => { URL.revokeObjectURL(url); closeSheet() }
     el.querySelector('#svSh').onclick = () => shareVideo(blob, vname(x.id, blob))
     el.querySelector('#svDl').onclick = () => download(blob, vname(x.id, blob))
@@ -840,7 +941,10 @@ function renderReport(cmpDays = null) {
   const vAvg = sum.avgPeakVel != null ? `${n1(sum.avgPeakVel, 2)} m/s` : sum.calibrated ? '—' : 'sem calibração'
   $('report').innerHTML = `
   <h1>${esc(ex.name)}</h1><p class="note">${headline}</p>
-  ${S.recBlob && reps.length ? `<h2>Vídeo da série</h2>${reviewHtml(sum.repRows)}<div class="actions"><button id="rvSh" class="primary">Compartilhar vídeo</button><button id="rvDl">Baixar vídeo</button></div>${S.vidSaved ? '<p class="note">Vídeo salvo neste aparelho: fica no histórico em "Rever vídeo".</p>' : '<p class="note">Não foi possível guardar o vídeo no aparelho (sem espaço ou armazenamento bloqueado): baixe agora.</p>'}` : ''}
+  ${S.source === 'file' && !S.recBlob && reps.length ? `<h2>Vídeo para o aluno</h2><p class="note">Gera o vídeo anotado (esqueleto, aviso de repetição fora do padrão) em tempo normal, ${esc(n1(S.ex ? (document.getElementById('vid').duration || 0) : 0, 0))} s. Escolha o que entra no vídeo:</p>
+  <div class="chips"><label class="chip"><input type="checkbox" id="exPath"> Trajetória</label>${reps.some((r) => r.target) ? '<label class="chip"><input type="checkbox" id="exTgt" checked> Correção (simulação)</label>' : ''}</div>
+  <div class="actions"><button id="exGen" class="primary">Gerar vídeo anotado</button></div>` : ''}
+  ${S.recBlob && reps.length ? `<h2>Vídeo da série</h2>${reviewHtml(sum.repRows, !sum.baked)}<div class="actions"><button id="rvSh" class="primary">Compartilhar vídeo</button><button id="rvDl">Baixar vídeo</button></div>${S.vidSaved ? '<p class="note">Vídeo salvo neste aparelho: fica no histórico em "Rever vídeo".</p>' : '<p class="note">Não foi possível guardar o vídeo no aparelho (sem espaço ou armazenamento bloqueado): baixe agora.</p>'}` : ''}
   ${!reps.length ? '<div class="warn"><b>Nenhuma repetição completa contada.</b>Confira o enquadramento (corpo inteiro, ângulo indicado) e se o movimento passou dos limiares do exercício.</div>' : ''}
   <div class="kpis">
     <div><span>Repetições</span><b>${sum.reps}</b></div>
@@ -918,10 +1022,11 @@ function renderReport(cmpDays = null) {
   $('rCsv').onclick = () => download(new Blob(['\ufeff' + E.csv(reps, ex)], { type: 'text/csv' }), `tecnica-${ex.id}-${sum.date.slice(0, 10)}.csv`)
   if (S.recBlob && reps.length) {
     if (S.rvUrl) URL.revokeObjectURL(S.rvUrl)
-    S.rvUrl = bindReview(R, sum.repRows, S.recBlob)
+    S.rvUrl = bindReview(R, sum.repRows, S.recBlob, sum.vw, sum.vh)
     $('rvSh').onclick = () => shareVideo(S.recBlob, vname(sum.id, S.recBlob))
     $('rvDl').onclick = () => download(S.recBlob, vname(sum.id, S.recBlob))
   }
+  if ($('exGen')) $('exGen').onclick = () => renderExport({ path: $('exPath').checked, target: !!$('exTgt')?.checked })
   $('rPrompt').onclick = () => copy(E.claudePrompt(sum, reps, S.cmp))
   $('rNew').onclick = () => { renderHistory(); show('setup') }
   if ($('cmp30')) $('cmp30').onclick = () => renderReport(30)

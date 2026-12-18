@@ -149,6 +149,28 @@ const heelChk = (w) =>
       return v == null ? null : R(v, v <= 0.08, pct(Math.max(0, v)))
     })
 
+/** Vista de lado: largura dos ombros bem menor que o tronco (de frente ≈ 0,8–1,0; de lado < 0,45). */
+export function isLateral(F) {
+  const s0 = F.lm?.[11], s1 = F.lm?.[12], h0 = F.lm?.[23], h1 = F.lm?.[24]
+  if (!s0 || !s1 || !h0 || !h1) return null
+  const sw = Math.abs(s0.x - s1.x) * F.W
+  const tr = Math.hypot(((s0.x + s1.x) - (h0.x + h1.x)) / 2 * F.W, ((s0.y + s1.y) - (h0.y + h1.y)) / 2 * F.H)
+  return tr ? sw / tr < 0.45 : null
+}
+const lateralRep = (r) => { const v = r.samples.map((s) => isLateral(s.F)).filter((x) => x != null); return v.length > 0 && v.filter(Boolean).length > v.length / 2 }
+
+/** Progresso (0 a 1) de quadril e ombro na subida: quadril adiantado em relação ao ombro = a subida vira um stiff. */
+export function riseLead(samples) {
+  const hip = (F) => mid(F, 'hip', 'both')?.y, sh = (F) => mid(F, 'shoulder', 'both')?.y
+  const pts = samples.map((s) => ({ t: s.t, h: hip(s.F), s: sh(s.F) })).filter((p) => p.h != null && p.s != null)
+  if (pts.length < 4) return null
+  const a = pts[0], b = pts[pts.length - 1]
+  const H = a.h - b.h, S = a.s - b.s
+  const tr = Math.hypot(a.h - a.s, 0) || 1
+  if (H < 0.15 * tr || S < 0.15 * tr) return null
+  return { H, S, series: pts.map((p) => ({ t: p.t, hp: (a.h - p.h) / H, sp: (a.s - p.s) / S, hy: p.h })), a, b }
+}
+
 /** Ângulo (3D) entre os dois braços (ombro → cotovelo): 0° = paralelos à frente, ~180° = abertos para os lados. */
 function armsSpread(F) {
   const v = []
@@ -251,7 +273,7 @@ export const EXERCISES = [
     phases: ['Subida', 'Lockout', 'Descida', 'Chão'], ecc: 'return', conDir: 1,
     key: { part: 'wrist', label: 'barra (punhos)' }, ref: { part: 'hip', label: 'quadril' }, keyFrame: 'topo',
     required: ['shoulder', 'hip', 'knee', 'ankle', 'wrist'],
-    tip: { angle: 'De frente para o aluno', dist: '3 a 4 m', height: 'Na altura do quadril (~80 cm), celular na vertical e apoiado' },
+    tip: { angle: 'De lado (mede subida do quadril e calcanhar) ou de frente (mede base, joelhos e barra)', dist: '3 a 4 m', height: 'Na altura do quadril (~80 cm), celular na vertical e apoiado' },
     checks: [
       chk('knees', 'Joelhos abertos', 25, 'distância joelhos/tornozelos ≥ 0,85', 'Joelhos para fora', 'Empurrar os joelhos para fora, na direção dos pés, na saída',
         (r) => {
@@ -278,6 +300,21 @@ export const EXERCISES = [
         (F) => { const v = trunkLean(F, 'both', false); return v == null ? null : v <= 6 ? { ok: true } : { ok: false, bones: [['shoulder', 'hip']], msg: `Tronco pendendo ${deg(v)}` } }),
       chk('level', 'Barra nivelada', 15, 'desnível ≤ 10% do tronco', 'Barra reta', 'Puxar com os dois braços igual, barra nivelada',
         (r, c) => { const v = measure(r.samples, (F) => { const a = pt(F, 'wrist', 0), b = pt(F, 'wrist', 1); return a && b ? Math.abs(a.y - b.y) : null }, MAX); return v == null || !c.torso ? null : R(v / c.torso, v / c.torso <= 0.1, pct(v / c.torso)) }),
+      chk('hipfirst', 'Quadril sobe junto com o ombro', 25, 'quadril não adianta mais de 30% sobre o ombro', 'Quadril e ombro sobem juntos', 'Subir com quadril e ombro juntos: se o quadril sobe antes e o tronco fica baixo, a subida vira um stiff. Empurrar o chão com os pés',
+        (r) => {
+          const L = riseLead(r.con)
+          if (!L) return null
+          const v = Math.max(...L.series.map((p) => p.hp - p.sp))
+          return R(v, v <= 0.3, `${Math.round(Math.max(0, v) * 100)}% à frente`)
+        },
+        (F, c, cur) => {
+          if (!cur?.samples?.length) return null
+          const L = riseLead(cur.samples.concat([{ t: F.t, F }]))
+          if (!L) return null
+          const v = Math.max(...L.series.map((p) => p.hp - p.sp))
+          return v <= 0.3 ? { ok: true } : { ok: false, bones: [['shoulder', 'hip'], ['hip', 'knee']], msg: `Quadril subindo antes: ${Math.round(v * 100)}% à frente` }
+        }),
+      heelChk(10),
       eccCheck(0.8, 10, 'Desce controlando'),
     ],
   },
@@ -615,9 +652,19 @@ for (const e of EXERCISES) e.group = GROUP[e.id] ?? 'Outros'
  * Tudo o que não está aqui (inclinação do tronco, posição do quadril, tempos) é estilo do aluno e só é comparado com o padrão dele.
  * Os limites vêm de literatura quando existe e, senão, de convenção de treino (dito em `lineNote`); ficam largos de propósito.
  */
+/** Medidas que só valem com a câmera de frente (largura entre joelhos, base, barra, simetria): de lado ficam "não medido". */
+const FRONTAL_ONLY = { sumo: ['knees', 'stance', 'level', 'shift', 'sym'] }
+for (const ex of EXERCISES) {
+  for (const k of ex.checks) {
+    if (!FRONTAL_ONLY[ex.id]?.includes(k.id)) continue
+    const ev = k.eval, lv = k.live
+    k.eval = (r, c) => (lateralRep(r) ? null : ev(r, c))
+    if (lv) k.live = (F, c, cur) => (isLateral(F) ? null : lv(F, c, cur))
+  }
+}
 const LINE = {
   agachamento: ['depth', 'heel', 'path'],
-  sumo: ['knees', 'lockout', 'stance', 'kneeflex', 'level'],
+  sumo: ['knees', 'lockout', 'stance', 'kneeflex', 'level', 'hipfirst', 'heel'],
   stiff: ['hinge', 'kneefix', 'close', 'lockout', 'arch'],
   supino: ['depth', 'lockout'],
   supinohalter: ['flare', 'depth', 'lockout'],
@@ -626,7 +673,7 @@ const LINE = {
 }
 const LINE_NOTE = {
   agachamento: 'Linha do exercício: coxa perto do paralelo, calcanhar apoiado e barra sobre o meio do pé. A inclinação do tronco e a posição do quadril variam com fêmur, tronco e mobilidade de tornozelo, por isso só são comparadas com o padrão do aluno. Profundidade parcial vs total deu hipertrofia de quadríceps semelhante em estudos de leg press; aqui a linha é convenção do agachamento.',
-  sumo: 'Linha do exercício: base bem mais larga que a do convencional (~70 cm contra ~32 cm em Escamilla 2000, ou seja, mais de 1,25× a largura dos ombros), joelhos abertos na direção dos pés, saída com joelho dobrado e barra nivelada.',
+  sumo: 'Linha do exercício: quadril e ombro sobem juntos (se o quadril sobe antes, vira stiff), saída com joelho dobrado e calcanhar no chão, base bem mais larga que a do convencional (~70 cm contra ~32 cm em Escamilla 2000, ou seja, mais de 1,25× a largura dos ombros), joelhos abertos na direção dos pés, saída com joelho dobrado e barra nivelada.',
   stiff: 'Linha do exercício: joelho quase fixo, movimento no quadril, barra rente às pernas e sem hiperextensão no topo. A profundidade exata depende da flexibilidade do posterior. Limites são convenção de treino.',
   supino: 'Linha do exercício: a barra desce até o cotovelo passar de ~95° e sobe até estender. Largura de pegada e arco variam por pessoa. A abertura do cotovelo só se mede com câmera de frente (use "Supino com halteres (de frente)").',
   supinohalter: 'Linha do exercício: cotovelo até 80° do tronco no fundo (90° = cotovelo na linha dos halteres, o extremo), amplitude completa e extensão no topo. Entre 45° e 80° é estilo do aluno.',
@@ -935,6 +982,7 @@ export class Session {
       try { res = k.eval(r, c) } catch { res = null }
       return { id: k.id, label: k.label, weight: k.weight, crit: k.crit, measured: !!res, ...(res ?? { v: null, ok: null, txt: 'não medido' }) }
     })
+    r.target = ex.id === 'sumo' ? hipTarget(r.con) : null
     r.lineChecks = r.checks.filter((c) => c.pat && c.measured)
     r.lineFails = r.lineChecks.filter((c) => !c.ok)
     r.score = null
@@ -944,6 +992,20 @@ export class Session {
   }
 }
 
+
+/** Trajetória-alvo do quadril (simulação, não medida): mesma x do aluno, y do quadril subindo na mesma proporção do ombro. */
+export function hipTarget(samples) {
+  const L = riseLead(samples)
+  if (!L) return null
+  const out = []
+  for (const s of samples) {
+    const h = mid(s.F, 'hip', 'both'), sh = mid(s.F, 'shoulder', 'both')
+    if (!h || !sh) continue
+    const sp = Math.max(0, Math.min(1, (L.a.s - sh.y) / L.S))
+    out.push({ t: s.t, x: h.x, y: L.a.h - L.H * sp, ax: h.x, ay: h.y })
+  }
+  return out.length > 3 ? out : null
+}
 
 // ───────────────────────── padrão biomecânico do próprio aluno (sem certo/errado)
 const unitOf = (txt) => (/°\s*$/.test(txt) ? 'deg' : /%\s*$/.test(txt) ? 'pct' : /\ss\s*$/.test(txt) ? 'sec' : 'num')
