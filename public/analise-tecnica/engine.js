@@ -1002,6 +1002,9 @@ export class Session {
       key: cur.key ?? null,
     }
     const vs = conS.map((x) => x.vel).filter((v) => v != null)
+    // amplitude completa = saiu e voltou ao repouso de verdade (não só passou da metade da volta)
+    const homeOk = (xs) => xs.length > 0 && (ex.rest === 'high' ? Math.max(...xs.map((x) => x.a)) >= ex.hi : Math.min(...xs.map((x) => x.a)) <= ex.lo)
+    r.complete = homeOk(leave) && homeOk(ret)
     r.peakVel = vs.length ? Math.max(...vs.map((v) => v * ex.conDir)) : null
     const c = this.ctx()
     r.checks = ex.checks.map((k) => {
@@ -1141,7 +1144,7 @@ export function summarize(session, meta) {
   return {
     date: new Date().toISOString(),
     exercise: ex.id, exerciseName: ex.name, ...meta,
-    reps: reps.length, partials: session.partials,
+    reps: reps.length, partials: session.partials, incompleteReps: reps.filter((r) => r.complete === false).map((r) => r.n),
     avgScore: scores.length ? Math.round(MEAN(scores)) : null,
     avgRom: reps.length ? MEAN(reps.map((r) => r.rom)) : null,
     avgEcc: reps.length ? MEAN(reps.map((r) => r.ecc)) : null,
@@ -1225,6 +1228,7 @@ export function summaryText(sum, reps) {
   L.push(`Excêntrica média ${fmtN(sum.avgEcc, 1)} s · concêntrica ${fmtN(sum.avgCon, 1)} s · amplitude ${fmtN(sum.avgRom)}°${sum.avgPeakVel != null ? ` · velocidade de pico ${fmtN(sum.avgPeakVel, 2)} m/s` : ''}`)
   const fl = fatigueLine(reps.map((r) => ({ n: r.n, score: r.score })))
   if (fl) L.push(fl)
+  if (reps.length) L.push(`\nAmplitude por repetição: ${reps.map((r) => `${r.n}ª ${r.complete === false ? 'incompleta' : 'completa'}`).join(' · ')}`)
   if (sum.line?.length) L.push(sum.lineRepsOut.length ? `\n⚠ Fora do padrão do exercício (reps ${sum.lineRepsOut.join(', ')}):\n${sum.line.filter((l) => l.fail).map((l) => `${l.label}: ${l.worst} (referência ${l.crit})`).join('\n')}` : '\n✔ Movimento dentro do padrão do exercício em todas as repetições.')
   const typical = sum.stats.filter((s) => s.median != null && !s.id.startsWith('_')).slice(0, 6)
   if (typical.length) L.push(`\n📐 Padrão do aluno: ${typical.map((s) => `${s.label} ${s.medianTxt}`).join('; ')}`)
