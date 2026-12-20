@@ -43,3 +43,15 @@ O usuário escreve em português: responda em português, de forma curta.
 - Relatórios e comparações usam o ciclo do aluno (Comparar semanas, Uma semana, Resumo do mês, Evolução semanal, fases, quadradinhos, "repetiu o de dd/mm?"). Mês × mês continua por mês do calendário.
 - Repetir treino é manual: link "repetir por mais uma semana" no ciclo atual (copia o treino para o ciclo seguinte e a troca anda +7).
 - **Check-in**: o completo aparece no Painel **2 dias antes da troca de cada aluno** (ciclo de segunda: sexta); o rápido (quinzenal/mensal) 7 dias depois da entrega. Chave por ciclo-semana (`f:`/`q:` + início da semana do ciclo).
+
+## Cargas do Prime (consultoria)
+- Os treinos são montados no Prime (Claude Code); o aluno registra as cargas lá. O Manu só gera gráficos e PDFs.
+- Importação: `src/prime/primeImport.ts` (regras e testes em `src/__tests__/primeImport.test.ts`) + executor `scripts/prime-import.ts` (`npx tsx scripts/prime-import.ts entrada.json saida/` → `relatorio.txt` para conferir e `import.sql` para rodar no Supabase). A entrada fica fora do repositório (tem dados de alunos). Nomes do Prime que o cache não reconhece: `src/prime/primeAliases.ts`.
+- Regras: semana com treino do Manu da mesma ficha → só entram as cargas (o treino do Manu manda); semana sem treino → cria a semana pelo registro do Prime, com a chave e o nome do exercício do Manu quando é a mesma ficha (o gráfico liga as semanas); séries a mais no começo = aquecimento; carga 0 = não preenchida; registro vazio não entra; nota 1–5 do Prime não vira PSE; ficha do Prime diferente da do Manu na mesma semana e letra → não mistura (o relatório avisa). Liga pela ficha, não pela letra (as letras e os nomes mudam entre os apps; treino livre do Prime não tem letra).
+- O Prime já tem evolução de carga por exercício (aba Progresso) e PDF; o Manu entra com o que o Prime não tem: Semana × Semana, Mês × mês, fases, séries por músculo.
+- Mapa Prime → Manu: cliente "X MT" no Prime = aluno X no Manu (a grafia pode diferir um pouco: confira pelo nome).
+
+## Comparações (alunos quinzenais e mensais)
+- Cada vez menos alunos semanais. Ao comparar, primeiro ver se a ficha mudou: quais exercícios coincidem entre os treinos (mesma chave) e quais evoluíram; os que entraram ou saíram ficam fora da comparação de carga (`compareSameFicha` em `src/prime/primeImport.ts`).
+- Mesma ficha por várias semanas = análise mais concreta: comparar treino a treino da mesma letra/ficha, exercício por exercício.
+
