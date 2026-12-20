@@ -1,4 +1,4 @@
-import { Bell, Check, ChartLine, ClipboardList, MessageSquare, Search, Sparkles, UserRound, X } from 'lucide-react'
+import { Bell, Check, ChartLine, Search, UserRound, X } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { changeStatus, PERIOD_LABEL } from '../../domain/plan'
@@ -32,8 +32,6 @@ export default function Consultancy() {
         <div className="row">
           <button className={`chip sm ${onlyDue ? 'on' : ''}`} onClick={() => setOnlyDue((v) => !v)}><Bell size={14} /> Para enviar ({pending.length})</button>
           {students.some((s) => !prime.has(s.id)) && <ConfirmButton className="btn" label="Treino pelo Prime: dar baixa em todos" confirmLabel={`Toque de novo: ${students.filter((s) => !prime.has(s.id)).length} alunos sem avisos de troca, envio e check-in`} onConfirm={() => setPrime(students.map((s) => s.id), true)} />}
-          <Link className="btn" to="/consultoria"><MessageSquare size={15} strokeWidth={1.8} /> Colar WhatsApp</Link>
-          <Link className="btn" to="/cargas-aluno"><ClipboardList size={15} strokeWidth={1.8} /> Cargas do aluno</Link>
         </div>
       </div>
       <label className="search-box" style={{ marginBottom: 12 }}>
@@ -61,12 +59,8 @@ export default function Consultancy() {
               </div>
             </div>
             <WeekStrip pasted={pasted[s.id]} next={c.next} span={c.span} />
-            <Link className="btn primary big wide" to={`/consultoria?aluno=${s.id}&semana=${c.next}`}>
-              <MessageSquare size={18} strokeWidth={1.8} /> Colar semana de {fmtBR(c.next).slice(0, 5)}
-            </Link>
             <div className="tile-actions">
               <Link className="btn sm" to={`/relatorios?aluno=${s.id}&tpl=W`} title="Semana anterior × semana nova"><ChartLine size={15} strokeWidth={1.8} /> Comparar</Link>
-              <Link className="btn sm" to={`/alunos/${s.id}?aba=copiloto`}><Sparkles size={15} strokeWidth={1.8} /> Próximo ciclo</Link>
               <Link className="btn sm" to={`/alunos/${s.id}?aba=resumo#ficha`}><UserRound size={15} strokeWidth={1.8} /> Ficha</Link>
               <button className={`btn sm ${prime.has(s.id) ? 'primary' : ''}`} title={prime.has(s.id) ? 'Treino pelo Prime: toque para voltar a avisar aqui' : 'Treino enviado pelo Prime: tira os avisos deste aluno'} onClick={() => setPrime([s.id], !prime.has(s.id))}><Check size={15} strokeWidth={1.8} /> Prime</button>
             </div>

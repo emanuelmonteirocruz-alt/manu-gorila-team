@@ -1,6 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { Bell, Check, ChevronRight, MessageSquare } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { Bell, Check, ChevronRight } from 'lucide-react'
 import { usePrimeIds } from './common'
 import { db } from '../../data/db'
 import { saveStudent, setManualChange, setStudentCycle } from '../../data/repo'
@@ -73,9 +72,8 @@ const addWeeks = (wk: string, n: number) => {
 
 /**
  * Barra de contexto da consultoria: periodicidade (troca rápida), semanas enviadas, próxima troca
- * e o atalho principal "Colar semana de dd/mm" (abre o colar já com o aluno e a semana).
  */
-export function ConsultancyBar({ student, showPaste = true, hideName = false, bare = false }: { student: Student; showPaste?: boolean; hideName?: boolean; bare?: boolean }) {
+export function ConsultancyBar({ student, hideName = false, bare = false }: { student: Student; hideName?: boolean; bare?: boolean }) {
   const st = usePrimeIds().has(student.id) ? null : changeStatus(student)
   const pastedAll = usePastedWeeks()
   const pasted = pastedAll[student.id]
@@ -100,12 +98,6 @@ export function ConsultancyBar({ student, showPaste = true, hideName = false, ba
       </div>}
 
       <WeekStrip pasted={pasted} next={next} span={span} />
-
-      {showPaste && (
-        <Link className="btn primary big wide" to={`/consultoria?aluno=${student.id}&semana=${next}`}>
-          <MessageSquare size={18} strokeWidth={1.8} /> Colar semana de {fmtBR(next).slice(0, 5)}
-        </Link>
-      )}
 
       <div className="consult-facts">
         <label className="f"><span>Ciclo</span>

@@ -1,6 +1,6 @@
 import { Fragment, lazy, Suspense, useEffect, useState } from 'react'
-import { Dumbbell, FileText, History as HistoryIcon, LayoutDashboard, Settings as SettingsIcon, Smartphone, Users, Wallet, Cloud, CloudOff, Menu, X } from 'lucide-react'
-import { NavLink, Route, Routes, useLocation } from 'react-router-dom'
+import { Dumbbell, FileText, Video, History as HistoryIcon, LayoutDashboard, Settings as SettingsIcon, Smartphone, Users, Wallet, Cloud, CloudOff, Menu, X } from 'lucide-react'
+import { Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { installAutoSync, type SyncResult } from './data/sync'
 import { storageWarning } from './data/storageGuard'
@@ -12,17 +12,16 @@ import { applyTheme, paletteOf } from './ui/palette'
 const Dashboard = lazy(() => import('./ui/pages/Dashboard'))
 const Students = lazy(() => import('./ui/pages/Students'))
 const StudentDetail = lazy(() => import('./ui/pages/StudentDetail'))
-const ImportWhatsApp = lazy(() => import('./ui/pages/ImportWhatsApp'))
 const InPerson = lazy(() => import('./ui/pages/InPerson'))
 const Reports = lazy(() => import('./ui/pages/Reports'))
 const History = lazy(() => import('./ui/pages/History'))
 const Consultancy = lazy(() => import('./ui/pages/Consultancy'))
 const Settings = lazy(() => import('./ui/pages/Settings'))
 const Closing = lazy(() => import('./ui/pages/Closing'))
-const StudentLoads = lazy(() => import('./ui/pages/StudentLoads'))
 
 // main: aparece na barra de baixo do celular; o resto fica em "Mais" (no computador, num grupo menor)
-// "Colar WhatsApp" saiu do menu: fica no topo da Consultoria e em cada aluno (Colar semana)
+// O treino da consultoria agora é montado fora do app (Claude Code + Prime): sem colar/montar/copiar aqui.
+// "Análise de vídeo" é uma página separada (public/analise-tecnica), aberta por link normal.
 const NAV = [
   { to: '/', label: 'Painel', icon: LayoutDashboard, main: true },
   { to: '/presencial', label: 'Presencial', icon: Dumbbell, main: true },
@@ -31,6 +30,7 @@ const NAV = [
   { to: '/historico', label: 'Histórico', icon: HistoryIcon },
   { to: '/relatorios', label: 'Relatórios PDF', icon: FileText },
   { to: '/fechamento', label: 'Fechamento', icon: Wallet },
+  { to: '/analise-tecnica/', label: 'Análise de vídeo', icon: Video, page: true },
   { to: '/config', label: 'Config.', icon: SettingsIcon },
 ]
 
@@ -83,11 +83,11 @@ export default function App() {
           <div>{brand?.name || 'Manu Team'}<small>Consultoria & Presencial</small></div>
         </div>
         {NAV.map((n, i) => (<Fragment key={n.to}>{i > 0 && n.main !== NAV[i - 1].main && <div className="nav-sep" aria-hidden />}
-          <NavLink to={n.to} end={n.to === '/'} className={n.main ? 'main' : 'extra'}>
+          {'page' in n ? <a href={n.to} className={n.main ? 'main' : 'extra'}><n.icon size={18} strokeWidth={1.8} aria-hidden />{n.label}</a> : <NavLink to={n.to} end={n.to === '/'} className={n.main ? 'main' : 'extra'}>
             <n.icon size={18} strokeWidth={1.8} aria-hidden />
             {n.label}
             {n.to === '/consultoria-alunos' && changeCount > 0 && <span className="badge" title="Trocas de treino pendentes">{changeCount}</span>}
-          </NavLink></Fragment>
+          </NavLink>}</Fragment>
         ))}
         <button className={`nav-more ${moreOpen || NAV.some((n) => !n.main && loc.pathname.startsWith(n.to)) ? 'active' : ''}`} onClick={() => setMoreOpen((o) => !o)} aria-expanded={moreOpen}>
           {moreOpen ? <X size={18} strokeWidth={1.8} aria-hidden /> : <Menu size={18} strokeWidth={1.8} aria-hidden />}Mais
@@ -100,7 +100,7 @@ export default function App() {
         <div className="more-sheet" onClick={() => setMoreOpen(false)}>
           <div className="more-panel" onClick={(e) => e.stopPropagation()}>
             {NAV.filter((n) => !n.main).map((n) => (
-              <NavLink key={n.to} to={n.to} onClick={() => setMoreOpen(false)}><n.icon size={20} strokeWidth={1.8} aria-hidden />{n.label}</NavLink>
+              'page' in n ? <a key={n.to} href={n.to}><n.icon size={20} strokeWidth={1.8} aria-hidden />{n.label}</a> : <NavLink key={n.to} to={n.to} onClick={() => setMoreOpen(false)}><n.icon size={20} strokeWidth={1.8} aria-hidden />{n.label}</NavLink>
             ))}
             <div className="more-status"><CloudStatus sync={sync} /></div>
           </div>
@@ -119,8 +119,9 @@ export default function App() {
           <Route path="/" element={<Dashboard />} />
           <Route path="/alunos" element={<Students />} />
           <Route path="/alunos/:id" element={<StudentDetail />} />
-          <Route path="/consultoria" element={<ImportWhatsApp />} />
-          <Route path="/cargas-aluno" element={<StudentLoads />} />
+          {/* telas retiradas: links antigos caem na Consultoria */}
+          <Route path="/consultoria" element={<Navigate to="/consultoria-alunos" replace />} />
+          <Route path="/cargas-aluno" element={<Navigate to="/consultoria-alunos" replace />} />
           <Route path="/presencial" element={<InPerson />} />
           <Route path="/consultoria-alunos" element={<Consultancy />} />
           <Route path="/historico" element={<History />} />
