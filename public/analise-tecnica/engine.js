@@ -890,10 +890,17 @@ export class Session {
           if (this.hold('out', out, t)) { this.state = 1; delete this.pending.out }
           else if (this.hold('back', home, t)) { this.partials++; this.cur = null; this.state = 3; delete this.pending.back }
         } else if (this.state === 1) {
-          if (this.hold('ret', !out, t)) { this.state = 2; delete this.pending.ret }
+          if (this.hold('ret', !out, t)) { this.state = 2; cur.back = null; delete this.pending.ret }
         } else {
-          if (this.hold('home2', home, t)) {
-            delete this.pending.home2
+          // volta incompleta (ex.: braço não estende até o fim) também fecha a repetição: passou da metade do caminho de volta e inverteu.
+          // A falha vira avaliação da repetição (checagens de amplitude), não motivo para não contar.
+          const hi = ex.rest === 'high'
+          cur.back = cur.back == null ? a : hi ? Math.max(cur.back, a) : Math.min(cur.back, a)
+          const soft = hi ? ex.lo + 0.5 * (ex.hi - ex.lo) : ex.hi - 0.5 * (ex.hi - ex.lo)
+          const past = hi ? cur.back >= soft : cur.back <= soft
+          const turned = hi ? a <= cur.back - 6 : a >= cur.back + 6
+          if (this.hold('home2', home, t) || this.hold('soft2', past && turned, t)) {
+            delete this.pending.home2; delete this.pending.soft2
             if ((t - cur.t0) * 1000 >= ex.minRepMs) {
               cur.t1 = t
               cur.n = this.reps.length + (this.awaitFinal ? 2 : 1)
@@ -930,6 +937,16 @@ export class Session {
 
   /** Encerrar: fecha a repetição pendente. */
   flush() {
+    const ex = this.ex, cur = this.cur
+    if (cur && this.state === 2 && cur.back != null && cur.tx != null) {
+      const hi = ex.rest === 'high', soft = hi ? ex.lo + 0.5 * (ex.hi - ex.lo) : ex.hi - 0.5 * (ex.hi - ex.lo)
+      const last = cur.samples[cur.samples.length - 1]
+      if ((hi ? cur.back >= soft : cur.back <= soft) && last && (last.t - cur.t0) * 1000 >= ex.minRepMs) {
+        cur.t1 = last.t; cur.n = this.reps.length + (this.awaitFinal ? 2 : 1)
+        if (this.awaitFinal) { const p = this.awaitFinal; this.awaitFinal = null; this.commit(p) }
+        this.awaitFinal = cur; this.cur = null; this.state = 3
+      }
+    }
     if (this.awaitFinal) { const r = this.awaitFinal; this.awaitFinal = null; this.commit(r) }
   }
 
