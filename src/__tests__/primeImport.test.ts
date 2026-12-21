@@ -136,4 +136,11 @@ describe('importação do Prime', () => {
     const e = ex(0, 'Voador invertido', 'voador invertido', 3)
     expect(alignExercises([{ name: 'Voador', sets: sets([10, 20], [10, 20], [10, 20]) }], [e], rk, false)).toEqual([-1])
   })
+
+  it('treino salvo duas vezes: fica o registro mais completo', () => {
+    const parcial: PrimeLog['exercises'] = [{ name: 'Puxador pela frente pegada aberta', sets: sets([10, 40]) }]
+    const ops = planImport({ ...base, sessions: [], logs: [log(1, '2026-12-08', 'A', primeA(40)), log(2, '2026-12-08', 'A', parcial)] })
+    expect(ops).toHaveLength(1)
+    expect(ops[0].logId).toBe(1)
+  })
 })

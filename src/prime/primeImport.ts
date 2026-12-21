@@ -76,6 +76,9 @@ export function prescribedCount(p: string | null | undefined): number | null {
   return null
 }
 
+/** Total de séries feitas no registro. */
+const setCount = (l: PrimeLog) => l.exercises.reduce((a, e) => a + doneSets(e).length, 0)
+
 /** Séries feitas com carga ou reps (descarta linhas vazias). */
 const doneSets = (e: PrimeExercise) => e.sets.filter((s) => num(s.reps) != null || num(s.load) != null)
 
@@ -218,7 +221,10 @@ export function planImport(inp: PlanInput): ImportOp[] {
   const byKey = new Map<string, PrimeLog>()
   for (const l of [...inp.logs].filter((l) => l.exercises.some((e) => doneSets(e).length)).sort((a, b) => a.executed_at.localeCompare(b.executed_at))) {
     const wk = cycleStart(logDate(l), inp.dow)
-    byKey.set(l.label.trim() ? `${wk}|${letterOf(l.label)}` : `${wk}|~${l.id}`, l)
+    const k = l.label.trim() ? `${wk}|${letterOf(l.label)}` : `${wk}|~${l.id}`
+    const prev = byKey.get(k)
+    // salvo mais de uma vez: fica o mais completo (empate: o mais recente)
+    if (!prev || setCount(l) >= setCount(prev)) byKey.set(k, l)
   }
   const logs = [...byKey.values()].sort((a, b) => a.executed_at.localeCompare(b.executed_at))
   const created: Session[] = []

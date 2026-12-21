@@ -38,6 +38,8 @@ export const PRIME_ALIASES: Record<string, string> = {
   'bulgaro halter': 'agachamento bulgaro',
   'afundo halter': 'afundo carga',
   'stiff halter': 'stiff',
+  'stiff barra livre': 'stiff',
+  'remada baixa pegada neutra pulley': 'remada baixa',
   'cadeira flexora': 'flexora sentada',
   'panturrilha sentada': 'panturrilha sentada',
   'flexao bracos': 'flexao braco',
