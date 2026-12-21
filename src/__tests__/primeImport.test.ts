@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Session, SessionExercise } from '../domain/types'
-import { alignExercises, compareSameFicha, letterOf, planImport, prescribedCount, splitSets, type PrimeLog } from '../prime/primeImport'
+import { alignExercises, compareSameFicha, exerciseFromPrime, prescribedReps, letterOf, planImport, prescribedCount, splitSets, type PrimeLog } from '../prime/primeImport'
 
 // dados inventados
 const ex = (position: number, name: string, key: string, valid: number, reps = 10): SessionExercise => ({
@@ -142,5 +142,27 @@ describe('importação do Prime', () => {
     const ops = planImport({ ...base, sessions: [], logs: [log(1, '2026-12-08', 'A', primeA(40)), log(2, '2026-12-08', 'A', parcial)] })
     expect(ops).toHaveLength(1)
     expect(ops[0].logId).toBe(1)
+  })
+
+  it('letra do modelo já usada na semana: o treino novo ganha outra letra (não apaga o outro)', () => {
+    const outra: PrimeLog['exercises'] = [{ name: 'Supino reto na máquina', sets: sets([10, 40], [10, 40]) }]
+    const ops = planImport({
+      ...base,
+      sessions: [sess('2026-12-07', 'Treino A', fichaA)],
+      logs: [log(1, '2026-12-14', 'A', outra), log(2, '2026-12-16', 'C', primeA(45))],
+    })
+    expect(ops.map((o) => o.kind)).toEqual(['create', 'create'])
+    expect(ops[0].session.label).toBe('Treino A')
+    expect(ops[1].session.label).toBe('Treino C')
+    expect(ops[1].session.id).not.toBe(ops[0].session.id)
+    expect(ops[1].session.exercises[0].exercise_key).toBe('pulley frente')
+  })
+
+  it('reps "1" em todas as séries (só preencheu a carga): usa as reps prescritas', () => {
+    expect(prescribedReps('1x12 + 3x8')).toEqual([12, 8, 8, 8])
+    expect(prescribedReps('15/12/10/8')).toEqual([15, 12, 10, 8])
+    const e = exerciseFromPrime({ name: 'Tríceps barra', prescribed: { sets: '15/12/10/8' }, sets: sets([1, 20], [1, 25], [1, 30], [1, 35]) }, 0, 'triceps pulley', 'x')
+    expect(e.reps?.map((r) => r.min)).toEqual([15, 12, 10, 8])
+    expect(e.load_kg).toBe(35)
   })
 })

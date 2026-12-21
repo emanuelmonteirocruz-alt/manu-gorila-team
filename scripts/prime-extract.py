@@ -41,6 +41,10 @@ for line in open(conv):
         if c.get('type') != 'tool_result': continue
         name, inp = uses.get(c.get('tool_use_id'), ('', {}))
         t = text_of(c.get('content'))
+        saved = re.search(r'Output has been saved to (\S+\.txt)', t)
+        if saved:  # resultado grande: a ferramenta guardou num arquivo
+            try: t = open(saved.group(1)).read()
+            except OSError: pass
         if name.endswith('get_customer_workout_log') and 'Workout log retrieved' in t:
             cid = str(inp.get('consultancy_id'))
             if cid not in quero: continue

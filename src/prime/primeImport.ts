@@ -167,12 +167,27 @@ export function fillExercise(e: SessionExercise, p: PrimeExercise): SessionExerc
 }
 
 /** Exercício novo a partir do Prime (ficha sem modelo no Manu): séries e reps feitas. */
+/** Repetições prescritas série a série: "4x8" → [8,8,8,8]; "15/12/10" → [15,12,10]; "1x12 + 3x8" → [12,8,8,8]. */
+export function prescribedReps(s?: string | null): number[] {
+  if (!s) return []
+  const out: number[] = []
+  for (const part of s.split('+')) {
+    const t = part.trim().toLowerCase()
+    const m = t.match(/^(\d+)\s*x\s*(\d+)/)
+    if (m) out.push(...Array(Number(m[1])).fill(Number(m[2])))
+    else if (/^\d+(\s*\/\s*\d+)+$/.test(t)) out.push(...t.split('/').map((x) => Number(x.trim())))
+  }
+  return out
+}
+
 export function exerciseFromPrime(p: PrimeExercise, position: number, key: string, id: string): SessionExercise {
   const done = doneSets(p)
   const valid = Math.min(done.length, prescribedCount(p.prescribed?.sets) ?? done.length) || done.length
   const { warm, work } = splitSets(p, valid)
   const loads = work.map((s) => kg(s.load))
   const kgs = loads.filter((v): v is number => v != null && v > 0)
+  const pres = prescribedReps(p.prescribed?.sets)
+  const junkReps = pres.length > 0 && done.every((s) => (num(s.reps) ?? 0) <= 1) && pres.some((r) => r > 1)
   return {
     id,
     position,
@@ -182,7 +197,11 @@ export function exerciseFromPrime(p: PrimeExercise, position: number, key: strin
     valid_sets: work.length,
     warmup_sets: warm.length,
     heavy_sets: 0,
-    reps: work.map((s) => ({ min: num(s.reps) ?? 0, max: num(s.reps) ?? 0 })),
+    reps: work.map((s, i) => {
+      // aluno que só preenche a carga deixa "1" em todas as séries: aí valem as reps prescritas
+      const r = junkReps ? (pres[warm.length + i] ?? pres[pres.length - 1] ?? 0) : (num(s.reps) ?? 0)
+      return { min: r, max: r }
+    }),
     load_kg: kgs.length ? Math.max(...kgs) : null,
     loads,
     per_side: false,
@@ -263,8 +282,10 @@ export function planImport(inp: PlanInput): ImportOp[] {
     // modelo: último treino da mesma ficha antes desta semana (as chaves ligam as semanas no gráfico)
     const model = pick(pool.filter((s) => s.date < wk).sort((a, b) => b.date.localeCompare(a.date)).filter((s, _i, arr) => s.date === arr.find((x) => sameFicha(log, x, inp.resolveKey))?.date))
     const usedLetters = new Set(pool.filter((s) => s.date === wk).map((s) => letterOf(s.label)))
-    const newLetter = letter ?? 'ABCDEFGH'.split('').find((c) => !usedLetters.has(c)) ?? 'X'
-    const label = model?.label ?? `Treino ${newLetter}`
+    const free = (c: string | null) => (c && !usedLetters.has(c) ? c : null)
+    const newLetter = free(letter) ?? 'ABCDEFGH'.split('').find((c) => !usedLetters.has(c)) ?? 'X'
+    // letra do modelo só se estiver livre na semana (senão o id repetiria e um treino apagaria o outro)
+    const label = model && free(letterOf(model.label)) ? model.label : `Treino ${newLetter}`
     const sid = inp.idFor(`${inp.studentId}|${wk}|${letterOf(label)}`)
     const unresolved: string[] = []
     const fromPrime = (p: PrimeExercise, position: number) => {
