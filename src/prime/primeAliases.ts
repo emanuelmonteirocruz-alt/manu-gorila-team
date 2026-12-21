@@ -60,4 +60,6 @@ export const PRIME_ALIASES: Record<string, string> = {
   'agachamento sumo com halter': 'agachamento sumo',
   'agachamento sumo halter': 'agachamento sumo',
   'triceps paralela maquina': 'triceps maquina',
+  'elevacao lateral halter sentado': 'elevacao lateral halteres',
+  'elevacao frontal polia': 'elevacao frontal',
 }
