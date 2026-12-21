@@ -1,4 +1,5 @@
 import * as E from './engine.js'
+import { classify } from './classify.js'
 
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0'
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task'
@@ -67,10 +68,13 @@ const S = {
 function fillExercises() {
   const groups = [...new Set(E.EXERCISES.map((e) => e.group))]
   $('ex').innerHTML = groups.map((g) => `<optgroup label="${esc(g)}">${E.EXERCISES.filter((e) => e.group === g).map((e) => `<option value="${e.id}">${esc(e.name)}</option>`).join('')}</optgroup>`).join('')
-  $('ex').onchange = () => { S.ex = E.getExercise($('ex').value); showTip() }
+  $('ex').insertAdjacentHTML('afterbegin', '<option value="auto">Reconhecer automaticamente (vídeo enviado)</option>')
+  $('ex').value = 'auto'; S.autoEx = true
+  $('ex').onchange = () => { S.autoEx = $('ex').value === 'auto'; if (!S.autoEx) S.ex = E.getExercise($('ex').value); showTip() }
   showTip()
 }
 function showTip() {
+  if (S.autoEx) { $('exTip').innerHTML = 'Envie o vídeo (corpo inteiro, 1 aluno em destaque). Na câmera ao vivo, escolha o exercício na lista.'; return }
   const t = S.ex.tip
   $('exTip').innerHTML = `<b>${S.ex.view === 'lateral' ? 'Vista lateral' : 'Vista frontal'}</b> · ${esc(t.angle)} · distância ${esc(t.dist)} · ${esc(t.height)}.${S.ex.note ? `<br><small>${esc(S.ex.note)}</small>` : ''}`
 }
@@ -121,6 +125,7 @@ async function startCamera() {
 function stopStream() { S.stream?.getTracks().forEach((t) => t.stop()); S.stream = null }
 
 async function openCamera() {
+  if (S.autoEx) { toast('Na câmera ao vivo, escolha o exercício na lista.'); return }
   $('camHelp').hidden = true
   if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) return camHelp()
   try {
@@ -150,6 +155,31 @@ function detectAt(v, W, H, t) {
   let res = null
   try { res = lmk.detectForVideo(v, ts) } catch {}
   return { t, lm: res?.landmarks?.[0] ?? null, wl: res?.worldLandmarks?.[0] ?? null, W, H }
+}
+
+/** Lê até 80 quadros do vídeo, adivinha o exercício e, na dúvida, pergunta. false = cancelado. */
+async function recognize(v) {
+  const frames = [], end = Math.min(v.duration, 40), step = Math.max(0.1, end / 80)
+  for (let t = 0; t <= end; t += step) {
+    if (S.abort) return false
+    await seek(v, t)
+    frames.push(detectAt(v, v.videoWidth, v.videoHeight, v.currentTime))
+    uploadStage('Reconhecendo o exercício…', t / end)
+  }
+  const r = classify(frames)
+  let id = r.sure ? r.list[0].id : null
+  if (!id) {
+    const top = r.list.slice(0, 3)
+    id = await new Promise((res) => openSheet(`<p>Não tenho certeza do exercício. Qual é?</p><div class="actions">${top.map((x) => `<button data-ex="${x.id}" class="primary">${esc(E.getExercise(x.id).name)}</button>`).join('')}<button data-ex="">Outro (escolher na lista)</button></div>`, (el) => {
+      el.querySelectorAll('[data-ex]').forEach((b) => (b.onclick = () => { closeSheet(); res(b.dataset.ex) }))
+      const m = $('modal'), fora = (e) => { if (e.target === m) res(''); if (m.hidden || e.target === m) m.removeEventListener('click', fora) }
+      m.addEventListener('click', fora)
+    }))
+  }
+  if (!id) { S.auto = false; S.mode = 'idle'; show('setup'); return false }
+  S.ex = E.getExercise(id)
+  toast(`Exercício: ${S.ex.name}`)
+  return true
 }
 
 const bench = { ms: 0, n: 0, tried: false, gpuAvg: 0 }
@@ -192,7 +222,7 @@ async function openFile(f) {
   S.source = 'file'; S.auto = true; S.abort = false; S.mode = 'scan'
   S.sess = null; S.recBlob = null; S.rec = null; S.recNote = 'Vídeo enviado: use "Gerar vídeo anotado" para criar o vídeo com a análise.'
   S.tsBase = S.lastTs + 1000
-  $('fTitle').textContent = `${S.ex.name} — analisando o vídeo`
+  $('fTitle').textContent = `${S.autoEx ? 'Vídeo' : S.ex.name} — analisando o vídeo`
   $('fTips').innerHTML = '<li>Não feche nem troque de aba até terminar.</li>'
   $('start').hidden = true; $('flip').hidden = true; $('stop').hidden = true; $('snap').hidden = true
   $('framing').hidden = false
@@ -208,6 +238,11 @@ async function openFile(f) {
     if (!Number.isFinite(v.duration) || v.duration <= 0) throw new Error('duracao')
     uploadStage('Carregando o modelo de pose…', 0)
     await loadModel()
+    if (S.autoEx) {
+      if (!(await recognize(v))) return
+      $('fTitle').textContent = `${S.ex.name} — analisando o vídeo`
+      S.tsBase = S.lastTs + 1000
+    }
     await analyzeUpload(v)
   } catch (e) {
     if (S.abort) return
