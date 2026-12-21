@@ -455,7 +455,7 @@ function beginRun() {
   S.mode = 'running'
   S.lastVT = -1
   S.keyCv = null
-  S.flash = null; S.plumbBuf = []
+  S.flash = null; S.live = null; S.plumbBuf = []
   $('stop').hidden = false
   $('snap').hidden = false
   startRecording()
@@ -484,7 +484,7 @@ function onRep() {
   const out = (r.metrics || []).filter((m) => !m.inside).sort((x, y) => Math.abs(y.d) - Math.abs(x.d))
   const lf = (r.lineFails || [])[0]
   const kind = lf ? 'line' : out.length ? 'vary' : 'in'
-  const text = lf ? `Rep ${r.n} · CORRIGIR: ${lf.cue || lf.label}`
+  const text = lf ? curto(lf, S.ex)
     : kind === 'vary' ? `Rep ${r.n} · ATENÇÃO: ${E.varyText(out[0])}`
       : `Rep ${r.n} · CERTA`
   S.flash = { n: r.n, kind, text }
@@ -588,6 +588,14 @@ const OSSOS = {
   height: [['shoulder', 'elbow']], cap: [['shoulder', 'elbow']], flare: [['shoulder', 'elbow']],
 }
 /** Osso que fica vermelho quando a repetição fecha fora do padrão; amplitude e extensão usam a articulação do exercício. */
+/** Comando curto na tela: o aluno lê de uma vez. */
+const CURTO = {
+  hipfirst: 'Quadril subiu antes', together: 'Quadril subiu antes', hipline: 'Quadril pra baixo', sway: 'Tronco mexendo', hinge: 'Incline o tronco',
+  trunk: 'Peito pra cima', shift: 'Tronco torto', arch: 'Não jogue pra trás', heel: 'Calcanhar no chão', knees: 'Joelhos pra fora',
+  kneefix: 'Trave o joelho', kneeflex: 'Dobre o joelho', stance: 'Abra a base', path: 'Barra reta', close: 'Barra colada', level: 'Barra torta',
+  depth: 'Amplitude curta', extend: 'Estique o braço', lockout: 'Estenda tudo', height: 'Suba mais', cap: 'Subiu demais', flare: 'Feche o cotovelo',
+}
+const curto = (c, ex) => (c.id === 'depth' && ['agachamento', 'hack', 'bulgaro'].includes(ex.id) ? 'Desça mais' : c.id === 'extend' && ex.joint[1] === 'knee' ? 'Estique a perna' : CURTO[c.id] ?? c.cue ?? c.label)
 const bonesOf = (id, ex) => OSSOS[id] ?? (ex.joint.includes('elbow') ? [['shoulder', 'elbow'], ['elbow', 'wrist']] : [['hip', 'knee'], ['knee', 'ankle']])
 function badBones(issues) {
   const s = new Set()
@@ -618,6 +626,8 @@ function draw(ctx, F) {
   // vermelho na hora do erro e também depois da repetição reprovada, até a próxima ser avaliada
   const fails = (sess?.reps.at(-1)?.lineFails || []).map((c) => ({ bones: bonesOf(c.id, S.ex) }))
   const bad = badBones([...(sess?.liveIssues || []), ...fails])
+  const erro = sess?.liveIssues?.[0]
+  if (erro) S.live = { text: curto(erro, S.ex), until: performance.now() + 1500 }
   if (F.lm) skeleton(ctx, F, bad)
   if (!sess || S.mode === 'framing') return
   const last = sess.reps.at(-1)
@@ -671,15 +681,16 @@ function flashBanner(ctx, W, H, u) {
     ctx.fillStyle = 'rgba(8,12,14,.6)'; roundRect(ctx, W - wdt - 8 * u, 8 * u, wdt, 28 * u, 8 * u); ctx.fill()
     ctx.fillStyle = el > MAX_S - 10 ? '#ffd60a' : '#fff'; ctx.fillText(txt, W - wdt - 8 * u + 8 * u, 8 * u + 20 * u)
   }
-  const f = S.flash
+  // erro acontecendo agora tem prioridade sobre o resultado da repetição anterior
+  const agora = S.live && performance.now() < S.live.until ? { kind: 'line', text: S.live.text } : null
+  const f = agora ?? S.flash
   if (f) {
-    const h = 48 * u, x = 8 * u, w = W - 16 * u, y = H - h - 10 * u
+    const h = 64 * u, x = 8 * u, w = W - 16 * u, y = H - h - 10 * u
     ctx.fillStyle = f.kind === 'line' ? 'rgba(200,35,30,.96)' : f.kind === 'vary' ? 'rgba(200,120,0,.96)' : 'rgba(20,140,60,.96)'
     roundRect(ctx, x, y, w, h, 10 * u); ctx.fill()
-    ctx.fillStyle = '#fff'; ctx.font = `800 ${18 * u}px system-ui,sans-serif`
-    let t = f.text
-    while (t.length > 8 && ctx.measureText(t).width > w - 20 * u) t = `${t.slice(0, -2)}…`
-    ctx.fillText(t, x + 10 * u, y + 31 * u)
+    let px = 30
+    do { ctx.font = `800 ${px * u}px system-ui,sans-serif` } while (ctx.measureText(f.text).width > w - 20 * u && --px > 14)
+    ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.fillText(f.text, W / 2, y + h / 2 + px * u * 0.35); ctx.textAlign = 'left'
   }
 }
 const jointName = (p) => partName(p)
@@ -977,7 +988,7 @@ async function renderExport(opts) {
   const rows = report.reps.map((r) => packRep(r, 0))
   const fresh = new E.Session(S.ex, { side: S.sideUsed, heightCm: num('height') })
   for (const F of S.calibFrames || []) fresh.calibrate(F)
-  S.abort = false; S.auto = true; S.source = 'file'; S.mode = 'running'; S.flash = null; S.plumbBuf = []; S.sess = fresh; S.showPath = false
+  S.abort = false; S.auto = true; S.source = 'file'; S.mode = 'running'; S.flash = null; S.live = null; S.plumbBuf = []; S.sess = fresh; S.showPath = false
   cv.width = W; cv.height = H
   show('stage'); $('framing').hidden = false
   for (const id of ['start', 'flip', 'stop', 'snap']) $(id).hidden = true
