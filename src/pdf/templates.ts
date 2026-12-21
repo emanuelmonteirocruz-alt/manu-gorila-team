@@ -1173,11 +1173,13 @@ function pillText(r: LoadRow): string {
   if (r.dReps) return `${r.dReps > 0 ? '+' : '-'}${Math.abs(r.dReps)} ${Math.abs(r.dReps) === 1 ? 'rep' : 'reps'}`
   return r.status === 'up' ? 'subiu' : r.status === 'down' ? 'caiu' : 'mantém'
 }
-export function templateL(mode: 'semana' | 'mes', weeks: string[], rows: LoadRow[], o: ReportOptions, style: 'linhas' | 'grade' = 'linhas'): jsPDF {
+export function templateL(mode: 'semana' | 'mes', weeks: string[], rows: LoadRow[], o: ReportOptions, f: { only?: 'up' | 'down'; treino?: string } = {}): jsPDF {
+  // 4 semanas: grade em 2 colunas (aprovada); semana × vez anterior: um cartão largo por exercício
+  const style = mode === 'mes' ? 'grade' : 'linhas'
   // (as linhas são reordenadas por treino mais abaixo)
   const d = start(o)
   const wk = weeks[weeks.length - 1]
-  header(d, 'Progressão de Carga', mode === 'semana' ? `Semana de ${fmtBR(wk).slice(0, 5)} · cada exercício × a vez anterior` : `${weeks.length} semanas · ${fmtBR(weeks[0]).slice(0, 5)} a ${fmtBR(addDaysISO(wk, 6)).slice(0, 5)}`, nm(o))
+  header(d, 'Progressão de Carga', `${f.treino ? `Treino ${f.treino} · ` : ''}${mode === 'semana' ? `Semana de ${fmtBR(wk).slice(0, 5)} · cada exercício × a vez anterior` : `${weeks.length} semanas · ${fmtBR(weeks[0]).slice(0, 5)} a ${fmtBR(addDaysISO(wk, 6)).slice(0, 5)}`}`, nm(o))
   let y = 92
   const compared = rows.filter((r) => r.status !== 'new')
   const up = rows.filter((r) => r.status === 'up').length
@@ -1218,10 +1220,13 @@ export function templateL(mode: 'semana' | 'mes', weeks: string[], rows: LoadRow
   //    "1ª vez" vai para uma lista compacta no fim (um ponto só não é evolução)
   const RANKL = { up: 0, same: 1, down: 2, new: 3 } as const
   const sorted = [...rows].sort((a, b) => a.label.localeCompare(b.label) || RANKL[a.status] - RANKL[b.status] || (b.pct ?? 0) - (a.pct ?? 0))
-  const withLine = sorted.filter((r) => r.status !== 'new' && r.points.filter(Boolean).length > 1)
-  const firsts = sorted.filter((r) => !withLine.includes(r))
+  const lined = sorted.filter((r) => r.status !== 'new' && r.points.filter(Boolean).length > 1)
+  // filtro: só os que subiram / só os que caíram (sem a lista de primeiro registro)
+  const withLine = f.only ? lined.filter((r) => r.status === f.only) : lined
+  const firsts = f.only ? [] : sorted.filter((r) => !lined.includes(r))
+  if (f.only && !withLine.length) text(d, f.only === 'up' ? 'Nenhum exercício subiu no período.' : 'Nenhum exercício caiu no período.', PAGE.m, y + 14, { size: 8.5, bold: true, c: C.sub })
   const grid = style === 'grade'
-  const cardH = grid ? 84 : 70, groupH = 16
+  const cardH = grid ? 76 : 70, groupH = 15
   const cols = grid ? 2 : 1, gap = 8, cw = (W - gap * (cols - 1)) / cols
   const newPage = () => {
     d.addPage([PAGE.w, PAGE.h], 'portrait')
@@ -1231,14 +1236,14 @@ export function templateL(mode: 'semana' | 'mes', weeks: string[], rows: LoadRow
     y += 12
   }
   if (withLine.length) {
-    sectionTitle(d, mode === 'semana' ? 'Esta semana × a vez anterior' : 'Evolução de carga', y + 6)
+    sectionTitle(d, `${mode === 'semana' ? 'Esta semana × a vez anterior' : 'Evolução de carga'}${f.only === 'up' ? ' · subiram' : f.only === 'down' ? ' · caíram' : ''}`, y + 6)
     chartSeal(d, PAGE.m + W, y + 6)
     y += 16
   }
   let group = '', col = 0
   for (const r of withLine) {
     if (r.label !== group) {
-      if (col) { y += cardH + 6; col = 0 }
+      if (col) { y += cardH + 5; col = 0 }
       if (y + groupH + cardH > BOTTOM) newPage()
       group = r.label
       text(d, `TREINO ${r.label}`, PAGE.m + 2, y + 10, { size: 7, bold: true, c: C.heavy })
@@ -1248,9 +1253,9 @@ export function templateL(mode: 'semana' | 'mes', weeks: string[], rows: LoadRow
     if (col === 0 && y + cardH > BOTTOM) newPage()
     loadCard(d, PAGE.m + col * (cw + gap), y, cw, cardH, r, mode === 'mes' ? weeks : null, grid)
     col = (col + 1) % cols
-    if (col === 0) y += cardH + 6
+    if (col === 0) y += cardH + 5
   }
-  if (col) y += cardH + 6
+  if (col) y += cardH + 5
 
   // primeiros registros: só reps × kg, em duas colunas
   if (firsts.length) {
@@ -1294,7 +1299,7 @@ function loadCard(d: jsPDF, x: number, y: number, w: number, h: number, r: LoadR
   // linha: um lugar por semana (semana sem registro fica vazia), só os pontos com carga
   const slots = weeks ?? r.points.map((p) => p?.date ?? '')
   const pad = small ? 16 : 26
-  const box = { x: x + pad, y: y + (small ? 44 : 42), w: w - pad * 2, h: small ? 16 : 12 }
+  const box = { x: x + pad, y: y + 42, w: w - pad * 2, h: small ? 12 : 12 }
   const step = slots.length > 1 ? box.w / (slots.length - 1) : 0
   const vals = r.points.map((p) => p?.kg).filter((v): v is number => v != null)
   const hi = Math.max(...vals), lo = Math.min(...vals)
