@@ -127,7 +127,8 @@ const angLE = (id, label, w, what, joint, lim, cue, fix, pick = (r) => r.samples
 const angGE = (id, label, w, what, joint, lim, cue, fix, pick = (r) => r.samples) =>
   chk(id, label, w, `${what} ≥ ${lim}°`, cue, fix, (r, c) => { const v = measure(pick(r), (F) => ang(F, joint, c.side), MAX); return v == null ? null : R(v, Math.round(v) >= lim, deg(v)) })
 const trunkRange = (id, label, w, lim, cue, fix) =>
-  chk(id, label, w, `oscilação ≤ ${lim}°`, cue, fix, (r, c) => { const v = measure(r.samples, (F) => trunkLean(F, c.side, false), RANGE); return v == null ? null : R(v, Math.round(v) <= lim, deg(v)) })
+  chk(id, label, w, `oscilação ≤ ${lim}°`, cue, fix, (r, c) => { const v = measure(r.samples, (F) => trunkLean(F, c.side, false), RANGE); return v == null ? null : R(v, Math.round(v) <= lim, deg(v)) },
+    (F, c, cur) => { const v = measure(cur?.samples ?? [], (G) => trunkLean(G, c.side, false), RANGE); return v == null || Math.round(v) <= lim ? null : { ok: false, bones: [['shoulder', 'hip']], msg: `Tronco balançando: ${deg(v)}` } })
 const trunkFwdMax = (id, label, w, lim, cue, fix) =>
   chk(id, label, w, `≤ ${lim}° da vertical`, cue, fix,
     (r, c) => { const v = measure(r.samples, (F) => trunkLean(F, c.side, true), MAX); return v == null ? null : R(v, Math.round(v) <= lim, deg(v)) },
@@ -308,11 +309,13 @@ export const EXERCISES = [
           return R(v, v <= 0.3, `${Math.round(Math.max(0, v) * 100)}% à frente`)
         },
         (F, c, cur) => {
-          if (!cur?.samples?.length) return null
-          const L = riseLead(cur.samples.concat([{ t: F.t, F }]))
-          if (!L) return null
-          const v = Math.max(...L.series.map((p) => p.hp - p.sp))
-          return v <= 0.3 ? { ok: true } : { ok: false, bones: [['shoulder', 'hip'], ['hip', 'knee']], msg: `Quadril subindo antes: ${Math.round(v * 100)}% à frente` }
+          // ao vivo não dá para esperar o topo: compara quanto quadril e ombro já subiram desde o chão, em tamanhos de tronco
+          const s0 = cur?.samples?.[0]
+          if (!s0 || F.t > (cur.tx ?? F.t) + 0.1) return null // só na subida
+          const h0 = mid(s0.F, 'hip', 'both'), o0 = mid(s0.F, 'shoulder', 'both'), h = mid(F, 'hip', 'both'), o = mid(F, 'shoulder', 'both'), tr = torsoPx(s0.F, 'both')
+          if (!h0 || !o0 || !h || !o || !tr) return null
+          const hr = (h0.y - h.y) / tr, or = (o0.y - o.y) / tr
+          return hr - or <= 0.12 ? { ok: true } : { ok: false, bones: [['shoulder', 'hip'], ['hip', 'knee']], msg: 'Quadril subindo antes do ombro' }
         }),
       chk('hipline', 'Quadril na linha do calcanhar', 20, 'quadril a ≤ 35% do tronco da linha do calcanhar, na saída (só de lado)', 'Quadril sobe na linha do calcanhar', 'Conduzir o quadril para baixo e para cima na vertical do calcanhar, com o tronco mais ereto, em vez de jogar o quadril para trás',
         (r) => {
@@ -547,7 +550,8 @@ export const EXERCISES = [
       angGE('extend', 'Braço estendido embaixo', 15, 'cotovelo', ELBOW, 150, 'Estica os braços embaixo', 'Voltar até os braços quase estendidos (150° ou mais)', (r) => r.samples.slice(0, 4).concat(r.end)),
       trunkRange('sway', 'Tronco parado', 25, 15, 'Tronco firme, sem impulso', 'Puxar sem balançar o tronco; se precisar de impulso, reduzir a carga'),
       chk('hinge', 'Tronco inclinado', 20, 'tronco ≥ 25° da vertical', 'Mantém o tronco inclinado', 'Manter o tronco inclinado (25° ou mais) a repetição inteira, sem levantar para puxar',
-        (r, c) => { const v = measure(r.samples, (F) => trunkLean(F, c.side, false), MIN); return v == null ? null : R(v, Math.round(v) >= 25, deg(v)) }),
+        (r, c) => { const v = measure(r.samples, (F) => trunkLean(F, c.side, false), MIN); return v == null ? null : R(v, Math.round(v) >= 25, deg(v)) },
+        (F, c) => { const v = trunkLean(F, c.side, false); return v == null || Math.round(v) >= 25 ? null : { ok: false, bones: [['shoulder', 'hip']], msg: `Tronco ${deg(v)} (mín. 25°)` } }),
       eccCheck(1, 15, 'Desce em 2 tempos'),
     ],
   },

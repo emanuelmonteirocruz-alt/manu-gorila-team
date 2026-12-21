@@ -578,6 +578,17 @@ function tag(ctx, txt, x, y, u, color = '#fff', bg = 'rgba(0,0,0,.65)', size = 1
 function roundRect(ctx, x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath() }
 function hudText(ctx, W, H, txt) { tag(ctx, txt, 16 * U(W, H), 40 * U(W, H), U(W, H)) }
 
+const TRONCO = [['shoulder', 'hip']]
+const OSSOS = {
+  sway: TRONCO, hinge: TRONCO, shift: TRONCO, arch: TRONCO, trunk: TRONCO,
+  hipfirst: [['shoulder', 'hip'], ['hip', 'knee']], hipline: [['shoulder', 'hip'], ['hip', 'knee']],
+  heel: [['ankle', 'heel'], ['heel', 'foot']], knees: [['hip', 'knee'], ['knee', 'ankle']], kneefix: [['hip', 'knee'], ['knee', 'ankle']],
+  kneeflex: [['hip', 'knee'], ['knee', 'ankle']], stance: [['knee', 'ankle']],
+  path: [['elbow', 'wrist']], close: [['elbow', 'wrist']], level: [['elbow', 'wrist']],
+  height: [['shoulder', 'elbow']], cap: [['shoulder', 'elbow']], flare: [['shoulder', 'elbow']],
+}
+/** Osso que fica vermelho quando a repetição fecha fora do padrão; amplitude e extensão usam a articulação do exercício. */
+const bonesOf = (id, ex) => OSSOS[id] ?? (ex.joint.includes('elbow') ? [['shoulder', 'elbow'], ['elbow', 'wrist']] : [['hip', 'knee'], ['knee', 'ankle']])
 function badBones(issues) {
   const s = new Set()
   for (const i of issues) for (const [a, b] of i.bones || []) s.add(`${a}-${b}`)
@@ -604,7 +615,9 @@ function draw(ctx, F) {
   const { W, H } = F
   const u = U(W, H)
   const sess = S.sess
-  const bad = badBones(sess?.liveIssues || [])
+  // vermelho na hora do erro e também depois da repetição reprovada, até a próxima ser avaliada
+  const fails = (sess?.reps.at(-1)?.lineFails || []).map((c) => ({ bones: bonesOf(c.id, S.ex) }))
+  const bad = badBones([...(sess?.liveIssues || []), ...fails])
   if (F.lm) skeleton(ctx, F, bad)
   if (!sess || S.mode === 'framing') return
   const last = sess.reps.at(-1)
