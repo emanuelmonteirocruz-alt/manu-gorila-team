@@ -1,0 +1,17 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__PrimeCoaching__search_customers",
+      "mcp__PrimeCoaching__get_customer_workout_logs",
+      "mcp__PrimeCoaching__get_customer_workout_log",
+      "mcp__Supabase__execute_sql",
+      "mcp__Supabase__list_tables",
+      "Bash(npx tsx scripts/prime-import.ts:*)",
+      "Bash(python3 -I scripts/prime-extract.py:*)",
+      "Bash(npx tsc -b:*)",
+      "Bash(npx vitest run:*)",
+      "Bash(npm run build:*)",
+      "Bash(git pull:*)"
+    ]
+  }
+}
