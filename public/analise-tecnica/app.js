@@ -4,7 +4,7 @@ import { Corretor } from './bank.js'
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0'
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task'
 const HKEY = 'manuLiveHistory.v1'
-const BR = '#0f6e7a', OK = '#34c759', BAD = '#ff3b30', YEL = '#ffd60a', TEAL = '#4fd1c5', AMBER = '#ffb340'
+const BR = '#0f6e7a', OK = '#34c759', BAD = '#ff1f1f', YEL = '#ffd60a', TEAL = '#4fd1c5', AMBER = '#ffb340'
 
 const $ = (id) => document.getElementById(id)
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
@@ -531,7 +531,7 @@ function skeleton(ctx, F, bad, k = 1, good = new Set()) {
     const A = P(a, s), B = P(b, s)
     if (!A || !B) continue
     const isBad = bad.has(`${a}-${b}`) || bad.has(`${b}-${a}`), isGood = !isBad && (good.has(`${a}-${b}`) || good.has(`${b}-${a}`))
-    ctx.strokeStyle = isBad ? BAD : isGood ? '#00e676' : LIME; ctx.lineWidth = (isBad || isGood ? 7 : 3) * u
+    ctx.strokeStyle = isBad ? BAD : isGood ? '#00e676' : LIME; ctx.lineWidth = (isBad ? 10 : isGood ? 7 : 3) * u
     ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke()
     dots.push(A, B)
   }
@@ -669,7 +669,7 @@ function draw(ctx, F) {
   if (!sess || S.mode === 'framing') return
   if (F.lm) marcas(ctx, F, est, u, sess.side)
   // topo: só exercício e fase
-  const nome = S.ex.name.toUpperCase(), fase = sess.phaseName(F.lm ? F : null)
+  const nome = S.ex.name.toUpperCase(), fase = [0, 1, 2].includes(sess.state) ? 'Executando' : 'Em repouso'
   ctx.font = `600 ${12 * u}px system-ui,sans-serif`; const w1 = ctx.measureText(nome).width
   ctx.font = `700 ${15 * u}px system-ui,sans-serif`; const w2 = ctx.measureText(fase).width
   const pw = Math.min(W - 16 * u, Math.max(w1, w2) + 28 * u)
