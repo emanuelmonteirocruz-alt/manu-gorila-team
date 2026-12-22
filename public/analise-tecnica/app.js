@@ -1,5 +1,5 @@
 import * as E from './engine.js'
-import { Corretor, deFrente, vistaObliqua, BANK } from './bank.js'
+import { Corretor, deFrente, vistaCamera, BANK } from './bank.js'
 
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0'
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task'
@@ -283,9 +283,11 @@ async function analyzeUpload(v) {
     throw new Error(`Não achei o corpo inteiro nos primeiros 20 s (${worst || 'sem detalhes'}). Grave de novo seguindo a dica: ${ex.tip.angle}, a ${ex.tip.dist}, ${ex.tip.height}.`)
   }
   // 2) análise completa
-  // de trás ou na diagonal: só repetições e tempos, sem correção (ângulos distorcidos)
-  S.obliquo = pedeLado(ex) && vistaObliqua(oks)
-  S.sess = new E.Session(ex, { side, heightCm: num('height') }); S.cor = S.obliquo ? null : new Corretor(ex)
+  // câmera fora do perfil: na diagonal só as medidas que valem nesse ângulo; de frente/de costas (ou sem medida que valha) só repetições e tempos
+  const vista = pedeLado(ex) ? vistaCamera(oks) : 'lado'
+  S.vista = vista === 'diagonal' && !ex.checks.some((k) => k.diag) ? 'frente' : vista
+  S.obliquo = S.vista === 'frente'; S.diag = S.vista === 'diagonal'
+  S.sess = new E.Session(ex, { side, heightCm: num('height'), diag: S.diag }); S.cor = S.obliquo ? null : new Corretor(ex, { diag: S.diag })
   for (const F of oks) S.sess.calibrate(F)
   S.tsBase = S.lastTs + 1000
   S.mode = 'running'; S.keyCv = null
@@ -494,7 +496,7 @@ function start() {
 
 function beginRun() {
   const side = S.sideSc[1] > S.sideSc[0] ? 1 : 0
-  S.obliquo = false
+  S.obliquo = false; S.diag = false; S.vista = 'lado'
   S.sess = new E.Session(S.ex, { side, heightCm: num('height') }); S.cor = new Corretor(S.ex)
   for (const F of S.calib) S.sess.calibrate(F)
   S.mode = 'running'
@@ -809,7 +811,7 @@ function renderPhoto(rep) {
   if (key) { base = key.canvas; F = key.F; k = key.scale }
   else { base = $('cv'); F = null; k = 1 }
   const u0 = U(base.width, base.height)
-  const lines = rep && F ? rep.checks.map((x) => ({ col: !x.measured ? '#aeb9be' : x.pat && !x.ok ? '#ff6a5e' : !x.pat && x.inside === false ? AMBER : '#fff', t: `${!x.measured ? '–' : x.pat ? (x.ok ? '✓' : '✗') : x.inside === false ? '↔' : '•'} ${x.label}: ${x.txt}${!x.pat && x.inside === false ? `  · seu padrão ${x.patTxt}` : ''}` })) : []
+  const lines = rep && F ? rep.checks.filter((x) => !x.diagOff).map((x) => ({ col: !x.measured ? '#aeb9be' : x.pat && !x.ok ? '#ff6a5e' : !x.pat && x.inside === false ? AMBER : '#fff', t: `${!x.measured ? '–' : x.pat ? (x.ok ? '✓' : '✗') : x.inside === false ? '↔' : '•'} ${x.label}: ${x.txt}${!x.pat && x.inside === false ? `  · seu padrão ${x.patTxt}` : ''}` })) : []
   const lh = 21 * u0
   const foot = rep && F ? lines.length * lh + 70 * u0 : 0
   const c = document.createElement('canvas')
@@ -822,12 +824,12 @@ function renderPhoto(rep) {
   dotted(ctx, rep.path, YEL, u, k)
   marker(ctx, rep.kpStart, 1, u, k); marker(ctx, rep.kpExt, 2, u, k); marker(ctx, rep.kpEnd, 3, u, k)
   // ângulos medidos
-  const sides = ex.sig ? [0] : side === 'both' ? [0, 1] : [side]
+  const sides = S.diag ? [] : ex.sig ? [0] : side === 'both' ? [0, 1] : [side] // na diagonal o ângulo da articulação não vale
   for (const s of sides) {
     const a = ex.sig ? E.signal(F, ex, 'both') : E.jointAngle(F, ex.joint, s), vx = ex.sig ? E.mid(F, 'shoulder', 'both') : E.pt(F, ex.joint[1], s)
     if (a != null && vx) tag(ctx, `${jointName(ex.joint[1])} ${Math.round(a)}°`, vx.x * k + 14 * u, vx.y * k - 8 * u, u, '#fff', 'rgba(15,110,122,.92)', 15)
   }
-  if (ex.view === 'lateral') {
+  if (S.diag) { /* sem ângulo do tronco na diagonal */ } else if (ex.view === 'lateral') {
     const lean = E.trunkLean(F, side, true), hp = E.mid(F, 'hip', side), sh = E.mid(F, 'shoulder', side)
     if (lean != null && hp && sh) {
       ctx.save(); ctx.setLineDash([6 * u, 6 * u]); ctx.strokeStyle = 'rgba(255,255,255,.8)'; ctx.lineWidth = 2 * u
@@ -952,6 +954,8 @@ async function finish() {
   const sum = E.summarize(S.sess, meta)
   sum.id = `${Date.now()}`
   if (S.obliquo) sum.obliquo = true
+  if (S.diag) sum.diag = true
+  sum.vista = S.vista
   const off = S.source === 'camera' ? S.recT0 : null
   S.camOff = off
   sum.repRows = S.sess.reps.map((r) => ({
@@ -979,9 +983,9 @@ async function renderExport(opts) {
   const v = $('vid'), cv = $('cv'), ctx = cv.getContext('2d')
   const report = S.sess, sum = S.entry, W = v.videoWidth, H = v.videoHeight, T0 = S.trim?.a ?? 0, dur = S.trim?.b ?? v.duration
   const rows = report.reps.map((r) => packRep(r, 0))
-  const fresh = new E.Session(S.ex, { side: S.sideUsed, heightCm: num('height') })
-  S.cor = S.obliquo ? null : new Corretor(S.ex)
-  if (S.cor) S.cor.janelas = report.reps.map((r) => [r.t0, r.t1])
+  const fresh = new E.Session(S.ex, { side: S.sideUsed, heightCm: num('height'), diag: S.diag })
+  S.cor = S.obliquo ? null : new Corretor(S.ex, { diag: S.diag })
+  if (S.cor) { S.cor.janelas = report.reps.map((r) => [r.t0, r.t1]); S.cor.forcar = trechosDaTabela(report.reps) }
   for (const F of S.calibFrames || []) fresh.calibrate(F)
   S.abort = false; S.auto = true; S.source = 'file'; S.mode = 'running'; S.flash = null; S.live = null; S.plumbBuf = []; S.sess = fresh; S.showPath = false
   cv.width = W; cv.height = H
@@ -1100,7 +1104,11 @@ function renderReport(cmpDays = null) {
   if (sum.obliquo) return renderObliquo(sum, sess, ex, reps)
   const hist = history().filter((h) => !h.obliquo)
   // só erros dentro das repetições contadas (a tabela só mede essas)
-  const corLog = (S.cor?.log ?? []).filter((l) => reps.some((r) => l.t0 >= r.t0 - 0.3 && l.t0 <= r.t1 + 0.3))
+  const fz = trechosDaTabela(reps), msgOf = (id) => BANK[ex.id]?.erros.find((e) => e.id === id)?.msg ?? id
+  const corLog = [
+    ...(S.cor?.log ?? []).filter((l) => !fz[l.id] && reps.some((r) => l.t0 >= r.t0 - 0.3 && l.t0 <= r.t1 + 0.3)),
+    ...Object.entries(fz).flatMap(([id, ws]) => ws.map(([a]) => ({ id, msg: msgOf(id), t0: a }))),
+  ].sort((a, b) => a.t0 - b.t0)
   const prev = E.findPrevious(hist, sum, cmpDays)
   const prev30 = E.findPrevious(hist, sum, 30)
   const cmp = prev ? E.compare(prev, sum) : null
@@ -1110,13 +1118,16 @@ function renderReport(cmpDays = null) {
   const flLine = E.fatigueLine(sum.repRows)
   const typical = sum.stats.filter((p) => p.median != null)
   const headline = [sum.student, new Date(sum.date).toLocaleDateString('pt-BR'), sum.load ? `${n1(sum.load)} kg` : null].filter(Boolean).map(esc).join(' · ')
-  const shownChecks = ex.checks.filter((k) => !(sum.lateral && k.frontalOnly))
+  // na diagonal, só as medidas que valem nesse ângulo
+  const fora = (id) => { const k = ex.checks.find((x) => x.id === id); return (sum.lateral && k?.frontalOnly) || (sum.diag && !k?.diag) }
+  const shownChecks = ex.checks.filter((k) => !fora(k.id))
   const vAvg = sum.avgPeakVel != null ? `${n1(sum.avgPeakVel, 2)} m/s` : sum.calibrated ? '—' : 'sem calibração'
   $('report').innerHTML = `
   <h1>${esc(ex.name)}</h1><p class="note">${headline}</p>
   ${S.source === 'file' && !S.recBlob && reps.length ? `<h2>Vídeo para o aluno</h2><p class="note">Gera o vídeo só com a correção (segmento vermelho, alvo verde e uma frase), em tempo normal, ${esc(n1(document.getElementById('vid').duration || 0, 0))} s.</p>
   <div class="actions"><button id="exGen" class="primary">Gerar vídeo anotado</button></div>` : ''}
   ${S.recBlob && reps.length ? `<h2>Vídeo da série</h2>${reviewHtml(sum.repRows, !sum.baked)}<div class="actions"><button id="rvSh" class="primary">Compartilhar vídeo</button><button id="rvDl">Baixar vídeo</button></div>${S.vidSaved ? '<p class="note">Vídeo salvo neste aparelho: fica no histórico em "Rever vídeo".</p>' : '<p class="note">Não foi possível guardar o vídeo no aparelho (sem espaço ou armazenamento bloqueado): baixe agora.</p>'}` : ''}
+  ${sum.diag ? `<div class="warn" style="margin-bottom:12px"><b>Vídeo na diagonal.</b>O app mede o que vale nesse ângulo (${esc(ex.checks.filter((k) => k.diag).map((k) => k.label.toLowerCase()).join(', '))} e os tempos). Ângulos e distâncias de perfil ficam de fora: para medir tudo, grave ${esc(ex.tip.angle.toLowerCase())}.</div>` : ''}
   ${!reps.length ? '<div class="warn"><b>Nenhuma repetição completa contada.</b>Confira o enquadramento (corpo inteiro, ângulo indicado) e se o movimento passou dos limiares do exercício.</div>' : ''}
   <div class="kpis">
     <div><span>Repetições</span><b>${sum.reps}</b></div>
@@ -1124,7 +1135,7 @@ function renderReport(cmpDays = null) {
     <div><span>Métricas no padrão do aluno</span><b>${sum.avgScore != null ? `${sum.avgScore}%` : '—'}</b></div>
     <div><span>Descida média</span><b>${n1(reps.length ? E.MEAN(reps.map(desc)) : null)} s</b></div>
     <div><span>Subida média</span><b>${n1(reps.length ? E.MEAN(reps.map(asc)) : null)} s</b></div>
-    <div><span>Amplitude média</span><b>${n1(sum.avgRom, 0)}°</b></div>
+    ${sum.diag ? '' : `<div><span>Amplitude média</span><b>${n1(sum.avgRom, 0)}°</b></div>`}
     <div><span>Velocidade de pico</span><b style="font-size:17px">${vAvg}</b></div>
   </div>
   <p class="note">${[
@@ -1140,7 +1151,7 @@ function renderReport(cmpDays = null) {
 
   ${reps.length && sum.line?.length ? `<h2>Padrão do exercício (movimento)</h2>
   <div class="scroll"><table><thead><tr><th>Medida</th><th>Linha do exercício</th><th>Reps fora</th></tr></thead>
-  <tbody>${sum.line.filter((l) => !(sum.lateral && ex.checks.find((k) => k.id === l.id)?.frontalOnly)).map((l) => `<tr><td>${esc(l.label)}</td><td>${esc(l.crit)}</td><td class="${l.fail ? 'bad' : ''}">${l.measured ? (l.fail ? `reps ${l.failReps.join(', ')}: ${esc(l.worst)}` : 'nenhuma') : 'não medido'}</td></tr>`).join('')}</tbody></table></div>
+  <tbody>${sum.line.filter((l) => !fora(l.id)).map((l) => `<tr><td>${esc(l.label)}</td><td>${esc(l.crit)}</td><td class="${l.fail ? 'bad' : ''}">${l.measured ? (l.fail ? `reps ${l.failReps.join(', ')}: ${esc(l.worst)}` : 'nenhuma') : 'não medido'}</td></tr>`).join('')}</tbody></table></div>
   <p class="note">${esc(ex.lineNote || '')} Fora da linha = outro movimento, não estilo do aluno. A contagem continua incluindo essas repetições.</p>` : reps.length ? '<p class="note">Este exercício ainda não tem linha de padrão definida: o app só compara com o padrão do próprio aluno.</p>' : ''}
 
   ${reps.length < E.MIN_PATTERN ? `<div class="warn"><b>Poucas repetições para definir o padrão.</b>O app compara cada repetição com o valor típico do próprio aluno e precisa de pelo menos ${E.MIN_PATTERN}. Abaixo estão só os valores medidos.</div>` : `
@@ -1155,11 +1166,11 @@ function renderReport(cmpDays = null) {
   ${reps.length >= 6 ? `<h2>Do começo ao fim da série</h2>${sum.trend.length ? `<ul>${sum.trend.map((t) => `<li><b>${esc(t.label)}</b>: ${esc(t.from)} → ${esc(t.to)}</li>`).join('')}</ul><p class="note">Mudanças maiores que a variação natural, comparando o primeiro e o último terço da série. Compatível com fadiga ou perda de controle; a câmera não mede força.</p>` : '<p class="note">Nenhuma métrica mudou além da variação natural do começo ao fim da série.</p>'}` : ''}
 
   ${reps.some((r) => r.metrics?.some((m) => !m.inside)) ? `<h2>Onde variou, repetição a repetição</h2><ul>${reps.filter((r) => r.metrics?.some((m) => !m.inside)).map((r) => `<li><b>Rep ${r.n}</b>: ${r.metrics.filter((m) => !m.inside).map((m) => esc(E.varyText(m))).join('; ')}</li>`).join('')}</ul>` : ''}`}
-  ${reps.length && sum.notMeasured.length ? `<h2>Não medido</h2><p class="note">${sum.notMeasured.filter((k) => !(sum.lateral && ex.checks.find((x) => x.id === k.id)?.frontalOnly)).map((k) => esc(k.label)).join(', ')}: ponto fora do quadro ou escondido. Ajuste o enquadramento para medir.</p>` : ''}
+  ${reps.length && sum.notMeasured.filter((k) => !fora(k.id)).length ? `<h2>Não medido</h2><p class="note">${sum.notMeasured.filter((k) => !fora(k.id)).map((k) => esc(k.label)).join(', ')}: ponto fora do quadro ou escondido. Ajuste o enquadramento para medir.</p>` : ''}
 
   ${reps.length ? `<h2>Repetição a repetição</h2><div class="scroll"><table>
-    <thead><tr><th>Rep</th><th>Descida</th><th>Subida</th><th>Amplitude</th><th>Vel. pico</th>${shownChecks.map((k) => `<th>${esc(k.label)}</th>`).join('')}<th>No padrão</th><th>Foto</th></tr></thead>
-    <tbody>${reps.map((r) => `<tr><td>${r.n}</td><td>${n1(desc(r))} s</td><td>${n1(asc(r))} s</td><td>${n1(r.rom, 0)}°</td><td>${r.peakVel != null ? `${n1(r.peakVel, 2)} m/s` : '—'}</td>${shownChecks.map((k) => cell(r.checks.find((c) => c.id === k.id))).join('')}<td><b>${r.score == null ? '—' : `${r.within}/${r.measuredN}`}</b></td><td><button data-photo="${r.n}">Ver</button></td></tr>`).join('')}</tbody>
+    <thead><tr><th>Rep</th><th>Descida</th><th>Subida</th>${sum.diag ? '' : '<th>Amplitude</th>'}<th>Vel. pico</th>${shownChecks.map((k) => `<th>${esc(k.label)}</th>`).join('')}<th>No padrão</th><th>Foto</th></tr></thead>
+    <tbody>${reps.map((r) => `<tr><td>${r.n}</td><td>${n1(desc(r))} s</td><td>${n1(asc(r))} s</td>${sum.diag ? '' : `<td>${n1(r.rom, 0)}°</td>`}<td>${r.peakVel != null ? `${n1(r.peakVel, 2)} m/s` : '—'}</td>${shownChecks.map((k) => cell(r.checks.find((c) => c.id === k.id))).join('')}<td><b>${r.score == null ? '—' : `${r.within}/${r.measuredN}`}</b></td><td><button data-photo="${r.n}">Ver</button></td></tr>`).join('')}</tbody>
   </table></div><p class="note">↔ marca o valor que saiu do padrão do próprio aluno.</p>` : ''}
 
   <details class="card"><summary>Referências gerais</summary>
@@ -1207,13 +1218,25 @@ function renderReport(cmpDays = null) {
   if ($('cmpLast')) $('cmpLast').onclick = () => renderReport(null)
 }
 
+/** Erros que a tabela mediu num trecho (ex.: quadril antes do ombro, do fundo à metade da subida): { idDoErro: [[t0, t1], …] } só nas repetições reprovadas.
+ *  Assim o vídeo anotado e "Onde começou a falha" mostram exatamente o que a tabela acusa. */
+function trechosDaTabela(reps) {
+  const ids = new Set((BANK[S.ex.id]?.erros ?? []).map((e) => e.id)), out = {}
+  for (const r of reps) for (const c of r.checks) {
+    if (!ids.has(c.id) || !c.pat || !c.measured || !c.win) continue
+    out[c.id] ??= []
+    if (!c.ok) out[c.id].push(c.win)
+  }
+  return out
+}
+
 /** Relatório do vídeo de trás ou na diagonal: só repetições e tempos (os ângulos sairiam distorcidos). */
 function renderObliquo(sum, sess, ex, reps) {
   const desc = (r) => (ex.conDir > 0 ? r.ecc : r.conT), asc = (r) => (ex.conDir > 0 ? r.conT : r.ecc)
   const headline = [sum.student, new Date(sum.date).toLocaleDateString('pt-BR'), sum.load ? `${n1(sum.load)} kg` : null].filter(Boolean).map(esc).join(' · ')
   $('report').innerHTML = `
   <h1>${esc(ex.name)}</h1><p class="note">${headline}</p>
-  <div class="warn" style="margin-bottom:12px"><b>Vídeo de trás ou na diagonal: só repetições e tempos.</b>Nesse ângulo os ângulos do corpo saem distorcidos, então o app não corrige a técnica. Para corrigir a técnica, grave assim: ${esc(ex.tip.angle)}, a ${esc(ex.tip.dist)}.</div>
+  <div class="warn" style="margin-bottom:12px"><b>Vídeo ${sum.vista === 'diagonal' ? 'na diagonal' : 'de frente ou de costas'}: só repetições e tempos.</b>Nesse ângulo os ângulos do corpo saem distorcidos, então o app não corrige a técnica deste exercício. Para corrigir a técnica, grave assim: ${esc(ex.tip.angle)}, a ${esc(ex.tip.dist)}.</div>
   ${!reps.length ? '<div class="warn"><b>Nenhuma repetição completa contada.</b>Confira o enquadramento (corpo inteiro) e o ângulo indicado.</div>' : ''}
   <div class="kpis">
     <div><span>Repetições</span><b>${sum.reps}</b></div>
