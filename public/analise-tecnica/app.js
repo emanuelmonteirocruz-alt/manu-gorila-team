@@ -531,17 +531,17 @@ function skeleton(ctx, F, bad, k = 1, good = new Set()) {
     const A = P(a, s), B = P(b, s)
     if (!A || !B) continue
     const isBad = bad.has(`${a}-${b}`) || bad.has(`${b}-${a}`), isGood = !isBad && (good.has(`${a}-${b}`) || good.has(`${b}-${a}`))
-    ctx.strokeStyle = isBad ? BAD : isGood ? OK : 'rgba(255,255,255,.78)'; ctx.lineWidth = (isBad || isGood ? 7 : 3) * u
+    ctx.strokeStyle = isBad ? BAD : isGood ? '#00e676' : LIME; ctx.lineWidth = (isBad || isGood ? 7 : 3) * u
     ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke()
     dots.push(A, B)
   }
   if (both) for (const part of ['shoulder', 'hip']) {
     const A = P(part, 0), B = P(part, 1)
-    if (A && B) { ctx.strokeStyle = 'rgba(255,255,255,.78)'; ctx.lineWidth = 3 * u; ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke() }
+    if (A && B) { ctx.strokeStyle = LIME; ctx.lineWidth = 3 * u; ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke() }
   }
   for (const p of dots) {
-    ctx.fillStyle = 'rgba(255,255,255,.9)'; ctx.strokeStyle = 'rgba(0,0,0,.35)'; ctx.lineWidth = 1.2 * u
-    ctx.beginPath(); ctx.arc(p.x, p.y, 3 * u, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
+    ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2 * u
+    ctx.beginPath(); ctx.arc(p.x, p.y, 5 * u, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
   }
 }
 
