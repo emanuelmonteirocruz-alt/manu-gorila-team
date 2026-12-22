@@ -366,6 +366,7 @@ function loop() {
   if (S.mode === 'framing') framing(F, ts / 1000)
   else if (S.mode === 'countdown') {
     S.calib.push(F); if (S.calib.length > 90) S.calib.shift()
+    if (F.lm) { const sc = E.sideScore(F, S.ex.required); S.sideSc = [S.sideSc[0] * 0.9 + sc[0], S.sideSc[1] * 0.9 + sc[1]] }
     const left = Math.ceil((S.countEnd - performance.now()) / 1000)
     if (left <= 0) beginRun()
     else if (left !== S.lastBeep) { S.lastBeep = left; beep(left <= 2 ? 880 : 660, 90) }
@@ -394,7 +395,7 @@ function countdownOverlay(ctx, W, H) {
 function framing(F, now) {
   const ex = S.ex
   const ind = $('fInd')
-  if (!F.lm) { ind.className = 'ind bad'; ind.textContent = 'Nenhuma pessoa detectada'; S.okSince = null; $('start').disabled = true; return }
+  if (!F.lm) { ind.className = 'ind bad'; ind.textContent = S.facing === 'user' ? 'Toque em Iniciar e se posicione' : 'Nenhuma pessoa detectada'; S.okSince = null; lockStart(true); return }
   const sc = E.sideScore(F, ex.required)
   S.sideSc = [S.sideSc[0] * 0.9 + sc[0], S.sideSc[1] * 0.9 + sc[1]]
   const side = S.sideSc[1] > S.sideSc[0] ? 1 : 0
@@ -412,14 +413,20 @@ function framing(F, now) {
     S.okSince = null
     ind.className = 'ind bad'
     ind.textContent = `Fora do quadro ou escondido: ${[...new Set(miss)].map(partName).join(', ')}${hint}`
-    $('start').disabled = true
+    lockStart(true)
     return
   }
   S.okSince ??= now
   const ready = now - S.okSince >= 1
   ind.className = ready ? 'ind ok' : 'ind bad'
   ind.textContent = ready ? `Corpo inteiro visível${ex.view === 'lateral' ? ` · lado ${side ? 'direito' : 'esquerdo'}` : ''}${hint}` : 'Corpo visível… segure a posição'
-  $('start').disabled = !ready
+  lockStart(!ready)
+}
+/** Câmera frontal: o Iniciar fica liberado sem o corpo no quadro (tempo para se afastar e se posicionar). */
+function lockStart(lock) {
+  const solo = S.facing === 'user'
+  $('start').disabled = lock && !solo
+  $('start').textContent = solo ? `Iniciar (${COUNT_SOLO} s para me posicionar)` : 'Iniciar'
 }
 const partName = (p) => ({ shoulder: 'ombro', elbow: 'cotovelo', wrist: 'punho', hip: 'quadril', knee: 'joelho', ankle: 'tornozelo', heel: 'calcanhar', foot: 'pé', nose: 'rosto', ear: 'orelha' }[p] || p)
 
@@ -442,12 +449,12 @@ async function keepAwake(on) {
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.source === 'camera' && ['framing', 'countdown', 'running'].includes(S.mode)) keepAwake(true) })
 
-const COUNT_S = 3, MAX_S = 60
+const COUNT_S = 3, COUNT_SOLO = 10, MAX_S = 60
 function start() {
   $('framing').hidden = true
   $('stop').hidden = true; $('snap').hidden = true
   S.mode = 'countdown'
-  S.countEnd = performance.now() + COUNT_S * 1000
+  S.countEnd = performance.now() + (S.facing === 'user' ? COUNT_SOLO : COUNT_S) * 1000
   S.lastBeep = null
   keepAwake(true)
   beep(660, 80) // libera o áudio no toque do usuário
