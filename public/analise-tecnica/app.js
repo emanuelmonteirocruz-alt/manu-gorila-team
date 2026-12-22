@@ -1,5 +1,5 @@
 import * as E from './engine.js'
-import { Corretor } from './bank.js'
+import { Corretor, alvoVec } from './bank.js'
 
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0'
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task'
@@ -647,13 +647,23 @@ function marcas(ctx, F, est, u, sd) {
       const q = e.alvo && E.pt(F, e.alvo.p, s)
       if (!q) continue
       const f = facingOf(F, s), cx = hips?.x ?? q.x
-      let vx = 0, vy = 0
-      for (const d of e.alvo.d.split('-')) {
-        const v = d === 'frente' ? [f, 0] : d === 'tras' ? [-f, 0] : d === 'fora' ? [Math.sign(q.x - cx) || 1, 0] : d === 'dentro' ? [-(Math.sign(q.x - cx) || 1), 0] : DIRS[d]
-        vx += v[0]; vy += v[1]
+      const vec = alvoVec(e, F, s, S.sess, f)
+      let dx, dy
+      if (vec && Math.hypot(vec.x, vec.y) > 6 * u) { // alvo medido neste quadro: onde a articulação deveria estar
+        const n = Math.hypot(vec.x, vec.y), c = Math.min(n, 150 * u)
+        dx = (vec.x / n) * c; dy = (vec.y / n) * c
+        ctx.save(); ctx.strokeStyle = OK; ctx.lineWidth = 3.5 * u; ctx.setLineDash([5 * u, 4 * u])
+        ctx.beginPath(); ctx.arc(q.x + dx, q.y + dy, 9 * u, 0, Math.PI * 2); ctx.stroke(); ctx.restore()
+      } else {
+        let vx = 0, vy = 0
+        for (const d of e.alvo.d.split('-')) {
+          const v = d === 'frente' ? [f, 0] : d === 'tras' ? [-f, 0] : d === 'fora' ? [Math.sign(q.x - cx) || 1, 0] : d === 'dentro' ? [-(Math.sign(q.x - cx) || 1), 0] : DIRS[d]
+          vx += v[0]; vy += v[1]
+        }
+        const n = Math.hypot(vx, vy) || 1
+        dx = (vx / n) * L; dy = (vy / n) * L
       }
-      const n = Math.hypot(vx, vy) || 1
-      seta(ctx, q, { x: q.x + (vx / n) * L, y: q.y + (vy / n) * L }, u)
+      seta(ctx, q, { x: q.x + dx, y: q.y + dy }, u)
     }
   }
   for (const e of est.verdes) for (const s of sides) { const m = mid(e.seg[0], s); if (m) selo(ctx, m, true, u) }

@@ -89,18 +89,20 @@ export const BANK = {
 
 // ---- métricas por quadro (nulas quando o ponto não está visível: nunca inventam erro)
 const lado = (F, s) => (s === 'both' ? ((F.lm?.[24]?.visibility ?? 0) > (F.lm?.[23]?.visibility ?? 0) ? 1 : 0) : s)
-/** Quadril subindo antes do ombro: do ponto mais baixo recente (últimos 2,5 s) até agora. Não depende de repetição contada. */
-function quadrilAntes(F, s, sess) {
+/** Quadril subindo antes do ombro: do ponto mais baixo recente (últimos 2,5 s) até agora. Não depende de repetição contada.
+ *  Devolve o excesso (em comprimentos de tronco) e o tronco em px. */
+function quadrilInfo(F, sess) {
   const w = (sess?.ring ?? []).filter((x) => x.t >= F.t - 2.5)
   let b = null
   for (const x of w) { const h = mid(x.F, 'hip', 'both'); if (h && (!b || h.y > b.h.y)) b = { F: x.F, h } }
   const o0 = b && mid(b.F, 'shoulder', 'both'), h = mid(F, 'hip', 'both'), o = mid(F, 'shoulder', 'both')
-  const tr = o0 ? Math.hypot(b.h.x - o0.x, b.h.y - o0.y) : 0
-  if (!b || !o0 || !h || !o || !tr) return null
+  if (!b || !o0 || !h || !o) return null
+  const tr = Math.hypot(b.h.x - o0.x, b.h.y - o0.y)
+  if (!tr) return null
   const hr = (b.h.y - h.y) / tr, sr = (o0.y - o.y) / tr
-  // só conta depois que o quadril já subiu um pouco
-  return hr > 0.1 ? hr - sr : 0
+  return hr > 0.1 ? { ex: hr - sr, tr } : { ex: 0, tr }
 }
+const quadrilAntes = (F, s, sess) => quadrilInfo(F, sess)?.ex ?? null
 export const METRICAS = {
   quadrilAntes,
   troncoTras: (F, s) => { const v = trunkLean(F, s, true); return v == null ? null : -v },
@@ -111,6 +113,23 @@ export const METRICAS = {
     const fr = Math.sign(n.x - h.x) || 1, sh = dist(k, a)
     return sh > 0 ? ((k.x - f.x) * fr) / sh : null
   },
+}
+/** Alvo verde calculado do quadro real: deslocamento (px) que leva a articulação errada à posição certa.
+ *  Quadril: desce até subir junto com o ombro. Joelho: volta até a vertical do pé. Tronco: volta ao limite de inclinação. */
+export function alvoVec(e, F, s, sess, f) {
+  const m = e.regra?.m
+  if (m === 'quadrilAntes') { const i = quadrilInfo(F, sess); return i && i.ex > 0 ? { x: 0, y: Math.max(0, i.ex) * i.tr } : null }
+  if (m === 'joelhoAlemPe') {
+    const v = METRICAS.joelhoAlemPe(F, s), k = pt(F, 'knee', s), a = pt(F, 'ankle', s)
+    return v != null && k && a ? { x: -f * Math.max(0, v - 0.05) * dist(k, a), y: 0 } : null
+  }
+  if (m === 'troncoTras') {
+    const sh = pt(F, 'shoulder', s), h = pt(F, 'hip', s), lean = METRICAS.troncoTras(F, s)
+    if (!sh || !h || lean == null) return null
+    const L = Math.hypot(sh.x - h.x, sh.y - h.y), r = (10 * Math.PI) / 180
+    return { x: h.x - f * L * Math.sin(r) - sh.x, y: h.y - L * Math.cos(r) - sh.y }
+  }
+  return null
 }
 const OPS = { '>': (a, b) => a > b, '<': (a, b) => a < b }
 
