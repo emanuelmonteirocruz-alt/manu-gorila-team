@@ -1,5 +1,5 @@
 import * as E from './engine.js'
-import { Corretor, deFrente } from './bank.js'
+import { Corretor, deFrente, vistaObliqua, BANK } from './bank.js'
 
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0'
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task'
@@ -11,6 +11,9 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const n1 = (v, d = 1) => (v == null || !Number.isFinite(v) ? '—' : v.toFixed(d).replace('.', ','))
 const num = (id) => { const v = parseFloat($(id).value.replace(',', '.')); return Number.isFinite(v) && v > 0 ? v : null }
 const toast = (msg) => { const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 2600) }
+
+/** Exercício medido de perfil (sem a opção "de frente/de costas"): de trás ou na diagonal os ângulos não valem. */
+const pedeLado = (ex) => ex.view === 'lateral' && !/frente|costas/i.test(BANK[ex.id]?.cam ?? 'De lado')
 
 // ───────────────────────── modelo
 let PoseLandmarker_ = null
@@ -280,7 +283,9 @@ async function analyzeUpload(v) {
     throw new Error(`Não achei o corpo inteiro nos primeiros 20 s (${worst || 'sem detalhes'}). Grave de novo seguindo a dica: ${ex.tip.angle}, a ${ex.tip.dist}, ${ex.tip.height}.`)
   }
   // 2) análise completa
-  S.sess = new E.Session(ex, { side, heightCm: num('height') }); S.cor = new Corretor(ex)
+  // de trás ou na diagonal: só repetições e tempos, sem correção (ângulos distorcidos)
+  S.obliquo = pedeLado(ex) && vistaObliqua(oks)
+  S.sess = new E.Session(ex, { side, heightCm: num('height') }); S.cor = S.obliquo ? null : new Corretor(ex)
   for (const F of oks) S.sess.calibrate(F)
   S.tsBase = S.lastTs + 1000
   S.mode = 'running'; S.keyCv = null
@@ -489,6 +494,7 @@ function start() {
 
 function beginRun() {
   const side = S.sideSc[1] > S.sideSc[0] ? 1 : 0
+  S.obliquo = false
   S.sess = new E.Session(S.ex, { side, heightCm: num('height') }); S.cor = new Corretor(S.ex)
   for (const F of S.calib) S.sess.calibrate(F)
   S.mode = 'running'
@@ -945,6 +951,7 @@ async function finish() {
   const meta = { student: $('student').value.trim(), load: num('load'), heightCm: num('height'), bodyKg: num('body'), goal: $('goal').value || null }
   const sum = E.summarize(S.sess, meta)
   sum.id = `${Date.now()}`
+  if (S.obliquo) sum.obliquo = true
   const off = S.source === 'camera' ? S.recT0 : null
   S.camOff = off
   sum.repRows = S.sess.reps.map((r) => ({
@@ -973,7 +980,8 @@ async function renderExport(opts) {
   const report = S.sess, sum = S.entry, W = v.videoWidth, H = v.videoHeight, T0 = S.trim?.a ?? 0, dur = S.trim?.b ?? v.duration
   const rows = report.reps.map((r) => packRep(r, 0))
   const fresh = new E.Session(S.ex, { side: S.sideUsed, heightCm: num('height') })
-  S.cor = new Corretor(S.ex)
+  S.cor = S.obliquo ? null : new Corretor(S.ex)
+  if (S.cor) S.cor.janelas = report.reps.map((r) => [r.t0, r.t1])
   for (const F of S.calibFrames || []) fresh.calibrate(F)
   S.abort = false; S.auto = true; S.source = 'file'; S.mode = 'running'; S.flash = null; S.live = null; S.plumbBuf = []; S.sess = fresh; S.showPath = false
   cv.width = W; cv.height = H
@@ -1089,7 +1097,10 @@ async function reviewSaved(x) {
 
 function renderReport(cmpDays = null) {
   const sum = S.entry, sess = S.sess, ex = sess.ex, reps = sess.reps
-  const hist = history()
+  if (sum.obliquo) return renderObliquo(sum, sess, ex, reps)
+  const hist = history().filter((h) => !h.obliquo)
+  // só erros dentro das repetições contadas (a tabela só mede essas)
+  const corLog = (S.cor?.log ?? []).filter((l) => reps.some((r) => l.t0 >= r.t0 - 0.3 && l.t0 <= r.t1 + 0.3))
   const prev = E.findPrevious(hist, sum, cmpDays)
   const prev30 = E.findPrevious(hist, sum, 30)
   const cmp = prev ? E.compare(prev, sum) : null
@@ -1123,7 +1134,7 @@ function renderReport(cmpDays = null) {
     S.saved ? 'Análise salva neste aparelho.' : reps.length ? 'Não foi possível salvar no aparelho (armazenamento bloqueado).' : '',
   ].filter(Boolean).join(' ')}</p>
 
-  ${(S.cor?.log?.length) ? `<h2>Onde começou a falha</h2><p class="note">${S.cor.log.map((l) => `<b>${esc(l.msg.replace(/\.$/, ''))}</b> a partir de ${Math.floor(l.t0 / 60)}:${String(Math.floor(l.t0 % 60)).padStart(2, '0')}`).join('<br>')}</p>` : ''}
+  ${corLog.length ? `<h2>Onde começou a falha</h2><p class="note">${corLog.map((l) => `<b>${esc(l.msg.replace(/\.$/, ''))}</b> a partir de ${Math.floor(l.t0 / 60)}:${String(Math.floor(l.t0 % 60)).padStart(2, '0')}`).join('<br>')}</p>` : ''}
 
   ${reps.length ? `<h2>Amplitude por repetição</h2><p class="note">${reps.map((r) => `${r.n}ª: <b class="${r.complete === false ? 'bad' : ''}">${r.complete === false ? 'incompleta' : 'completa'}</b>`).join(' · ')}</p>` : ''}
 
@@ -1194,6 +1205,27 @@ function renderReport(cmpDays = null) {
   $('rNew').onclick = () => { renderHistory(); show('setup') }
   if ($('cmp30')) $('cmp30').onclick = () => renderReport(30)
   if ($('cmpLast')) $('cmpLast').onclick = () => renderReport(null)
+}
+
+/** Relatório do vídeo de trás ou na diagonal: só repetições e tempos (os ângulos sairiam distorcidos). */
+function renderObliquo(sum, sess, ex, reps) {
+  const desc = (r) => (ex.conDir > 0 ? r.ecc : r.conT), asc = (r) => (ex.conDir > 0 ? r.conT : r.ecc)
+  const headline = [sum.student, new Date(sum.date).toLocaleDateString('pt-BR'), sum.load ? `${n1(sum.load)} kg` : null].filter(Boolean).map(esc).join(' · ')
+  $('report').innerHTML = `
+  <h1>${esc(ex.name)}</h1><p class="note">${headline}</p>
+  <div class="warn" style="margin-bottom:12px"><b>Vídeo de trás ou na diagonal: só repetições e tempos.</b>Nesse ângulo os ângulos do corpo saem distorcidos, então o app não corrige a técnica. Para corrigir a técnica, grave assim: ${esc(ex.tip.angle)}, a ${esc(ex.tip.dist)}.</div>
+  ${!reps.length ? '<div class="warn"><b>Nenhuma repetição completa contada.</b>Confira o enquadramento (corpo inteiro) e o ângulo indicado.</div>' : ''}
+  <div class="kpis">
+    <div><span>Repetições</span><b>${sum.reps}</b></div>
+    <div><span>Descida média</span><b>${n1(reps.length ? E.MEAN(reps.map(desc)) : null)} s</b></div>
+    <div><span>Subida média</span><b>${n1(reps.length ? E.MEAN(reps.map(asc)) : null)} s</b></div>
+  </div>
+  ${reps.length ? `<h2>Repetição a repetição</h2>
+  <div class="scroll"><table><thead><tr><th>Rep</th><th>Descida</th><th>Subida</th></tr></thead>
+  <tbody>${reps.map((r) => `<tr><td>${r.n}</td><td>${n1(desc(r))} s</td><td>${n1(asc(r))} s</td></tr>`).join('')}</tbody></table></div>` : ''}
+  <p class="note">${S.saved ? 'Análise salva neste aparelho (fica fora das comparações de técnica).' : ''}</p>
+  <div class="actions"><button id="rNew" class="primary">Nova série</button></div>`
+  $('rNew').onclick = () => { renderHistory(); show('setup') }
 }
 
 // ───────────────────────── utilitários
