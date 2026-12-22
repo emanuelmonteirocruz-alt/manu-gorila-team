@@ -628,7 +628,7 @@ function draw(ctx, F) {
   if (F.lm) skeleton(ctx, F, seg(est.ativos))
   if (!sess || S.mode === 'framing') return
   // topo: só exercício e fase
-  const nome = S.ex.name.toUpperCase(), fase = [0, 1, 2].includes(sess.state) ? 'Executando' : 'Em repouso'
+  const nome = S.ex.name.toUpperCase(), fase = est.exec ? 'Executando' : 'Preparando'
   ctx.font = `600 ${12 * u}px system-ui,sans-serif`; const w1 = ctx.measureText(nome).width
   ctx.font = `700 ${15 * u}px system-ui,sans-serif`; const w2 = ctx.measureText(fase).width
   const pw = Math.min(W - 16 * u, Math.max(w1, w2) + 28 * u)

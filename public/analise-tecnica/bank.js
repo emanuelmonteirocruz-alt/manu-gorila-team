@@ -150,7 +150,7 @@ export function alvoVec(e, F, s, sess, f) {
 const OPS = { '>': (a, b) => a > b, '<': (a, b) => a < b }
 
 // ---- corretor: um por vídeo. Erro por quadro; veredito ("Certo"/"Corrigido") só quando uma execução inteira termina.
-const HOLD = 0.2, MIN_ERRO = 1.2, VEREDITO = 2.2
+const HOLD = 0.2, MIN_ERRO = 0.5, VEREDITO = 2.2
 export class Corretor {
   constructor(ex) {
     this.ex = ex
@@ -226,7 +226,7 @@ export class Corretor {
     }
     if (this.ver && t > this.ver.until) this.ver = null
     const verdes = this.ver?.segs ? this.def.erros.filter((e) => this.ver.segs.includes(e.id)) : []
-    this.out = { ativos, verdes, ver: ativos.length ? null : this.ver }
+    this.out = { ativos, verdes, ver: ativos.length ? null : this.ver, exec: !!this.ep }
     return this.out
   }
 }
