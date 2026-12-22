@@ -118,16 +118,28 @@ function troncoFundo(F, s) {
   return lean == null || !w || !k ? null : w.y >= k.y ? Math.abs(lean) : 0
 }
 const quadrilAntes = (F, s, sess) => quadrilInfo(F, sess)?.ex ?? null
+/** Compensação de câmera em diagonal: medidas na horizontal encolhem por cos(θ). θ vem da largura dos ombros (0 = de lado). Limitado a ~50°. */
+function fatorDiagonal(F) {
+  const r = razaoOmbro(F)
+  if (r == null) return 1
+  const th = Math.asin(Math.min(0.77, r / 0.9)) // ~50° no máximo
+  return 1 / Math.cos(th)
+}
 export const METRICAS = {
   quadrilAntes,
   troncoFundo: (F, s) => troncoFundo(F, lado(F, s)),
-  troncoTras: (F, s) => { const v = trunkLean(F, s, true); return v == null ? null : -v },
+  troncoTras: (F, s) => {
+    const v = trunkLean(F, s, true)
+    if (v == null) return null
+    const k = fatorDiagonal(F) // diagonal: a inclinação aparece menor do que é
+    return -((Math.atan(Math.tan((v * Math.PI) / 180) * k) * 180) / Math.PI)
+  },
   joelho: (F, s) => jointAngle(F, ['hip', 'knee', 'ankle'], s),
   joelhoAlemPe: (F, s) => {
     const k = pt(F, 'knee', s), a = pt(F, 'ankle', s), f = pt(F, 'foot', s), n = pt(F, 'nose', 0), h = pt(F, 'hip', s)
     if (!k || !a || !f || !n || !h) return null
     const fr = Math.sign(n.x - h.x) || 1, sh = dist(k, a)
-    return sh > 0 ? ((k.x - f.x) * fr) / sh : null
+    return sh > 0 ? (((k.x - f.x) * fr) / sh) * fatorDiagonal(F) : null
   },
 }
 /** Alvo verde calculado do quadro real: deslocamento (px) que leva a articulação errada à posição certa.
