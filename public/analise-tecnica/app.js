@@ -1,4 +1,5 @@
 import * as E from './engine.js'
+import { classify } from './classify.js'
 
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0'
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task'
@@ -67,10 +68,13 @@ const S = {
 function fillExercises() {
   const groups = [...new Set(E.EXERCISES.map((e) => e.group))]
   $('ex').innerHTML = groups.map((g) => `<optgroup label="${esc(g)}">${E.EXERCISES.filter((e) => e.group === g).map((e) => `<option value="${e.id}">${esc(e.name)}</option>`).join('')}</optgroup>`).join('')
-  $('ex').onchange = () => { S.ex = E.getExercise($('ex').value); showTip() }
+  $('ex').insertAdjacentHTML('afterbegin', '<option value="auto">Reconhecer automaticamente (vídeo enviado)</option>')
+  $('ex').value = 'auto'; S.autoEx = true
+  $('ex').onchange = () => { S.autoEx = $('ex').value === 'auto'; if (!S.autoEx) S.ex = E.getExercise($('ex').value); showTip() }
   showTip()
 }
 function showTip() {
+  if (S.autoEx) { $('exTip').innerHTML = 'Envie o vídeo (corpo inteiro, 1 aluno em destaque). Na câmera ao vivo, escolha o exercício na lista.'; return }
   const t = S.ex.tip
   $('exTip').innerHTML = `<b>${S.ex.view === 'lateral' ? 'Vista lateral' : 'Vista frontal'}</b> · ${esc(t.angle)} · distância ${esc(t.dist)} · ${esc(t.height)}.${S.ex.note ? `<br><small>${esc(S.ex.note)}</small>` : ''}`
 }
@@ -121,6 +125,7 @@ async function startCamera() {
 function stopStream() { S.stream?.getTracks().forEach((t) => t.stop()); S.stream = null }
 
 async function openCamera() {
+  if (S.autoEx) { toast('Na câmera ao vivo, escolha o exercício na lista.'); return }
   $('camHelp').hidden = true
   if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) return camHelp()
   try {
@@ -150,6 +155,31 @@ function detectAt(v, W, H, t) {
   let res = null
   try { res = lmk.detectForVideo(v, ts) } catch {}
   return { t, lm: res?.landmarks?.[0] ?? null, wl: res?.worldLandmarks?.[0] ?? null, W, H }
+}
+
+/** Lê até 80 quadros do vídeo, adivinha o exercício e, na dúvida, pergunta. false = cancelado. */
+async function recognize(v) {
+  const frames = [], end = Math.min(v.duration, 40), step = Math.max(0.1, end / 80)
+  for (let t = 0; t <= end; t += step) {
+    if (S.abort) return false
+    await seek(v, t)
+    frames.push(detectAt(v, v.videoWidth, v.videoHeight, v.currentTime))
+    uploadStage('Reconhecendo o exercício…', t / end)
+  }
+  const r = classify(frames)
+  let id = r.sure ? r.list[0].id : null
+  if (!id) {
+    const top = r.list.slice(0, 3)
+    id = await new Promise((res) => openSheet(`<p>Não tenho certeza do exercício. Qual é?</p><div class="actions">${top.map((x) => `<button data-ex="${x.id}" class="primary">${esc(E.getExercise(x.id).name)}</button>`).join('')}<button data-ex="">Outro (escolher na lista)</button></div>`, (el) => {
+      el.querySelectorAll('[data-ex]').forEach((b) => (b.onclick = () => { closeSheet(); res(b.dataset.ex) }))
+      const m = $('modal'), fora = (e) => { if (e.target === m) res(''); if (m.hidden || e.target === m) m.removeEventListener('click', fora) }
+      m.addEventListener('click', fora)
+    }))
+  }
+  if (!id) { S.auto = false; S.mode = 'idle'; show('setup'); return false }
+  S.ex = E.getExercise(id)
+  toast(`Exercício: ${S.ex.name}`)
+  return true
 }
 
 const bench = { ms: 0, n: 0, tried: false, gpuAvg: 0 }
@@ -192,7 +222,7 @@ async function openFile(f) {
   S.source = 'file'; S.auto = true; S.abort = false; S.mode = 'scan'
   S.sess = null; S.recBlob = null; S.rec = null; S.recNote = 'Vídeo enviado: use "Gerar vídeo anotado" para criar o vídeo com a análise.'
   S.tsBase = S.lastTs + 1000
-  $('fTitle').textContent = `${S.ex.name} — analisando o vídeo`
+  $('fTitle').textContent = `${S.autoEx ? 'Vídeo' : S.ex.name} — analisando o vídeo`
   $('fTips').innerHTML = '<li>Não feche nem troque de aba até terminar.</li>'
   $('start').hidden = true; $('flip').hidden = true; $('stop').hidden = true; $('snap').hidden = true
   $('framing').hidden = false
@@ -208,6 +238,11 @@ async function openFile(f) {
     if (!Number.isFinite(v.duration) || v.duration <= 0) throw new Error('duracao')
     uploadStage('Carregando o modelo de pose…', 0)
     await loadModel()
+    if (S.autoEx) {
+      if (!(await recognize(v))) return
+      $('fTitle').textContent = `${S.ex.name} — analisando o vídeo`
+      S.tsBase = S.lastTs + 1000
+    }
     await analyzeUpload(v)
   } catch (e) {
     if (S.abort) return
@@ -455,7 +490,7 @@ function beginRun() {
   S.mode = 'running'
   S.lastVT = -1
   S.keyCv = null
-  S.flash = null; S.plumbBuf = []
+  S.flash = null; S.live = null; S.plumbBuf = []
   $('stop').hidden = false
   $('snap').hidden = false
   startRecording()
@@ -484,7 +519,7 @@ function onRep() {
   const out = (r.metrics || []).filter((m) => !m.inside).sort((x, y) => Math.abs(y.d) - Math.abs(x.d))
   const lf = (r.lineFails || [])[0]
   const kind = lf ? 'line' : out.length ? 'vary' : 'in'
-  const text = lf ? `Rep ${r.n} · ${lf.short || lf.cue || lf.label}`
+  const text = lf ? curto(lf, S.ex)
     : kind === 'vary' ? `Rep ${r.n} · ATENÇÃO: ${E.varyText(out[0])}`
       : `Rep ${r.n} · CERTA`
   S.flash = { n: r.n, kind, text }
@@ -578,6 +613,25 @@ function tag(ctx, txt, x, y, u, color = '#fff', bg = 'rgba(0,0,0,.65)', size = 1
 function roundRect(ctx, x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath() }
 function hudText(ctx, W, H, txt) { tag(ctx, txt, 16 * U(W, H), 40 * U(W, H), U(W, H)) }
 
+const TRONCO = [['shoulder', 'hip']]
+const OSSOS = {
+  sway: TRONCO, hinge: TRONCO, shift: TRONCO, arch: TRONCO, trunk: TRONCO,
+  hipfirst: [['shoulder', 'hip'], ['hip', 'knee']], hipline: [['shoulder', 'hip'], ['hip', 'knee']],
+  heel: [['ankle', 'heel'], ['heel', 'foot']], knees: [['hip', 'knee'], ['knee', 'ankle']], kneefix: [['hip', 'knee'], ['knee', 'ankle']],
+  kneeflex: [['hip', 'knee'], ['knee', 'ankle']], stance: [['knee', 'ankle']],
+  path: [['elbow', 'wrist']], close: [['elbow', 'wrist']], level: [['elbow', 'wrist']],
+  height: [['shoulder', 'elbow']], cap: [['shoulder', 'elbow']], flare: [['shoulder', 'elbow']],
+}
+/** Osso que fica vermelho quando a repetição fecha fora do padrão; amplitude e extensão usam a articulação do exercício. */
+/** Comando curto na tela: o aluno lê de uma vez. */
+const CURTO = {
+  hipfirst: 'Quadril baixo, cabeça acima do quadril', together: 'Quadril baixo, cabeça acima do quadril', hipline: 'Quadril na vertical do calcanhar', sway: 'Tronco mexendo', hinge: 'Incline o tronco',
+  trunk: 'Peito pra cima', shift: 'Tronco torto', arch: 'Não jogue pra trás', heel: 'Calcanhar no chão', knees: 'Joelhos pra fora',
+  kneefix: 'Trave o joelho', kneeflex: 'Dobre o joelho', stance: 'Abra a base', path: 'Barra reta', close: 'Barra colada', level: 'Barra torta',
+  depth: 'Amplitude curta', extend: 'Estique o braço', lockout: 'Estenda tudo', height: 'Suba mais', cap: 'Subiu demais', flare: 'Feche o cotovelo',
+}
+const curto = (c, ex) => (c.id === 'depth' && ['agachamento', 'hack', 'bulgaro'].includes(ex.id) ? 'Desça mais' : c.id === 'extend' && ex.joint[1] === 'knee' ? 'Estique a perna' : CURTO[c.id] ?? c.cue ?? c.label)
+const bonesOf = (id, ex) => OSSOS[id] ?? (ex.joint.includes('elbow') ? [['shoulder', 'elbow'], ['elbow', 'wrist']] : [['hip', 'knee'], ['knee', 'ankle']])
 function badBones(issues) {
   const s = new Set()
   for (const i of issues) for (const [a, b] of i.bones || []) s.add(`${a}-${b}`)
@@ -604,7 +658,11 @@ function draw(ctx, F) {
   const { W, H } = F
   const u = U(W, H)
   const sess = S.sess
-  const bad = badBones(sess?.liveIssues || [])
+  // vermelho na hora do erro e também depois da repetição reprovada, até a próxima ser avaliada
+  const fails = (sess?.reps.at(-1)?.lineFails || []).map((c) => ({ bones: bonesOf(c.id, S.ex) }))
+  const bad = badBones([...(sess?.liveIssues || []), ...fails])
+  const erro = sess?.liveIssues?.[0]
+  if (erro) S.live = { text: curto(erro, S.ex), until: performance.now() + 1500 }
   if (F.lm) skeleton(ctx, F, bad)
   if (!sess || S.mode === 'framing') return
   const last = sess.reps.at(-1)
@@ -658,18 +716,16 @@ function flashBanner(ctx, W, H, u) {
     ctx.fillStyle = 'rgba(8,12,14,.6)'; roundRect(ctx, W - wdt - 8 * u, 8 * u, wdt, 28 * u, 8 * u); ctx.fill()
     ctx.fillStyle = el > MAX_S - 10 ? '#ffd60a' : '#fff'; ctx.fillText(txt, W - wdt - 8 * u + 8 * u, 8 * u + 20 * u)
   }
-  const f = S.flash
+  // erro acontecendo agora tem prioridade sobre o resultado da repetição anterior
+  const agora = S.live && performance.now() < S.live.until ? { kind: 'line', text: S.live.text } : null
+  const f = agora ?? S.flash
   if (f) {
-    const h = 48 * u, x = 8 * u, w = W - 16 * u, y = H - h - 10 * u
+    const h = 64 * u, x = 8 * u, w = W - 16 * u, y = H - h - 10 * u
     ctx.fillStyle = f.kind === 'line' ? 'rgba(200,35,30,.96)' : f.kind === 'vary' ? 'rgba(200,120,0,.96)' : 'rgba(20,140,60,.96)'
     roundRect(ctx, x, y, w, h, 10 * u); ctx.fill()
-    ctx.fillStyle = '#fff'
-    let fs = 18
-    ctx.font = `800 ${fs * u}px system-ui,sans-serif`
-    while (fs > 12 && ctx.measureText(f.text).width > w - 20 * u) { fs -= 1; ctx.font = `800 ${fs * u}px system-ui,sans-serif` }
-    let t = f.text
-    while (t.length > 8 && ctx.measureText(t).width > w - 20 * u) t = `${t.slice(0, -2)}…`
-    ctx.fillText(t, x + 10 * u, y + 31 * u)
+    let px = 30
+    do { ctx.font = `800 ${px * u}px system-ui,sans-serif` } while (ctx.measureText(f.text).width > w - 20 * u && --px > 14)
+    ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.fillText(f.text, W / 2, y + h / 2 + px * u * 0.35); ctx.textAlign = 'left'
   }
 }
 const jointName = (p) => partName(p)
@@ -890,7 +946,7 @@ const sub = (arr, n) => (arr.length <= n ? arr : Array.from({ length: n }, (_, i
 function packRep(r, off) {
   const o = off ?? 0
   return {
-    t0: Math.max(0, r.t0 - o), t1: Math.max(0, r.t1 - o),
+    t0: Math.max(0, r.t0 - o), t1: Math.max(0, r.t1 - o), bad: !!r.lineFails?.length,
     path: sub(r.path || [], 24).map((p) => [Math.round(p.x), Math.round(p.y)]),
     target: r.target ? sub(r.target, 30).map((p) => [+(Math.max(0, p.t - o)).toFixed(2), Math.round(p.x), Math.round(p.y), Math.round(p.ay)]) : null,
   }
@@ -906,7 +962,7 @@ function drawGuides(ctx, k, ox, oy, rows, t, opts, u) {
   }
   if (opts.target && r.target?.length > 3) {
     ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round'
-    ctx.setLineDash([12 * u, 8 * u]); ctx.strokeStyle = '#ff6a5e'; ctx.lineWidth = 5 * u
+    ctx.setLineDash([12 * u, 8 * u]); ctx.strokeStyle = r.bad ? '#ff4a3d' : '#3df06a'; ctx.lineWidth = 5 * u
     ctx.beginPath(); let first = true
     for (const [pt, x, , ay] of r.target) { if (pt > t) break; const [a, b] = P(x, ay); first ? ctx.moveTo(a, b) : ctx.lineTo(a, b); first = false }
     ctx.stroke(); ctx.restore()
@@ -956,7 +1012,7 @@ async function renderExport(opts) {
   const rows = report.reps.map((r) => packRep(r, 0))
   const fresh = new E.Session(S.ex, { side: S.sideUsed, heightCm: num('height') })
   for (const F of S.calibFrames || []) fresh.calibrate(F)
-  S.abort = false; S.auto = true; S.source = 'file'; S.mode = 'running'; S.flash = null; S.plumbBuf = []; S.sess = fresh; S.showPath = false
+  S.abort = false; S.auto = true; S.source = 'file'; S.mode = 'running'; S.flash = null; S.live = null; S.plumbBuf = []; S.sess = fresh; S.showPath = false
   cv.width = W; cv.height = H
   show('stage'); $('framing').hidden = false
   for (const id of ['start', 'flip', 'stop', 'snap']) $(id).hidden = true
@@ -1004,7 +1060,7 @@ function reviewHtml(rows, overlay = true) {
   const hasTarget = rows.some((r) => r.guide?.target)
   return `<div class="review">
     <div class="vw"><video id="rvVid" controls playsinline preload="auto"></video><canvas id="rvOv"></canvas></div>
-    ${overlay ? `<div class="actions"><button id="rvPath" aria-pressed="false">Trajetória: off</button>${hasTarget ? '<button id="rvTgt" aria-pressed="false">Correção: off</button>' : ''}</div>` : ''}
+    ${overlay ? `<div class="actions"><button id="rvPath" aria-pressed="false">Trajetória: off</button>${hasTarget ? '<button id="rvTgt" aria-pressed="false">Quadril: off</button>' : ''}</div>` : ''}
     ${fl ? `<p class="note"><b>${esc(fl)}</b></p>` : ''}
     <div class="chips" id="rvChips">${rows.map((r) => `<button class="chip ${r.lineFails?.length ? 'line' : r.score == null ? '' : r.score >= 80 ? 'good' : 'bad'}" data-rep="${r.n}">Rep ${r.n}${r.lineFails?.length ? ' ✗' : r.varied?.length ? ' ↔' : ''}${r.total ? ` <b>${r.within}/${r.total}</b>` : ''}</button>`).join('')}</div>
     <div id="rvWhy" class="note">Toque numa repetição para ver só aquele trecho e o que errou.</div>
@@ -1026,7 +1082,7 @@ function bindReview(root, rows, blob, vw = 0, vh = 0) {
   const loopPaint = () => { paint(); if (!v.paused && !v.ended) requestAnimationFrame(loopPaint) }
   for (const ev of ['play', 'seeked', 'timeupdate', 'pause', 'loadeddata']) v.addEventListener(ev, () => { if (ev === 'play') loopPaint(); else paint() })
   const tog = (id, key, label) => { const b = root.querySelector(id); if (b) b.onclick = () => { opts[key] = !opts[key]; b.textContent = `${label}: ${opts[key] ? 'on' : 'off'}`; b.setAttribute('aria-pressed', String(opts[key])); paint() } }
-  tog('#rvPath', 'path', 'Trajetória'); tog('#rvTgt', 'target', 'Correção')
+  tog('#rvPath', 'path', 'Trajetória'); tog('#rvTgt', 'target', 'Quadril')
   const url = URL.createObjectURL(blob)
   v.src = url
   // vídeos gravados pelo navegador (WebM) chegam sem duração: força o cálculo para o seek funcionar
@@ -1088,7 +1144,7 @@ function renderReport(cmpDays = null) {
   $('report').innerHTML = `
   <h1>${esc(ex.name)}</h1><p class="note">${headline}</p>
   ${S.source === 'file' && !S.recBlob && reps.length ? `<h2>Vídeo para o aluno</h2><p class="note">Gera o vídeo anotado (esqueleto, aviso de repetição fora do padrão) em tempo normal, ${esc(n1(S.ex ? (document.getElementById('vid').duration || 0) : 0, 0))} s. Escolha o que entra no vídeo:</p>
-  <div class="chips"><label class="chip"><input type="checkbox" id="exPath"> Trajetória</label>${reps.some((r) => r.target) ? '<label class="chip"><input type="checkbox" id="exTgt" checked> Quadril (tracejado vermelho)</label>' : ''}</div>
+  <div class="chips"><label class="chip"><input type="checkbox" id="exPath"> Trajetória</label>${reps.some((r) => r.target) ? '<label class="chip"><input type="checkbox" id="exTgt" checked> Quadril (verde certo, vermelho errado)</label>' : ''}</div>
   <div class="actions"><button id="exGen" class="primary">Gerar vídeo anotado</button></div>` : ''}
   ${S.recBlob && reps.length ? `<h2>Vídeo da série</h2>${reviewHtml(sum.repRows, !sum.baked)}<div class="actions"><button id="rvSh" class="primary">Compartilhar vídeo</button><button id="rvDl">Baixar vídeo</button></div>${S.vidSaved ? '<p class="note">Vídeo salvo neste aparelho: fica no histórico em "Rever vídeo".</p>' : '<p class="note">Não foi possível guardar o vídeo no aparelho (sem espaço ou armazenamento bloqueado): baixe agora.</p>'}` : ''}
   ${!reps.length ? '<div class="warn"><b>Nenhuma repetição completa contada.</b>Confira o enquadramento (corpo inteiro, ângulo indicado) e se o movimento passou dos limiares do exercício.</div>' : ''}
