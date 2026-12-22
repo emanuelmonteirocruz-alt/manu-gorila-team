@@ -1,5 +1,5 @@
 import * as E from './engine.js'
-import { classify } from './classify.js'
+import { Corretor } from './bank.js'
 
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0'
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task'
@@ -68,13 +68,13 @@ const S = {
 function fillExercises() {
   const groups = [...new Set(E.EXERCISES.map((e) => e.group))]
   $('ex').innerHTML = groups.map((g) => `<optgroup label="${esc(g)}">${E.EXERCISES.filter((e) => e.group === g).map((e) => `<option value="${e.id}">${esc(e.name)}</option>`).join('')}</optgroup>`).join('')
-  $('ex').insertAdjacentHTML('afterbegin', '<option value="auto">Reconhecer automaticamente (vídeo enviado)</option>')
+  $('ex').insertAdjacentHTML('afterbegin', '<option value="auto">Escolha o exercício</option>')
   $('ex').value = 'auto'; S.autoEx = true
   $('ex').onchange = () => { S.autoEx = $('ex').value === 'auto'; if (!S.autoEx) S.ex = E.getExercise($('ex').value); showTip() }
   showTip()
 }
 function showTip() {
-  if (S.autoEx) { $('exTip').innerHTML = 'Envie o vídeo (corpo inteiro, 1 aluno em destaque). Na câmera ao vivo, escolha o exercício na lista.'; return }
+  if (S.autoEx) { $('exTip').innerHTML = 'Escolha o exercício na lista e envie o vídeo (corpo inteiro, 1 aluno em destaque).'; return }
   const t = S.ex.tip
   $('exTip').innerHTML = `<b>${S.ex.view === 'lateral' ? 'Vista lateral' : 'Vista frontal'}</b> · ${esc(t.angle)} · distância ${esc(t.dist)} · ${esc(t.height)}.${S.ex.note ? `<br><small>${esc(S.ex.note)}</small>` : ''}`
 }
@@ -125,7 +125,7 @@ async function startCamera() {
 function stopStream() { S.stream?.getTracks().forEach((t) => t.stop()); S.stream = null }
 
 async function openCamera() {
-  if (S.autoEx) { toast('Na câmera ao vivo, escolha o exercício na lista.'); return }
+  if (S.autoEx) { toast('Escolha o exercício na lista.'); return }
   $('camHelp').hidden = true
   if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) return camHelp()
   try {
@@ -157,31 +157,6 @@ function detectAt(v, W, H, t) {
   return { t, lm: res?.landmarks?.[0] ?? null, wl: res?.worldLandmarks?.[0] ?? null, W, H }
 }
 
-/** Lê até 80 quadros do vídeo, adivinha o exercício e, na dúvida, pergunta. false = cancelado. */
-async function recognize(v) {
-  const frames = [], end = Math.min(v.duration, 40), step = Math.max(0.1, end / 80)
-  for (let t = 0; t <= end; t += step) {
-    if (S.abort) return false
-    await seek(v, t)
-    frames.push(detectAt(v, v.videoWidth, v.videoHeight, v.currentTime))
-    uploadStage('Reconhecendo o exercício…', t / end)
-  }
-  const r = classify(frames)
-  let id = r.sure ? r.list[0].id : null
-  if (!id) {
-    const top = r.list.slice(0, 3)
-    id = await new Promise((res) => openSheet(`<p>Não tenho certeza do exercício. Qual é?</p><div class="actions">${top.map((x) => `<button data-ex="${x.id}" class="primary">${esc(E.getExercise(x.id).name)}</button>`).join('')}<button data-ex="">Outro (escolher na lista)</button></div>`, (el) => {
-      el.querySelectorAll('[data-ex]').forEach((b) => (b.onclick = () => { closeSheet(); res(b.dataset.ex) }))
-      const m = $('modal'), fora = (e) => { if (e.target === m) res(''); if (m.hidden || e.target === m) m.removeEventListener('click', fora) }
-      m.addEventListener('click', fora)
-    }))
-  }
-  if (!id) { S.auto = false; S.mode = 'idle'; show('setup'); return false }
-  S.ex = E.getExercise(id)
-  toast(`Exercício: ${S.ex.name}`)
-  return true
-}
-
 const bench = { ms: 0, n: 0, tried: false, gpuAvg: 0 }
 /** Mede o tempo por quadro; se o GPU estiver lento (comum em aparelhos sem GPU útil), testa o CPU e fica com o mais rápido. Mesmo modelo, mesma qualidade. */
 async function tuneDelegate() {
@@ -211,6 +186,7 @@ function uploadStage(msg, pct) {
 
 async function openFile(f) {
   if (!f) return
+  if (S.autoEx) { toast('Escolha o exercício na lista.'); return }
   stopStream(); stopRecording()
   cancelAnimationFrame(S.raf)
   const v = $('vid')
@@ -222,7 +198,7 @@ async function openFile(f) {
   S.source = 'file'; S.auto = true; S.abort = false; S.mode = 'scan'
   S.sess = null; S.recBlob = null; S.rec = null; S.recNote = 'Vídeo enviado: use "Gerar vídeo anotado" para criar o vídeo com a análise.'
   S.tsBase = S.lastTs + 1000
-  $('fTitle').textContent = `${S.autoEx ? 'Vídeo' : S.ex.name} — analisando o vídeo`
+  $('fTitle').textContent = `${S.ex.name} — analisando o vídeo`
   $('fTips').innerHTML = '<li>Não feche nem troque de aba até terminar.</li>'
   $('start').hidden = true; $('flip').hidden = true; $('stop').hidden = true; $('snap').hidden = true
   $('framing').hidden = false
@@ -238,11 +214,6 @@ async function openFile(f) {
     if (!Number.isFinite(v.duration) || v.duration <= 0) throw new Error('duracao')
     uploadStage('Carregando o modelo de pose…', 0)
     await loadModel()
-    if (S.autoEx) {
-      if (!(await recognize(v))) return
-      $('fTitle').textContent = `${S.ex.name} — analisando o vídeo`
-      S.tsBase = S.lastTs + 1000
-    }
     await analyzeUpload(v)
   } catch (e) {
     if (S.abort) return
@@ -283,7 +254,7 @@ async function analyzeUpload(v) {
     throw new Error(`Não achei o corpo inteiro nos primeiros 20 s (${worst || 'sem detalhes'}). Grave de novo seguindo a dica: ${ex.tip.angle}, a ${ex.tip.dist}, ${ex.tip.height}.`)
   }
   // 2) análise completa
-  S.sess = new E.Session(ex, { side, heightCm: num('height') })
+  S.sess = new E.Session(ex, { side, heightCm: num('height') }); S.cor = new Corretor(ex)
   for (const F of oks) S.sess.calibrate(F)
   S.tsBase = S.lastTs + 1000
   S.mode = 'running'; S.keyCv = null
@@ -303,7 +274,7 @@ async function analyzeUpload(v) {
         const F = detectAt(v, W, H, meta.mediaTime)
         const tDet = performance.now() - t0
         S.frames.push(F)
-        const ev = S.sess.push(F)
+        const ev = S.sess.push(F); S.cor?.push(F, S.sess)
         if (ev.includes('extreme')) captureKey(v, F)
         if (n++ % 3 === 0) { try { ctx.drawImage(v, 0, 0, W, H); if (F.lm) skeleton(ctx, F, new Set()) } catch {} }
         avg = 0.7 * avg + 0.3 * (performance.now() - t0)
@@ -311,7 +282,7 @@ async function analyzeUpload(v) {
           bench.ms += tDet; bench.n++
           if (bench.n >= 10) { v.pause(); tuneDelegate().then((sw) => { if (sw) { bench.ms = 0; bench.n = 0 } avg = 100; v.play().catch(done); v.requestVideoFrameCallback(onFrame) }); return }
         }
-        try { v.playbackRate = Math.max(0.25, Math.min(1, 110 / avg)) } catch {}
+        try { v.playbackRate = 1 } catch {}
         uploadStage(`Analisando… ${S.sess.count} rep(s) até agora`, 0.1 + 0.9 * Math.min(1, meta.mediaTime / dur))
         if (meta.mediaTime >= dur - 0.05) return done()
         v.requestVideoFrameCallback(onFrame)
@@ -329,8 +300,8 @@ async function analyzeUpload(v) {
     await seek(v, Math.min(t, dur))
     const F = detectAt(v, W, H, v.currentTime)
     S.frames.push(F)
-    const ev = S.sess.push(F)
-    if (ev.includes('extreme')) captureKey(v, F)
+    const ev = S.sess.push(F); S.cor?.push(F, S.sess)
+ captureKey(v, F)
     if (i % 5 === 0) { ctx.drawImage(v, 0, 0, W, H); if (F.lm) skeleton(ctx, F, new Set()) }
     uploadStage(`Analisando… ${S.sess.count} rep(s) até agora`, 0.1 + 0.9 * Math.min(1, t / dur))
     if (i % 4 === 0) await idle()
@@ -485,7 +456,7 @@ function start() {
 
 function beginRun() {
   const side = S.sideSc[1] > S.sideSc[0] ? 1 : 0
-  S.sess = new E.Session(S.ex, { side, heightCm: num('height') })
+  S.sess = new E.Session(S.ex, { side, heightCm: num('height') }); S.cor = new Corretor(S.ex)
   for (const F of S.calib) S.sess.calibrate(F)
   S.mode = 'running'
   S.lastVT = -1
@@ -541,7 +512,7 @@ const sessSide = () => S.sess?.side ?? (S.sideSc[1] > S.sideSc[0] ? 1 : 0)
 const facingOf = (F, s) => { const n = F.lm?.[0], h = F.lm?.[E.IDX.hip[s]]; return n && h ? Math.sign((n.x - h.x) * F.W) || 1 : 1 }
 
 /** Esqueleto limpo: só o lado da câmera (ou os dois, de frente), linha fina e quatro pontos numerados (quadril, joelho, tronco, cabeça). */
-function skeleton(ctx, F, bad, k = 1) {
+function skeleton(ctx, F, bad, k = 1, good = new Set()) {
   if (!F.lm) return
   const u = U(F.W, F.H) * k
   const ex = S.ex
@@ -559,31 +530,18 @@ function skeleton(ctx, F, bad, k = 1) {
   for (const s of sides) for (const [a, b] of segs) {
     const A = P(a, s), B = P(b, s)
     if (!A || !B) continue
-    const isBad = bad.has(`${a}-${b}`) || bad.has(`${b}-${a}`)
-    ctx.strokeStyle = isBad ? BAD : LIME; ctx.lineWidth = (isBad ? 5 : 3) * u
+    const isBad = bad.has(`${a}-${b}`) || bad.has(`${b}-${a}`), isGood = !isBad && (good.has(`${a}-${b}`) || good.has(`${b}-${a}`))
+    ctx.strokeStyle = isBad ? BAD : isGood ? OK : 'rgba(255,255,255,.78)'; ctx.lineWidth = (isBad || isGood ? 7 : 3) * u
     ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke()
     dots.push(A, B)
   }
   if (both) for (const part of ['shoulder', 'hip']) {
     const A = P(part, 0), B = P(part, 1)
-    if (A && B) { ctx.strokeStyle = LIME; ctx.lineWidth = 3 * u; ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke() }
+    if (A && B) { ctx.strokeStyle = 'rgba(255,255,255,.78)'; ctx.lineWidth = 3 * u; ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke() }
   }
   for (const p of dots) {
-    ctx.fillStyle = '#fff'; ctx.strokeStyle = 'rgba(0,0,0,.5)'; ctx.lineWidth = 1.5 * u
-    ctx.beginPath(); ctx.arc(p.x, p.y, 4 * u, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
-  }
-  if (!both) {
-    const f = facingOf(F, sd)
-    ;[['hip', 1], ['knee', 2], ['shoulder', 3], ['ear', 4]].forEach(([part, n]) => {
-      const p = P(part, sd)
-      if (!p) return
-      const bx = p.x - f * 34 * u, by = p.y
-      ctx.strokeStyle = LIME; ctx.lineWidth = 2 * u
-      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(bx, by); ctx.stroke()
-      ctx.fillStyle = LIME; ctx.beginPath(); ctx.arc(bx, by, 11 * u, 0, Math.PI * 2); ctx.fill()
-      ctx.fillStyle = '#111'; ctx.font = `800 ${13 * u}px system-ui,sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
-      ctx.fillText(String(n), bx, by + 0.5 * u); ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'
-    })
+    ctx.fillStyle = 'rgba(255,255,255,.9)'; ctx.strokeStyle = 'rgba(0,0,0,.35)'; ctx.lineWidth = 1.2 * u
+    ctx.beginPath(); ctx.arc(p.x, p.y, 3 * u, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
   }
 }
 
@@ -654,60 +612,74 @@ function plumbOffset(F, sd, px, mpp) {
   return kp ? { kp, cm: (kp.x - px) * facingOf(F, s) * mpp * 100 } : null
 }
 
+const DIRS = { baixo: [0, 1], cima: [0, -1] }
+/** Ponto do corpo (px) do lado mais visível; de frente, os dois lados. */
+function ptsOf(F, part, sides) { return sides.map((s) => ({ s, p: E.pt(F, part, s) })).filter((x) => x.p) }
+function seta(ctx, A, B, u) {
+  const dx = B.x - A.x, dy = B.y - A.y, L = Math.hypot(dx, dy) || 1, ux = dx / L, uy = dy / L, h = 15 * u
+  ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round'
+  for (const [col, w] of [['rgba(0,0,0,.45)', 9 * u], [OK, 5.5 * u]]) {
+    ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = w
+    ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x - ux * h * 0.6, B.y - uy * h * 0.6); ctx.stroke()
+    ctx.beginPath(); ctx.moveTo(B.x, B.y); ctx.lineTo(B.x - ux * h - uy * h * 0.6, B.y - uy * h + ux * h * 0.6); ctx.lineTo(B.x - ux * h + uy * h * 0.6, B.y - uy * h - ux * h * 0.6); ctx.closePath(); ctx.fill()
+  }
+  ctx.restore()
+}
+function selo(ctx, p, ok, u) {
+  const r = 11 * u
+  ctx.save(); ctx.fillStyle = ok ? OK : BAD; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.2 * u
+  ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 3 * u; ctx.lineCap = 'round'; ctx.beginPath()
+  if (ok) { ctx.moveTo(p.x - r * 0.45, p.y); ctx.lineTo(p.x - r * 0.1, p.y + r * 0.35); ctx.lineTo(p.x + r * 0.5, p.y - r * 0.35) }
+  else { ctx.moveTo(p.x - r * 0.4, p.y - r * 0.4); ctx.lineTo(p.x + r * 0.4, p.y + r * 0.4); ctx.moveTo(p.x + r * 0.4, p.y - r * 0.4); ctx.lineTo(p.x - r * 0.4, p.y + r * 0.4) }
+  ctx.stroke(); ctx.restore()
+}
+/** Seta verde curta (alvo) e ×/✓ sobre o segmento: a cor nunca é o único sinal. */
+function marcas(ctx, F, est, u, sd) {
+  const sides = sd === 'both' || (S.ex.view === 'frontal' && !E.isLateral(F)) ? [0, 1] : [nearSide(F, sd)]
+  const hips = E.mid(F, 'hip', 'both'), sh = E.mid(F, 'shoulder', 'both')
+  const body = (hips && sh) ? Math.hypot(hips.x - sh.x, hips.y - sh.y) : 0
+  const L = Math.max(34 * u, Math.min(body * 0.45, 90 * u))
+  const mid = (seg, s) => { const A = E.pt(F, seg[0], s), B = E.pt(F, seg[1], s); return A && B ? { x: (A.x + B.x) / 2, y: (A.y + B.y) / 2 } : null }
+  for (const e of est.ativos) {
+    for (const s of sides) {
+      const m = mid(e.seg[0], s); if (m) selo(ctx, m, false, u)
+      const q = e.alvo && E.pt(F, e.alvo.p, s)
+      if (!q) continue
+      const f = facingOf(F, s), cx = hips?.x ?? q.x
+      let vx = 0, vy = 0
+      for (const d of e.alvo.d.split('-')) {
+        const v = d === 'frente' ? [f, 0] : d === 'tras' ? [-f, 0] : d === 'fora' ? [Math.sign(q.x - cx) || 1, 0] : d === 'dentro' ? [-(Math.sign(q.x - cx) || 1), 0] : DIRS[d]
+        vx += v[0]; vy += v[1]
+      }
+      const n = Math.hypot(vx, vy) || 1
+      seta(ctx, q, { x: q.x + (vx / n) * L, y: q.y + (vy / n) * L }, u)
+    }
+  }
+  for (const e of est.verdes) for (const s of sides) { const m = mid(e.seg[0], s); if (m) selo(ctx, m, true, u) }
+}
+
 function draw(ctx, F) {
   const { W, H } = F
   const u = U(W, H)
   const sess = S.sess
-  // vermelho na hora do erro e também depois da repetição reprovada, até a próxima ser avaliada
-  const fails = (sess?.reps.at(-1)?.lineFails || []).map((c) => ({ bones: bonesOf(c.id, S.ex) }))
-  const bad = badBones([...(sess?.liveIssues || []), ...fails])
-  const erro = sess?.liveIssues?.[0]
-  if (erro) S.live = { text: curto(erro, S.ex), until: performance.now() + 1500 }
-  if (F.lm) skeleton(ctx, F, bad)
+  const est = sess && S.cor ? S.cor.push(F, sess) : { ativos: [], verdes: [] }
+  const seg = (l) => new Set(l.flatMap((e) => e.seg.map(([a, b]) => `${a}-${b}`)))
+  if (F.lm) skeleton(ctx, F, seg(est.ativos), 1, seg(est.verdes))
   if (!sess || S.mode === 'framing') return
-  const last = sess.reps.at(-1)
-  const sd = sess.side
-
-  // prumo do meio do pé (agachamento, terra, stiff, remada, sumô de lado)
-  if (F.lm && ((PLUMB.has(S.ex.id) && S.ex.view !== 'frontal') || (S.ex.id === 'sumo' && E.isLateral(F)))) {
-    const px = plumbOf(F, sd)
-    if (px != null) {
-      const ank = E.pt(F, 'ankle', nearSide(F, sd))
-      ctx.save(); ctx.setLineDash([2 * u, 7 * u]); ctx.lineCap = 'round'; ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.lineWidth = 2.5 * u
-      ctx.beginPath(); ctx.moveTo(px, H * 0.06); ctx.lineTo(px, (ank?.y ?? H * 0.9) + 14 * u); ctx.stroke(); ctx.restore()
-      tag(ctx, 'meio do pé', px + 6 * u, (ank?.y ?? H * 0.9) + 34 * u, u, '#fff', 'rgba(0,0,0,.55)', 11)
-      const po = plumbOffset(F, sd, px, sess.mpp)
-      if (po) tag(ctx, `${po.cm >= 0 ? '+' : ''}${Math.round(po.cm)} cm`, po.kp.x + 12 * u, po.kp.y - 12 * u, u, '#fff', Math.abs(po.cm) <= 5 ? 'rgba(15,110,122,.9)' : 'rgba(176,112,0,.92)', 13)
-    }
-  }
-
-  // trajetória (só quando pedida)
-  if (S.showPath) {
-    if (sess.cur) {
-      dotted(ctx, sess.lastPath, 'rgba(255,214,10,.35)', u)
-      dotted(ctx, sess.cur.path, YEL, u)
-    } else if (last) dotted(ctx, last.path, YEL, u)
-  }
-
-  // ângulo principal no vértice
-  const raw = F.lm ? E.signal(F, S.ex, sd) : null
-  if (raw != null) {
-    const vx = E.mid(F, S.ex.joint[1], sd)
-    if (vx) tag(ctx, S.ex.sigShow ? S.ex.sigShow(raw)[1] : `${Math.round(raw)}°`, vx.x + 14 * u, vx.y - 10 * u, u, '#fff', 'rgba(15,110,122,.9)', 16)
-  } else if (S.mode === 'running') {
-    tag(ctx, 'Ponto principal não visível: quadro fora das métricas', 16 * u, H - 64 * u, u, '#fff', 'rgba(217,58,43,.9)')
-  }
-
-  // marcador mínimo: exercício, repetições e fase
-  const pw = Math.min(W * 0.4, 190 * u), ph = 58 * u
-  ctx.fillStyle = 'rgba(8,12,14,.6)'; roundRect(ctx, 8 * u, 8 * u, pw, ph, 12 * u); ctx.fill()
-  ctx.fillStyle = '#9fd8df'; ctx.font = `600 ${11 * u}px system-ui,sans-serif`; ctx.fillText(S.ex.name.toUpperCase(), 18 * u, 28 * u)
-  ctx.fillStyle = '#fff'; ctx.font = `800 ${28 * u}px system-ui,sans-serif`; ctx.fillText(`${sess.count}`, 18 * u, 58 * u)
-  ctx.font = `600 ${12 * u}px system-ui,sans-serif`; ctx.fillStyle = '#c9d2d6'; ctx.fillText('reps', (sess.count >= 10 ? 60 : 42) * u, 58 * u)
-  ctx.font = `700 ${14 * u}px system-ui,sans-serif`; ctx.fillStyle = YEL; ctx.fillText(sess.phaseName(F.lm ? F : null), 102 * u, 54 * u)
-  flashBanner(ctx, W, H, u)
+  if (F.lm) marcas(ctx, F, est, u, sess.side)
+  // topo: só exercício e fase
+  const nome = S.ex.name.toUpperCase(), fase = sess.phaseName(F.lm ? F : null)
+  ctx.font = `600 ${12 * u}px system-ui,sans-serif`; const w1 = ctx.measureText(nome).width
+  ctx.font = `700 ${15 * u}px system-ui,sans-serif`; const w2 = ctx.measureText(fase).width
+  const pw = Math.min(W - 16 * u, Math.max(w1, w2) + 28 * u)
+  ctx.fillStyle = 'rgba(8,12,14,.6)'; roundRect(ctx, 8 * u, 8 * u, pw, 50 * u, 12 * u); ctx.fill()
+  ctx.fillStyle = '#9fd8df'; ctx.font = `600 ${12 * u}px system-ui,sans-serif`; ctx.fillText(nome, 20 * u, 28 * u)
+  ctx.fillStyle = YEL; ctx.font = `700 ${15 * u}px system-ui,sans-serif`; ctx.fillText(fase, 20 * u, 49 * u)
+  flashBanner(ctx, W, H, u, est, sess)
 }
-function flashBanner(ctx, W, H, u) {
+/** Correção curta embaixo, uma linha só, sem cortar. */
+function flashBanner(ctx, W, H, u, est, sess) {
   if (S.source === 'camera' && S.mode === 'running') {
     const el = Math.min(MAX_S, (performance.now() - S.runT0) / 1000)
     const txt = `${Math.floor(el / 60)}:${String(Math.floor(el % 60)).padStart(2, '0')} / 1:00`
@@ -716,17 +688,16 @@ function flashBanner(ctx, W, H, u) {
     ctx.fillStyle = 'rgba(8,12,14,.6)'; roundRect(ctx, W - wdt - 8 * u, 8 * u, wdt, 28 * u, 8 * u); ctx.fill()
     ctx.fillStyle = el > MAX_S - 10 ? '#ffd60a' : '#fff'; ctx.fillText(txt, W - wdt - 8 * u + 8 * u, 8 * u + 20 * u)
   }
-  // erro acontecendo agora tem prioridade sobre o resultado da repetição anterior
-  const agora = S.live && performance.now() < S.live.until ? { kind: 'line', text: S.live.text } : null
-  const f = agora ?? S.flash
-  if (f) {
-    const h = 64 * u, x = 8 * u, w = W - 16 * u, y = H - h - 10 * u
-    ctx.fillStyle = f.kind === 'line' ? 'rgba(200,35,30,.96)' : f.kind === 'vary' ? 'rgba(200,120,0,.96)' : 'rgba(20,140,60,.96)'
-    roundRect(ctx, x, y, w, h, 10 * u); ctx.fill()
-    let px = 30
-    do { ctx.font = `800 ${px * u}px system-ui,sans-serif` } while (ctx.measureText(f.text).width > w - 20 * u && --px > 14)
-    ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.fillText(f.text, W / 2, y + h / 2 + px * u * 0.35); ctx.textAlign = 'left'
-  }
+  const erro = est.ativos[0]
+  const f = erro ? { cor: 'rgba(200,35,30,.96)', text: `× ${erro.msg.replace(/\.$/, '')}` }
+    : est.verdes.length ? { cor: 'rgba(20,140,60,.96)', text: '✓ Corrigido' }
+      : sess.state !== 'wait' && S.mode === 'running' ? { cor: 'rgba(20,140,60,.9)', text: '✓ Certo' } : null
+  if (!f) return
+  const h = 56 * u, x = 8 * u, w = W - 16 * u, y = H - h - 10 * u
+  ctx.fillStyle = f.cor; roundRect(ctx, x, y, w, h, 10 * u); ctx.fill()
+  let px = 28
+  do { ctx.font = `800 ${px * u}px system-ui,sans-serif` } while (ctx.measureText(f.text).width > w - 24 * u && --px > 12)
+  ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.fillText(f.text, W / 2, y + h / 2 + px * u * 0.35); ctx.textAlign = 'left'
 }
 const jointName = (p) => partName(p)
 
@@ -1011,6 +982,7 @@ async function renderExport(opts) {
   const report = S.sess, sum = S.entry, W = v.videoWidth, H = v.videoHeight, dur = v.duration
   const rows = report.reps.map((r) => packRep(r, 0))
   const fresh = new E.Session(S.ex, { side: S.sideUsed, heightCm: num('height') })
+  S.cor = new Corretor(S.ex)
   for (const F of S.calibFrames || []) fresh.calibrate(F)
   S.abort = false; S.auto = true; S.source = 'file'; S.mode = 'running'; S.flash = null; S.live = null; S.plumbBuf = []; S.sess = fresh; S.showPath = false
   cv.width = W; cv.height = H
@@ -1034,7 +1006,6 @@ async function renderExport(opts) {
         while (fi < frames.length && frames[fi].t <= t) { lastF = frames[fi++]; if (fresh.push(lastF).includes('rep')) onRep() }
         ctx.drawImage(v, 0, 0, W, H)
         if (lastF) draw(ctx, lastF)
-        drawGuides(ctx, 1, 0, 0, rows, t, opts, U(W, H))
         if (performance.now() - (S.lpT || 0) > 250) { S.lpT = performance.now(); updatePanel(lastF) }
         uploadStage(`Gerando vídeo… ${Math.round((t / dur) * 100)}%`, t / dur)
         requestAnimationFrame(tick)
@@ -1060,7 +1031,6 @@ function reviewHtml(rows, overlay = true) {
   const hasTarget = rows.some((r) => r.guide?.target)
   return `<div class="review">
     <div class="vw"><video id="rvVid" controls playsinline preload="auto"></video><canvas id="rvOv"></canvas></div>
-    ${overlay ? `<div class="actions"><button id="rvPath" aria-pressed="false">Trajetória: off</button>${hasTarget ? '<button id="rvTgt" aria-pressed="false">Quadril: off</button>' : ''}</div>` : ''}
     ${fl ? `<p class="note"><b>${esc(fl)}</b></p>` : ''}
     <div class="chips" id="rvChips">${rows.map((r) => `<button class="chip ${r.lineFails?.length ? 'line' : r.score == null ? '' : r.score >= 80 ? 'good' : 'bad'}" data-rep="${r.n}">Rep ${r.n}${r.lineFails?.length ? ' ✗' : r.varied?.length ? ' ↔' : ''}${r.total ? ` <b>${r.within}/${r.total}</b>` : ''}</button>`).join('')}</div>
     <div id="rvWhy" class="note">Toque numa repetição para ver só aquele trecho e o que errou.</div>
@@ -1082,7 +1052,6 @@ function bindReview(root, rows, blob, vw = 0, vh = 0) {
   const loopPaint = () => { paint(); if (!v.paused && !v.ended) requestAnimationFrame(loopPaint) }
   for (const ev of ['play', 'seeked', 'timeupdate', 'pause', 'loadeddata']) v.addEventListener(ev, () => { if (ev === 'play') loopPaint(); else paint() })
   const tog = (id, key, label) => { const b = root.querySelector(id); if (b) b.onclick = () => { opts[key] = !opts[key]; b.textContent = `${label}: ${opts[key] ? 'on' : 'off'}`; b.setAttribute('aria-pressed', String(opts[key])); paint() } }
-  tog('#rvPath', 'path', 'Trajetória'); tog('#rvTgt', 'target', 'Quadril')
   const url = URL.createObjectURL(blob)
   v.src = url
   // vídeos gravados pelo navegador (WebM) chegam sem duração: força o cálculo para o seek funcionar
@@ -1143,8 +1112,7 @@ function renderReport(cmpDays = null) {
   const vAvg = sum.avgPeakVel != null ? `${n1(sum.avgPeakVel, 2)} m/s` : sum.calibrated ? '—' : 'sem calibração'
   $('report').innerHTML = `
   <h1>${esc(ex.name)}</h1><p class="note">${headline}</p>
-  ${S.source === 'file' && !S.recBlob && reps.length ? `<h2>Vídeo para o aluno</h2><p class="note">Gera o vídeo anotado (esqueleto, aviso de repetição fora do padrão) em tempo normal, ${esc(n1(S.ex ? (document.getElementById('vid').duration || 0) : 0, 0))} s. Escolha o que entra no vídeo:</p>
-  <div class="chips"><label class="chip"><input type="checkbox" id="exPath"> Trajetória</label>${reps.some((r) => r.target) ? '<label class="chip"><input type="checkbox" id="exTgt" checked> Quadril (verde certo, vermelho errado)</label>' : ''}</div>
+  ${S.source === 'file' && !S.recBlob && reps.length ? `<h2>Vídeo para o aluno</h2><p class="note">Gera o vídeo só com a correção (segmento vermelho, alvo verde e uma frase), em tempo normal, ${esc(n1(document.getElementById('vid').duration || 0, 0))} s.</p>
   <div class="actions"><button id="exGen" class="primary">Gerar vídeo anotado</button></div>` : ''}
   ${S.recBlob && reps.length ? `<h2>Vídeo da série</h2>${reviewHtml(sum.repRows, !sum.baked)}<div class="actions"><button id="rvSh" class="primary">Compartilhar vídeo</button><button id="rvDl">Baixar vídeo</button></div>${S.vidSaved ? '<p class="note">Vídeo salvo neste aparelho: fica no histórico em "Rever vídeo".</p>' : '<p class="note">Não foi possível guardar o vídeo no aparelho (sem espaço ou armazenamento bloqueado): baixe agora.</p>'}` : ''}
   ${!reps.length ? '<div class="warn"><b>Nenhuma repetição completa contada.</b>Confira o enquadramento (corpo inteiro, ângulo indicado) e se o movimento passou dos limiares do exercício.</div>' : ''}
@@ -1163,6 +1131,8 @@ function renderReport(cmpDays = null) {
     !reps.length ? '' : sum.calibrated ? 'Centímetros e velocidade estimados pela altura informada (aprox. ±10%).' : 'Sem altura informada: só ângulos e proporções, sem cm nem m/s.',
     S.saved ? 'Análise salva neste aparelho.' : reps.length ? 'Não foi possível salvar no aparelho (armazenamento bloqueado).' : '',
   ].filter(Boolean).join(' ')}</p>
+
+  ${(S.cor?.log?.length) ? `<h2>Onde começou a falha</h2><p class="note">${S.cor.log.map((l) => `<b>${esc(l.msg.replace(/\.$/, ''))}</b> a partir de ${Math.floor(l.t0 / 60)}:${String(Math.floor(l.t0 % 60)).padStart(2, '0')}`).join('<br>')}</p>` : ''}
 
   ${reps.length ? `<h2>Amplitude por repetição</h2><p class="note">${reps.map((r) => `${r.n}ª: <b class="${r.complete === false ? 'bad' : ''}">${r.complete === false ? 'incompleta' : 'completa'}</b>`).join(' · ')}</p>` : ''}
 
@@ -1229,7 +1199,7 @@ function renderReport(cmpDays = null) {
     $('rvSh').onclick = () => shareVideo(S.recBlob, vname(sum.id, S.recBlob))
     $('rvDl').onclick = () => download(S.recBlob, vname(sum.id, S.recBlob))
   }
-  if ($('exGen')) $('exGen').onclick = () => renderExport({ path: $('exPath').checked, target: !!$('exTgt')?.checked })
+  if ($('exGen')) $('exGen').onclick = () => renderExport({ path: false, target: false })
   $('rNew').onclick = () => { renderHistory(); show('setup') }
   if ($('cmp30')) $('cmp30').onclick = () => renderReport(30)
   if ($('cmpLast')) $('cmpLast').onclick = () => renderReport(null)
@@ -1280,3 +1250,5 @@ $('flip').onclick = async () => {
   try { await startCamera() } catch (e) { S.facing = S.facing === 'environment' ? 'user' : 'environment'; toast('Não foi possível trocar de câmera.'); try { await startCamera() } catch {} }
 }
 $('modal').onclick = (e) => { if (e.target === $('modal')) closeSheet() }
+
+if (location.hash === '#teste') window.__t = { S, draw, E, Corretor }

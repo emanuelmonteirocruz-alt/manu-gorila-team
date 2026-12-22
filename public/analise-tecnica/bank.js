@@ -1,0 +1,162 @@
+// Banco de exercícios orientado a dados + motor único de correção (por quadro, sem depender da contagem de repetições).
+// Para cadastrar um exercício novo: adicionar uma entrada em BANK (nome, aliases, equipamento, câmera, erros). Nada de código novo.
+// Erro = { id, usa | regra, seg, alvo, msg }
+//   usa:  id de uma checagem do exercício em engine.js que tem sinal ao vivo (regra de detecção já validada).
+//   regra: { m: métrica, op: '>' | '<', v: limite } sobre METRICAS (abaixo).
+//   seg:  segmentos do corpo que ficam vermelhos. alvo: { p: ponto, d: direção } da seta verde. msg: até 6 palavras.
+// Ponto oculto ou sem confiança = métrica nula = nunca vira erro.
+import { pt, mid, trunkLean, jointAngle, dist } from './engine.js'
+
+const TR = [['shoulder', 'hip']], PERNA = [['hip', 'knee'], ['knee', 'ankle']], BRACO = [['shoulder', 'elbow'], ['elbow', 'wrist']]
+const E_ = (id, o) => ({ id, ...o })
+
+export const BANK = {
+  agachamento: { nome: 'Agachamento', alias: ['agacho', 'squat', 'agachamento livre'], equip: 'Barra', cam: 'De lado',
+    erros: [E_('trunk', { usa: 'trunk', seg: TR, alvo: { p: 'shoulder', d: 'cima' }, msg: 'Peito para cima' })] },
+  hack: { nome: 'Agachamento no Hack / Smith', alias: ['hack', 'smith', 'agachamento smith'], equip: 'Máquina', cam: 'De lado',
+    erros: [E_('trunk', { usa: 'trunk', seg: TR, alvo: { p: 'shoulder', d: 'cima' }, msg: 'Peito para cima' })] },
+  bulgaro: { nome: 'Búlgaro / afundo', alias: ['búlgaro', 'bulgaro', 'afundo', 'passada'], equip: 'Halteres ou barra', cam: 'De lado',
+    erros: [
+      E_('trunk', { usa: 'trunk', seg: TR, alvo: { p: 'shoulder', d: 'cima' }, msg: 'Peito para cima' }),
+      E_('joelho', { regra: { m: 'joelhoAlemPe', op: '>', v: 0.18 }, seg: [['hip', 'knee'], ['knee', 'ankle']], alvo: { p: 'knee', d: 'baixo-tras' }, msg: 'Desce para baixo, não frente.' }),
+    ] },
+  terra: { nome: 'Levantamento terra', alias: ['terra', 'deadlift', 'terra convencional'], equip: 'Barra', cam: 'De lado',
+    erros: [
+      E_('together', { regra: { m: 'quadrilAntes', op: '>', v: 0.12 }, seg: [['hip', 'knee'], ['shoulder', 'hip']], alvo: { p: 'hip', d: 'baixo' }, msg: 'Quadril e peito sobem juntos.' }),
+      E_('close', { usa: 'close', seg: BRACO, alvo: { p: 'wrist', d: 'tras' }, msg: 'Barra colada na perna' }),
+      E_('arch', { regra: { m: 'troncoTras', op: '>', v: 15 }, seg: TR, alvo: { p: 'shoulder', d: 'frente' }, msg: 'Não jogue o tronco para trás' }),
+    ] },
+  sumo: { nome: 'Terra sumô', alias: ['sumô', 'sumo', 'terra sumo', 'deadlift sumo'], equip: 'Barra', cam: 'De lado ou de frente',
+    erros: [
+      E_('hipfirst', { regra: { m: 'quadrilAntes', op: '>', v: 0.12 }, seg: [['hip', 'knee'], ['shoulder', 'hip']], alvo: { p: 'hip', d: 'baixo' }, msg: 'Quadril e peito sobem juntos.' }),
+      E_('knees', { usa: 'knees', seg: PERNA, alvo: { p: 'knee', d: 'fora' }, msg: 'Joelhos para fora' }),
+      E_('shift', { usa: 'shift', seg: TR, alvo: { p: 'shoulder', d: 'cima' }, msg: 'Tronco reto, sem tombar' }),
+      E_('sym', { usa: 'sym', seg: PERNA, alvo: { p: 'knee', d: 'fora' }, msg: 'Suba os dois lados igual' }),
+    ] },
+  stiff: { nome: 'Stiff / romeno', alias: ['stiff', 'romeno', 'rdl'], equip: 'Barra ou halteres', cam: 'De lado',
+    erros: [
+      E_('kneefix', { regra: { m: 'joelho', op: '<', v: 125 }, seg: PERNA, alvo: { p: 'knee', d: 'tras' }, msg: 'Joelho quase esticado' }),
+      E_('arch', { regra: { m: 'troncoTras', op: '>', v: 15 }, seg: TR, alvo: { p: 'shoulder', d: 'frente' }, msg: 'Não jogue o tronco para trás' }),
+    ] },
+  supino: { nome: 'Supino', alias: ['supino reto', 'bench press'], equip: 'Barra e banco', cam: 'De lado', erros: [] },
+  inclinado: { nome: 'Supino inclinado', alias: ['inclinado', 'supino inclinado'], equip: 'Barra ou halteres e banco', cam: 'De lado', erros: [] },
+  supinohalter: { nome: 'Supino com halteres (de frente)', alias: ['supino halteres', 'supino com halter'], equip: 'Halteres e banco', cam: 'De frente',
+    erros: [E_('sym', { usa: 'sym', seg: BRACO, alvo: { p: 'wrist', d: 'cima' }, msg: 'Suba os dois braços igual' })] },
+  desenvolvimento: { nome: 'Desenvolvimento (ombros)', alias: ['desenvolvimento', 'militar', 'shoulder press'], equip: 'Halteres ou barra', cam: 'De lado',
+    erros: [E_('arch', { regra: { m: 'troncoTras', op: '>', v: 15 }, seg: TR, alvo: { p: 'shoulder', d: 'frente' }, msg: 'Não arqueie as costas' })] },
+  pushpress: { nome: 'Push press', alias: ['push press'], equip: 'Barra', cam: 'De lado',
+    erros: [E_('dipTrunk', { usa: 'dipTrunk', seg: TR, alvo: { p: 'shoulder', d: 'cima' }, msg: 'Tronco reto na descida' })] },
+  paralelas: { nome: 'Paralelas (peito e tríceps)', alias: ['paralelas', 'paralela', 'dips', 'mergulho'], equip: 'Barras paralelas', cam: 'De lado', erros: [] },
+  puxada: { nome: 'Puxada', alias: ['puxada', 'pulley', 'puxada alta', 'lat pulldown'], equip: 'Polia', cam: 'De costas ou de frente',
+    erros: [
+      E_('sym', { usa: 'sym', seg: BRACO, alvo: { p: 'wrist', d: 'baixo' }, msg: 'Puxe os dois lados igual' }),
+    ] },
+  barrafixa: { nome: 'Barra fixa', alias: ['barra fixa', 'pull up', 'pullup'], equip: 'Barra fixa', cam: 'De frente ou de costas',
+    erros: [
+      E_('sym', { usa: 'sym', seg: BRACO, alvo: { p: 'wrist', d: 'cima' }, msg: 'Suba os dois lados igual' }),
+      E_('sway', { usa: 'sway', seg: TR, alvo: { p: 'hip', d: 'baixo' }, msg: 'Sem balançar o corpo' }),
+    ] },
+  remada: { nome: 'Remada curvada', alias: ['remada curvada', 'remada com barra', 'bent over row'], equip: 'Barra', cam: 'De lado',
+    erros: [
+      E_('hinge', { usa: 'hinge', seg: TR, alvo: { p: 'shoulder', d: 'baixo' }, msg: 'Mantenha o tronco inclinado' }),
+      E_('sway', { usa: 'sway', seg: TR, alvo: { p: 'shoulder', d: 'baixo' }, msg: 'Tronco firme, sem impulso' }),
+    ] },
+  remadamaq: { nome: 'Remada sentada (máquina / baixa)', alias: ['remada sentada', 'remada baixa', 'remada máquina', 'seated row'], equip: 'Máquina ou polia baixa', cam: 'De lado',
+    erros: [E_('sway', { usa: 'sway', seg: TR, alvo: { p: 'shoulder', d: 'cima' }, msg: 'Costas retas, sem balançar' })] },
+  rosca: { nome: 'Rosca direta', alias: ['rosca', 'rosca direta', 'biceps curl'], equip: 'Barra ou halteres', cam: 'De lado',
+    erros: [
+      E_('arm', { usa: 'arm', seg: [['shoulder', 'elbow']], alvo: { p: 'elbow', d: 'tras' }, msg: 'Cotovelo parado, junto ao corpo' }),
+      E_('sway', { usa: 'sway', seg: TR, alvo: { p: 'shoulder', d: 'cima' }, msg: 'Tronco parado, sem impulso' }),
+    ] },
+  tricepspolia: { nome: 'Tríceps na polia', alias: ['tríceps polia', 'triceps polia', 'tríceps corda', 'pushdown'], equip: 'Polia', cam: 'De lado',
+    erros: [E_('sway', { usa: 'sway', seg: TR, alvo: { p: 'shoulder', d: 'cima' }, msg: 'Tronco parado, sem impulso' })] },
+  elevacao: { nome: 'Elevação lateral', alias: ['elevação lateral', 'lateral raise'], equip: 'Halteres', cam: 'De frente',
+    erros: [
+      E_('cap', { usa: 'cap', seg: [['shoulder', 'elbow']], alvo: { p: 'elbow', d: 'baixo' }, msg: 'Pare na altura do ombro' }),
+      E_('sym', { usa: 'sym', seg: BRACO, alvo: { p: 'wrist', d: 'cima' }, msg: 'Suba os dois braços igual' }),
+    ] },
+  frontal: { nome: 'Elevação frontal', alias: ['elevação frontal', 'front raise'], equip: 'Halteres', cam: 'De lado',
+    erros: [E_('sway', { usa: 'sway', seg: TR, alvo: { p: 'shoulder', d: 'cima' }, msg: 'Tronco parado, sem impulso' })] },
+  voador: { nome: 'Voador / crucifixo', alias: ['voador', 'crucifixo', 'peck deck', 'fly'], equip: 'Máquina ou halteres', cam: 'De frente',
+    erros: [E_('sym', { usa: 'sym', seg: BRACO, alvo: { p: 'wrist', d: 'dentro' }, msg: 'Feche os dois braços igual' })] },
+  legpress: { nome: 'Leg press 45°', alias: ['leg press', 'leg 45', 'leg'], equip: 'Máquina', cam: 'De lado',
+    erros: [E_('back', { usa: 'back', seg: TR, alvo: { p: 'shoulder', d: 'tras' }, msg: 'Costas coladas no banco' })] },
+  extensora: { nome: 'Cadeira extensora', alias: ['extensora', 'cadeira extensora'], equip: 'Máquina', cam: 'De lado',
+    erros: [E_('sway', { usa: 'sway', seg: TR, alvo: { p: 'shoulder', d: 'tras' }, msg: 'Costas no encosto, sem balançar' })] },
+  flexora: { nome: 'Flexora (cadeira ou mesa)', alias: ['flexora', 'mesa flexora', 'cadeira flexora'], equip: 'Máquina', cam: 'De lado', erros: [] },
+  pelvica: { nome: 'Elevação pélvica', alias: ['pélvica', 'elevação pélvica', 'hip thrust'], equip: 'Barra e banco', cam: 'De lado', erros: [] },
+}
+
+// ---- métricas por quadro (nulas quando o ponto não está visível: nunca inventam erro)
+const lado = (F, s) => (s === 'both' ? ((F.lm?.[24]?.visibility ?? 0) > (F.lm?.[23]?.visibility ?? 0) ? 1 : 0) : s)
+/** Quadril subindo antes do ombro, medido na janela dos últimos 0,8 s (não depende de repetição contada). */
+function quadrilAntes(F, s, sess) {
+  const w = (sess?.ring ?? []).filter((x) => x.t >= F.t - 0.8)
+  const a = w[0]?.F
+  if (!a || w.length < 5) return null
+  const h0 = mid(a, 'hip', 'both'), o0 = mid(a, 'shoulder', 'both'), h = mid(F, 'hip', 'both'), o = mid(F, 'shoulder', 'both')
+  const tr = h0 && o0 ? Math.hypot(h0.x - o0.x, h0.y - o0.y) : 0
+  if (!h0 || !o0 || !h || !o || !tr) return null
+  const hr = (h0.y - h.y) / tr, sr = (o0.y - o.y) / tr
+  return hr > 0.1 ? hr - sr : 0
+}
+export const METRICAS = {
+  quadrilAntes,
+  troncoTras: (F, s) => { const v = trunkLean(F, s, true); return v == null ? null : -v },
+  joelho: (F, s) => jointAngle(F, ['hip', 'knee', 'ankle'], s),
+  joelhoAlemPe: (F, s) => {
+    const k = pt(F, 'knee', s), a = pt(F, 'ankle', s), f = pt(F, 'foot', s), n = pt(F, 'nose', 0), h = pt(F, 'hip', s)
+    if (!k || !a || !f || !n || !h) return null
+    const fr = Math.sign(n.x - h.x) || 1, sh = dist(k, a)
+    return sh > 0 ? ((k.x - f.x) * fr) / sh : null
+  },
+}
+const OPS = { '>': (a, b) => a > b, '<': (a, b) => a < b }
+
+// ---- corretor: um por série/vídeo. push(F, sess) → estado para desenhar
+const HOLD = 0.25, VERDE = 1.6
+export class Corretor {
+  constructor(ex) {
+    this.ex = ex
+    this.def = BANK[ex.id] ?? { erros: [] }
+    this.st = {}
+    this.log = []
+    this.last = null
+    this.out = { ativos: [], verdes: [] }
+  }
+
+  viol(e, F, sess) {
+    const s = sess.side === 'both' ? lado(F, 'both') : sess.side
+    if (e.regra) {
+      const v = METRICAS[e.regra.m]?.(F, s, sess)
+      return v == null ? null : OPS[e.regra.op](v, e.regra.v)
+    }
+    const k = this.ex.checks.find((c) => c.id === e.usa)
+    if (!k?.live) return null
+    const r0 = sess.ring[0]
+    const cur = sess.cur ?? { samples: sess.ring, path: [], ref: { arm: r0 ? jointAngle(r0.F, ['hip', 'shoulder', 'elbow'], s) : null, trunk: r0 ? trunkLean(r0.F, s, true) : null } }
+    try { const r = k.live(F, sess.ctx(), cur); return r ? r.ok === false : false } catch { return null }
+  }
+
+  push(F, sess) {
+    if (F === this.last || !sess) return this.out
+    this.last = F
+    const t = F.t
+    const ativos = [], verdes = []
+    for (const e of this.def.erros) {
+      const st = (this.st[e.id] ??= { on: false, since: null, off: null, ok: null })
+      const v = F.lm ? this.viol(e, F, sess) : null
+      if (v === true) {
+        st.off = null; st.since ??= t
+        if (!st.on && t - st.since >= HOLD) { st.on = true; this.log.push({ id: e.id, msg: e.msg, t0: st.since, t1: null }) }
+      } else {
+        st.since = null
+        if (st.on) { st.off ??= t; if (t - st.off >= HOLD) { st.on = false; st.ok = t; const l = this.log.findLast((x) => x.id === e.id && x.t1 == null); if (l) l.t1 = st.off } }
+      }
+      if (st.on) ativos.push(e)
+      else if (st.ok != null && t - st.ok < VERDE && t >= st.ok) verdes.push(e)
+    }
+    this.out = { ativos, verdes }
+    return this.out
+  }
+}
