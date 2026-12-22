@@ -1,5 +1,5 @@
 import * as E from './engine.js'
-import { Corretor, alvoVec } from './bank.js'
+import { Corretor, deFrente } from './bank.js'
 
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0'
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task'
@@ -512,14 +512,21 @@ const sessSide = () => S.sess?.side ?? (S.sideSc[1] > S.sideSc[0] ? 1 : 0)
 const facingOf = (F, s) => { const n = F.lm?.[0], h = F.lm?.[E.IDX.hip[s]]; return n && h ? Math.sign((n.x - h.x) * F.W) || 1 : 1 }
 
 /** Esqueleto limpo: só o lado da câmera (ou os dois, de frente), linha fina e quatro pontos numerados (quadril, joelho, tronco, cabeça). */
+/** Lado desenhado: só troca quando o outro fica claramente mais visível (evita a linha pular de perna). */
+function ladoEstavel(F) {
+  const vis = (s) => ['shoulder', 'hip', 'knee', 'ankle'].reduce((a, p) => a + (F.lm?.[E.IDX[p][s]]?.visibility ?? 0), 0)
+  const dono = S.sess ?? S
+  dono.ladoDes ??= vis(1) > vis(0) ? 1 : 0
+  if (vis(1 - dono.ladoDes) - vis(dono.ladoDes) > 0.6) dono.ladoDes = 1 - dono.ladoDes
+  return dono.ladoDes
+}
 function skeleton(ctx, F, bad, k = 1, good = new Set()) {
   if (!F.lm) return
   const u = U(F.W, F.H) * k
   const ex = S.ex
-  const lat = E.isLateral(F)
   const sd0 = sessSide()
-  const both = (sd0 === 'both' || ex.view === 'frontal') && !lat
-  const sd = sd0 === 'both' ? nearSide(F, 'both') : sd0
+  const both = (sd0 === 'both' || ex.view === 'frontal') && deFrente(F)
+  const sd = sd0 === 'both' ? ladoEstavel(F) : sd0
   const sides = both ? [0, 1] : [sd]
   const arm = ['elbow', 'wrist'].some((p) => ex.joint.includes(p)) || ex.key.part === 'wrist'
   const P = (part, s) => { const p = F.lm[E.IDX[part][s]]; return p && (p.visibility ?? 0) >= 0.3 ? { x: p.x * F.W * k, y: p.y * F.H * k } : null }
@@ -612,72 +619,14 @@ function plumbOffset(F, sd, px, mpp) {
   return kp ? { kp, cm: (kp.x - px) * facingOf(F, s) * mpp * 100 } : null
 }
 
-const DIRS = { baixo: [0, 1], cima: [0, -1] }
-/** Ponto do corpo (px) do lado mais visível; de frente, os dois lados. */
-function ptsOf(F, part, sides) { return sides.map((s) => ({ s, p: E.pt(F, part, s) })).filter((x) => x.p) }
-function seta(ctx, A, B, u) {
-  const dx = B.x - A.x, dy = B.y - A.y, L = Math.hypot(dx, dy) || 1, ux = dx / L, uy = dy / L, h = 15 * u
-  ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round'
-  for (const [col, w] of [['rgba(0,0,0,.45)', 9 * u], [OK, 5.5 * u]]) {
-    ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = w
-    ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x - ux * h * 0.6, B.y - uy * h * 0.6); ctx.stroke()
-    ctx.beginPath(); ctx.moveTo(B.x, B.y); ctx.lineTo(B.x - ux * h - uy * h * 0.6, B.y - uy * h + ux * h * 0.6); ctx.lineTo(B.x - ux * h + uy * h * 0.6, B.y - uy * h - ux * h * 0.6); ctx.closePath(); ctx.fill()
-  }
-  ctx.restore()
-}
-function selo(ctx, p, ok, u) {
-  const r = 11 * u
-  ctx.save(); ctx.fillStyle = ok ? OK : BAD; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.2 * u
-  ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
-  ctx.strokeStyle = '#fff'; ctx.lineWidth = 3 * u; ctx.lineCap = 'round'; ctx.beginPath()
-  if (ok) { ctx.moveTo(p.x - r * 0.45, p.y); ctx.lineTo(p.x - r * 0.1, p.y + r * 0.35); ctx.lineTo(p.x + r * 0.5, p.y - r * 0.35) }
-  else { ctx.moveTo(p.x - r * 0.4, p.y - r * 0.4); ctx.lineTo(p.x + r * 0.4, p.y + r * 0.4); ctx.moveTo(p.x + r * 0.4, p.y - r * 0.4); ctx.lineTo(p.x - r * 0.4, p.y + r * 0.4) }
-  ctx.stroke(); ctx.restore()
-}
-/** Seta verde curta (alvo) e ×/✓ sobre o segmento: a cor nunca é o único sinal. */
-function marcas(ctx, F, est, u, sd) {
-  const sides = sd === 'both' || (S.ex.view === 'frontal' && !E.isLateral(F)) ? [0, 1] : [nearSide(F, sd)]
-  const hips = E.mid(F, 'hip', 'both'), sh = E.mid(F, 'shoulder', 'both')
-  const body = (hips && sh) ? Math.hypot(hips.x - sh.x, hips.y - sh.y) : 0
-  const L = Math.max(34 * u, Math.min(body * 0.45, 90 * u))
-  const mid = (seg, s) => { const A = E.pt(F, seg[0], s), B = E.pt(F, seg[1], s); return A && B ? { x: (A.x + B.x) / 2, y: (A.y + B.y) / 2 } : null }
-  for (const e of est.ativos) {
-    for (const s of sides) {
-      const m = mid(e.seg[0], s); if (m) selo(ctx, m, false, u)
-      const q = e.alvo && E.pt(F, e.alvo.p, s)
-      if (!q) continue
-      const f = facingOf(F, s), cx = hips?.x ?? q.x
-      const vec = alvoVec(e, F, s, S.sess, f)
-      let dx, dy
-      if (vec && Math.hypot(vec.x, vec.y) > 6 * u) { // alvo medido neste quadro: onde a articulação deveria estar
-        const n = Math.hypot(vec.x, vec.y), c = Math.min(n, 150 * u)
-        dx = (vec.x / n) * c; dy = (vec.y / n) * c
-        ctx.save(); ctx.strokeStyle = OK; ctx.lineWidth = 3.5 * u; ctx.setLineDash([5 * u, 4 * u])
-        ctx.beginPath(); ctx.arc(q.x + dx, q.y + dy, 9 * u, 0, Math.PI * 2); ctx.stroke(); ctx.restore()
-      } else {
-        let vx = 0, vy = 0
-        for (const d of e.alvo.d.split('-')) {
-          const v = d === 'frente' ? [f, 0] : d === 'tras' ? [-f, 0] : d === 'fora' ? [Math.sign(q.x - cx) || 1, 0] : d === 'dentro' ? [-(Math.sign(q.x - cx) || 1), 0] : DIRS[d]
-          vx += v[0]; vy += v[1]
-        }
-        const n = Math.hypot(vx, vy) || 1
-        dx = (vx / n) * L; dy = (vy / n) * L
-      }
-      seta(ctx, q, { x: q.x + dx, y: q.y + dy }, u)
-    }
-  }
-  for (const e of est.verdes) for (const s of sides) { const m = mid(e.seg[0], s); if (m) selo(ctx, m, true, u) }
-}
-
 function draw(ctx, F) {
   const { W, H } = F
   const u = U(W, H)
   const sess = S.sess
-  const est = sess && S.cor ? S.cor.push(F, sess) : { ativos: [], verdes: [] }
+  const est = sess && S.cor ? S.cor.push(F, sess) : { ativos: [] }
   const seg = (l) => new Set(l.flatMap((e) => e.seg.map(([a, b]) => `${a}-${b}`)))
-  if (F.lm) skeleton(ctx, F, seg(est.ativos), 1, seg(est.verdes))
+  if (F.lm) skeleton(ctx, F, seg(est.ativos))
   if (!sess || S.mode === 'framing') return
-  if (F.lm) marcas(ctx, F, est, u, sess.side)
   // topo: só exercício e fase
   const nome = S.ex.name.toUpperCase(), fase = [0, 1, 2].includes(sess.state) ? 'Executando' : 'Em repouso'
   ctx.font = `600 ${12 * u}px system-ui,sans-serif`; const w1 = ctx.measureText(nome).width

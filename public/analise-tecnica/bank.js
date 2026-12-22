@@ -3,7 +3,7 @@
 // Erro = { id, usa | regra, seg, alvo, msg }
 //   usa:  id de uma checagem do exercício em engine.js que tem sinal ao vivo (regra de detecção já validada).
 //   regra: { m: métrica, op: '>' | '<', v: limite } sobre METRICAS (abaixo).
-//   seg:  segmentos do corpo que ficam vermelhos. alvo: { p: ponto, d: direção } da seta verde. msg: até 6 palavras.
+//   seg:  segmentos do corpo que ficam vermelhos (só isso é desenhado; `alvo` não aparece na tela). msg: até 6 palavras.
 // Ponto oculto ou sem confiança = métrica nula = nunca vira erro.
 import { pt, mid, trunkLean, jointAngle, dist, isLateral } from './engine.js'
 
@@ -22,13 +22,15 @@ export const BANK = {
     ] },
   terra: { nome: 'Levantamento terra', alias: ['terra', 'deadlift', 'terra convencional'], equip: 'Barra', cam: 'De lado',
     erros: [
-      E_('together', { regra: { m: 'quadrilAntes', op: '>', v: 0.14 }, seg: [['hip', 'knee'], ['shoulder', 'hip']], alvo: { p: 'hip', d: 'baixo' }, msg: 'Quadril e peito sobem juntos.' }),
+      E_('together', { regra: { m: 'quadrilAntes', op: '>', v: 0.1 }, seg: [['hip', 'knee'], ['shoulder', 'hip']], alvo: { p: 'hip', d: 'baixo' }, msg: 'Quadril sobe junto com peito' }),
       E_('close', { usa: 'close', seg: BRACO, alvo: { p: 'wrist', d: 'tras' }, msg: 'Barra colada na perna' }),
       E_('arch', { regra: { m: 'troncoTras', op: '>', v: 15 }, seg: TR, alvo: { p: 'shoulder', d: 'frente' }, msg: 'Não jogue o tronco para trás' }),
     ] },
   sumo: { nome: 'Terra sumô', alias: ['sumô', 'sumo', 'terra sumo', 'deadlift sumo'], equip: 'Barra', cam: 'De lado ou de frente',
     erros: [
-      E_('hipfirst', { regra: { m: 'quadrilAntes', op: '>', v: 0.14 }, seg: [['hip', 'knee'], ['shoulder', 'hip']], alvo: { p: 'hip', d: 'baixo' }, msg: 'Quadril e peito sobem juntos.' }),
+      E_('hipfirst', { regra: { m: 'quadrilAntes', op: '>', v: 0.1 }, seg: [['hip', 'knee'], ['shoulder', 'hip']], alvo: { p: 'hip', d: 'baixo' }, msg: 'Quadril sobe junto com peito' }),
+      E_('gluteo', { regra: { m: 'troncoFundo', op: '>', v: 60 }, seg: TR, msg: 'Glúteo para baixo, peito alto' }),
+      E_('arch', { regra: { m: 'troncoTras', op: '>', v: 15 }, seg: TR, msg: 'Não jogue o tronco para trás' }),
       E_('knees', { vista: 'frontal', usa: 'knees', seg: PERNA, alvo: { p: 'knee', d: 'fora' }, msg: 'Joelhos para fora' }),
       E_('shift', { vista: 'frontal', usa: 'shift', seg: TR, alvo: { p: 'shoulder', d: 'cima' }, msg: 'Tronco reto, sem tombar' }),
       E_('sym', { vista: 'frontal', usa: 'sym', seg: PERNA, alvo: { p: 'knee', d: 'fora' }, msg: 'Suba os dois lados igual' }),
@@ -89,22 +91,36 @@ export const BANK = {
 
 // ---- métricas por quadro (nulas quando o ponto não está visível: nunca inventam erro)
 const lado = (F, s) => (s === 'both' ? ((F.lm?.[24]?.visibility ?? 0) > (F.lm?.[23]?.visibility ?? 0) ? 1 : 0) : s)
-/** Quadril subindo antes do ombro: do ponto mais baixo recente (últimos 2,5 s) até agora. Não depende de repetição contada.
+/** De frente de verdade (ombros largos em relação ao tronco). Em diagonal conta como lado: uma perna só na tela. */
+export function deFrente(F) {
+  const a = F.lm?.[11], b = F.lm?.[12], c = F.lm?.[23], d = F.lm?.[24]
+  if (!a || !b || !c || !d) return false
+  const tr = Math.hypot(((a.x + b.x) - (c.x + d.x)) / 2 * F.W, ((a.y + b.y) - (c.y + d.y)) / 2 * F.H)
+  return tr > 0 && Math.abs(a.x - b.x) * F.W / tr >= 0.7
+}
+/** Quadril subindo antes do ombro: do fundo desta subida até agora (vale em repetição lenta ou com pausa). Não depende de repetição contada.
  *  Devolve o excesso (em comprimentos de tronco) e o tronco em px. */
 function quadrilInfo(F, sess) {
-  const w = (sess?.ring ?? []).filter((x) => x.t >= F.t - 2.5)
-  let b = null
-  for (const x of w) { const h = mid(x.F, 'hip', 'both'); if (h && (!b || h.y > b.h.y)) b = { F: x.F, h } }
-  const o0 = b && mid(b.F, 'shoulder', 'both'), h = mid(F, 'hip', 'both'), o = mid(F, 'shoulder', 'both')
-  if (!b || !o0 || !h || !o) return null
-  const tr = Math.hypot(b.h.x - o0.x, b.h.y - o0.y)
-  if (!tr) return null
-  const hr = (b.h.y - h.y) / tr, sr = (o0.y - o.y) / tr
-  return hr > 0.1 ? { ex: hr - sr, tr } : { ex: 0, tr }
+  const h = mid(F, 'hip', 'both'), o = mid(F, 'shoulder', 'both')
+  if (!sess || !h || !o) return null
+  const agora = Math.hypot(h.x - o.x, h.y - o.y)
+  if (!agora) return null
+  const m = (sess.subida ??= {})
+  // fundo = quadril mais baixo; recomeça quando o quadril volta a descer (próxima repetição)
+  if (!m.b || h.y >= m.b.h.y - 0.03 * m.b.tr || h.y - m.topo > 0.12 * m.b.tr) { m.b = { h, o, tr: agora }; m.topo = h.y }
+  else m.topo = Math.min(m.topo, h.y)
+  const hr = (m.b.h.y - h.y) / m.b.tr, sr = (m.b.o.y - o.y) / m.b.tr
+  return hr > 0.08 ? { ex: hr - sr, tr: m.b.tr } : { ex: 0, tr: m.b.tr }
+}
+/** Tronco quase deitado com a barra embaixo (punho abaixo do joelho): graus da vertical; 0 fora dessa posição. */
+function troncoFundo(F, s) {
+  const lean = trunkLean(F, s, false), w = pt(F, 'wrist', s), k = pt(F, 'knee', s)
+  return lean == null || !w || !k ? null : w.y >= k.y ? Math.abs(lean) : 0
 }
 const quadrilAntes = (F, s, sess) => quadrilInfo(F, sess)?.ex ?? null
 export const METRICAS = {
   quadrilAntes,
+  troncoFundo: (F, s) => troncoFundo(F, lado(F, s)),
   troncoTras: (F, s) => { const v = trunkLean(F, s, true); return v == null ? null : -v },
   joelho: (F, s) => jointAngle(F, ['hip', 'knee', 'ankle'], s),
   joelhoAlemPe: (F, s) => {
@@ -134,7 +150,7 @@ export function alvoVec(e, F, s, sess, f) {
 const OPS = { '>': (a, b) => a > b, '<': (a, b) => a < b }
 
 // ---- corretor: um por vídeo. Erro por quadro; veredito ("Certo"/"Corrigido") só quando uma execução inteira termina.
-const HOLD = 0.25, MIN_ERRO = 1.4, VEREDITO = 2.2
+const HOLD = 0.2, MIN_ERRO = 1.2, VEREDITO = 2.2
 export class Corretor {
   constructor(ex) {
     this.ex = ex
@@ -150,7 +166,7 @@ export class Corretor {
   }
 
   viol(e, F, sess) {
-    if (e.vista === 'frontal' && isLateral(F) !== false) return null
+    if (e.vista === 'frontal' && !deFrente(F)) return null
     const s = sess.side === 'both' ? lado(F, 'both') : sess.side
     if (e.regra) {
       const v = METRICAS[e.regra.m]?.(F, s, sess)
