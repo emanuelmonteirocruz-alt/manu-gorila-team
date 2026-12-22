@@ -677,27 +677,6 @@ function plumbOffset(F, sd, px, mpp) {
   return kp ? { kp, cm: (kp.x - px) * facingOf(F, s) * mpp * 100 } : null
 }
 
-/** Fantasma verde: o segmento do jeito certo, calculado do quadro (só onde o alvo é medido: quadril, joelho, tronco). */
-function fantasma(ctx, F, est, u, sd) {
-  const s = nearSide(F, sd), f = facingOf(F, s)
-  for (const e of est.ativos) {
-    const vec = e.alvo && alvoVec(e, F, s, S.sess, f)
-    if (!vec || Math.hypot(vec.x, vec.y) < 8 * u) continue
-    ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round'
-    for (const [a, b] of e.seg) {
-      const A = E.pt(F, a, s), B = E.pt(F, b, s)
-      if (!A || !B) continue
-      const mv = (p, part) => (part === e.alvo.p ? { x: p.x + vec.x, y: p.y + vec.y } : p)
-      const A2 = mv(A, a), B2 = mv(B, b)
-      if (A2 === A && B2 === B) continue
-      ctx.strokeStyle = 'rgba(0,230,118,.78)'; ctx.lineWidth = 6 * u
-      ctx.beginPath(); ctx.moveTo(A2.x, A2.y); ctx.lineTo(B2.x, B2.y); ctx.stroke()
-      for (const [p, o] of [[A2, A], [B2, B]]) if (p !== o) { ctx.fillStyle = 'rgba(0,230,118,.9)'; ctx.beginPath(); ctx.arc(p.x, p.y, 7 * u, 0, Math.PI * 2); ctx.fill() }
-    }
-    ctx.restore()
-  }
-}
-
 function draw(ctx, F) {
   const { W, H } = F
   const u = U(W, H)
@@ -705,7 +684,6 @@ function draw(ctx, F) {
   const est = sess && S.cor ? S.cor.push(F, sess) : { ativos: [] }
   const seg = (l) => new Set(l.flatMap((e) => e.seg.map(([a, b]) => `${a}-${b}`)))
   if (F.lm) skeleton(ctx, F, seg(est.ativos))
-  if (F.lm && sess && est.ativos.length) fantasma(ctx, F, est, u, sess.side)
   if (!sess || S.mode === 'framing') return
   // topo: só exercício e fase
   const nome = S.ex.name.toUpperCase(), fase = est.exec ? 'Executando' : 'Preparando'
@@ -727,7 +705,7 @@ function flashBanner(ctx, W, H, u, est, sess) {
     ctx.fillStyle = 'rgba(8,12,14,.6)'; roundRect(ctx, W - wdt - 8 * u, 8 * u, wdt, 28 * u, 8 * u); ctx.fill()
     ctx.fillStyle = el > MAX_S - 10 ? '#ffd60a' : '#fff'; ctx.fillText(txt, W - wdt - 8 * u + 8 * u, 8 * u + 20 * u)
   }
-  const erro = est.ativos[0]
+  const erro = est.msg ?? est.ativos[0]
   const f = est.aviso ? { cor: 'rgba(190,130,0,.97)', text: `⚠ ${est.aviso}` } : erro ? { cor: 'rgba(200,20,20,.97)', text: `× ${erro.msg.replace(/\.$/, '')}` }
     : est.ver ? { cor: 'rgba(20,140,60,.96)', text: est.ver.tipo === 'corrigido' ? '✓ Corrigido' : '✓ Certo' } : null
   if (!f) return

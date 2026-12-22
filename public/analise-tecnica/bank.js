@@ -150,7 +150,7 @@ export function alvoVec(e, F, s, sess, f) {
 const OPS = { '>': (a, b) => a > b, '<': (a, b) => a < b }
 
 // ---- corretor: um por vídeo. Erro por quadro; veredito ("Certo"/"Corrigido") só quando uma execução inteira termina.
-const N_JANELA = 6, M_ERRO = 4, MIN_ERRO = 0.5, VEREDITO = 2.2, AVISO_S = 1
+const N_JANELA = 6, M_ERRO = 4, MIN_ERRO = 0.5, VEREDITO = 2.2, AVISO_S = 1, MSG_S = 2.8
 /** Largura dos ombros em relação ao tronco: ~0 = de lado, >0.7 = de frente. */
 function razaoOmbro(F) {
   const a = F.lm?.[11], c = F.lm?.[12], d = F.lm?.[23], e = F.lm?.[24]
@@ -177,10 +177,11 @@ export class Corretor {
 
   /** Pontos do segmento com confiança baixa (ou ocultos): não se avalia, nunca vira erro. */
   confiavel(e, F, s) {
-    const min = this.def.conf ?? 0.7
+    const min = this.def.conf ?? 0.6
     for (const par of e.seg) for (const p of par) {
-      const i = IDX[p]?.[s]
-      if (i == null || (F.lm?.[i]?.visibility ?? 0) < min) return false
+      // vale o lado mais nítido: o lado de trás costuma ter confiança menor sem ser ponto ruim
+      const v = Math.max(...(IDX[p] ?? []).map((i) => F.lm?.[i]?.visibility ?? 0), 0)
+      if (v < min) return false
     }
     return true
   }
@@ -245,17 +246,18 @@ export class Corretor {
       if (v != null) { st.win.push({ t, v }); if (st.win.length > N_JANELA) st.win.shift() } // ponto oculto não entra na janela
       const n = st.win.filter((x) => x.v).length
       if (!st.on && n >= M_ERRO) { // 4 dos últimos 6 quadros com o erro: confirma
-        st.on = true; st.at = t
+        st.on = true; st.at = t; this.msgHold = { e, ate: t + MSG_S }
         this.log.push({ id: e.id, msg: e.msg, t0: st.win.find((x) => x.v).t, t1: null })
       } else if (st.on && n <= 1 && t - st.at >= MIN_ERRO) {
         st.on = false
         const l = this.log.findLast((x) => x.id === e.id && x.t1 == null); if (l) l.t1 = t
       }
-      if (st.on) { ativos.push(e); this.ep?.errs.add(e.id) }
+      if (st.on) { ativos.push(e); this.ep?.errs.add(e.id); if (this.msgHold?.e === e) this.msgHold.ate = Math.max(this.msgHold.ate, t + 0.3) }
     }
     if (this.ver && t > this.ver.until) this.ver = null
     const verdes = this.ver?.segs ? this.def.erros.filter((e) => this.ver.segs.includes(e.id)) : []
-    this.out = { ativos, verdes, ver: ativos.length || aviso ? null : this.ver, exec: !!this.ep, aviso }
+    const msg = ativos[0] ?? (this.msgHold && t < this.msgHold.ate ? this.msgHold.e : null) // a frase fica lida na tela mesmo que o erro seja rápido
+    this.out = { ativos, verdes, msg, ver: msg || aviso ? null : this.ver, exec: !!this.ep, aviso }
     return this.out
   }
 }
