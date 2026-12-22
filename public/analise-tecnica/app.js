@@ -184,6 +184,31 @@ function uploadStage(msg, pct) {
   $('pbar').firstElementChild.style.width = `${Math.round((pct ?? 0) * 100)}%`
 }
 
+/** Corte do vídeo enviado: o aluno liga a câmera, anda até o exercício e se prepara. Só o trecho marcado é analisado. */
+function askTrim(v) {
+  const dur = v.duration
+  S.trim = { a: 0, b: dur }
+  const fmt = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`
+  return new Promise((resolve) => {
+    openSheet(`<h3 style="margin:4px 0 8px">Cortar o vídeo</h3>
+      <video id="trV" src="${v._url}" controls playsinline muted style="width:100%;max-height:52vh;border-radius:10px;background:#000"></video>
+      <p class="note" id="trT" style="text-align:center;margin:8px 0"></p>
+      <div class="actions"><button id="trA">Começar aqui</button><button id="trB">Terminar aqui</button></div>
+      <div class="actions" style="margin-top:8px"><button id="trGo" class="primary">Analisar este trecho</button><button id="trAll">Vídeo todo</button><button id="trX">Cancelar</button></div>`, (r) => {
+      const tv = r.querySelector('#trV'), lab = r.querySelector('#trT')
+      const show_ = () => { lab.innerHTML = `Trecho: <b>${fmt(S.trim.a)}</b> até <b>${fmt(S.trim.b)}</b> · ${(S.trim.b - S.trim.a).toFixed(1)} s` }
+      show_()
+      r.querySelector('#trA').onclick = () => { const t = tv.currentTime; if (t >= S.trim.b - 1) return toast('O começo precisa ser antes do fim.'); S.trim.a = t; show_() }
+      r.querySelector('#trB').onclick = () => { const t = tv.currentTime; if (t <= S.trim.a + 1) return toast('O fim precisa ser depois do começo.'); S.trim.b = Math.min(t, dur); show_() }
+      S.trimCancel = () => resolve(false)
+      const fim = (ok) => { S.trimCancel = null; tv.pause(); closeSheet(); resolve(ok) }
+      r.querySelector('#trGo').onclick = () => fim(true)
+      r.querySelector('#trAll').onclick = () => { S.trim = { a: 0, b: dur }; fim(true) }
+      r.querySelector('#trX').onclick = () => fim(false)
+    })
+  })
+}
+
 async function openFile(f) {
   if (!f) return
   if (S.autoEx) { toast('Escolha o exercício na lista.'); return }
@@ -212,6 +237,7 @@ async function openFile(f) {
       setTimeout(() => rej(new Error('formato')), 15000)
     })
     if (!Number.isFinite(v.duration) || v.duration <= 0) throw new Error('duracao')
+    if (!(await askTrim(v))) { back(); return }
     uploadStage('Carregando o modelo de pose…', 0)
     await loadModel()
     await analyzeUpload(v)
@@ -227,14 +253,14 @@ async function openFile(f) {
 }
 
 async function analyzeUpload(v) {
-  const ex = S.ex, W = v.videoWidth, H = v.videoHeight, dur = v.duration
+  const ex = S.ex, W = v.videoWidth, H = v.videoHeight, T0 = S.trim?.a ?? 0, dur = S.trim?.b ?? v.duration
   const cv = $('cv'), ctx = cv.getContext('2d')
   cv.width = W; cv.height = H
   // 1) procura o corpo inteiro nos primeiros 20 s (passo de 0,1 s: o rastreador perde a pessoa em saltos maiores): define o lado e calibra
-  const scanEnd = Math.min(dur, 20)
+  const scanEnd = Math.min(dur, T0 + 20)
   const sc = [0, 0], oks = [], miss = {}
   let side = 0
-  for (let t = 0, i = 0; t <= scanEnd && oks.length < 12; t += 0.1, i++) {
+  for (let t = T0, i = 0; t <= scanEnd && oks.length < 12; t += 0.1, i++) {
     if (S.abort) return
     await seek(v, Math.min(t, dur))
     const F = detectAt(v, W, H, v.currentTime)
@@ -246,7 +272,7 @@ async function analyzeUpload(v) {
       if (!m.length) oks.push(F); else for (const p of new Set(m)) miss[p] = (miss[p] || 0) + 1
       skeleton(ctx, F, new Set())
     } else miss.pessoa = (miss.pessoa || 0) + 1
-    uploadStage('Procurando o corpo inteiro no vídeo…', (t / Math.max(scanEnd, 1)) * 0.1)
+    uploadStage('Procurando o corpo inteiro no vídeo…', ((t - T0) / Math.max(scanEnd - T0, 1)) * 0.1)
     if (i % 3 === 0) await idle()
   }
   if (oks.length < 3) {
@@ -262,7 +288,7 @@ async function analyzeUpload(v) {
   S.frames = []; S.calibFrames = oks; S.sideUsed = side
   if ('requestVideoFrameCallback' in v) {
     // reproduz e analisa cada quadro que o aparelho consegue processar; o vídeo desacelera sozinho se o aparelho for lento
-    await seek(v, 0)
+    await seek(v, T0)
     v.muted = true; v.playbackRate = 1
     await new Promise((resolve) => {
       let avg = 120, n = 0, ended = false
@@ -283,7 +309,7 @@ async function analyzeUpload(v) {
           if (bench.n >= 10) { v.pause(); tuneDelegate().then((sw) => { if (sw) { bench.ms = 0; bench.n = 0 } avg = 100; v.play().catch(done); v.requestVideoFrameCallback(onFrame) }); return }
         }
         try { v.playbackRate = 1 } catch {}
-        uploadStage(`Analisando… ${S.sess.count} rep(s) até agora`, 0.1 + 0.9 * Math.min(1, meta.mediaTime / dur))
+        uploadStage(`Analisando… ${S.sess.count} rep(s) até agora`, 0.1 + 0.9 * Math.min(1, (meta.mediaTime - T0) / Math.max(dur - T0, 0.1)))
         if (meta.mediaTime >= dur - 0.05) return done()
         v.requestVideoFrameCallback(onFrame)
       }
@@ -295,15 +321,15 @@ async function analyzeUpload(v) {
     await finish()
     return
   }
-  const step = Math.max(1 / 10, dur / 900)
-  for (let t = 0, i = 0; t <= dur && !S.abort; t += step, i++) {
+  const step = Math.max(1 / 10, (dur - T0) / 900)
+  for (let t = T0, i = 0; t <= dur && !S.abort; t += step, i++) {
     await seek(v, Math.min(t, dur))
     const F = detectAt(v, W, H, v.currentTime)
     S.frames.push(F)
     const ev = S.sess.push(F); S.cor?.push(F, S.sess)
  captureKey(v, F)
     if (i % 5 === 0) { ctx.drawImage(v, 0, 0, W, H); if (F.lm) skeleton(ctx, F, new Set()) }
-    uploadStage(`Analisando… ${S.sess.count} rep(s) até agora`, 0.1 + 0.9 * Math.min(1, t / dur))
+    uploadStage(`Analisando… ${S.sess.count} rep(s) até agora`, 0.1 + 0.9 * Math.min(1, (t - T0) / Math.max(dur - T0, 0.1)))
     if (i % 4 === 0) await idle()
   }
   if (S.abort) return
@@ -944,7 +970,7 @@ async function finish() {
 /** Gera o vídeo anotado do vídeo enviado (reproduz em tempo normal sobre o canvas e grava), com guias opcionais fixas no vídeo. */
 async function renderExport(opts) {
   const v = $('vid'), cv = $('cv'), ctx = cv.getContext('2d')
-  const report = S.sess, sum = S.entry, W = v.videoWidth, H = v.videoHeight, dur = v.duration
+  const report = S.sess, sum = S.entry, W = v.videoWidth, H = v.videoHeight, T0 = S.trim?.a ?? 0, dur = S.trim?.b ?? v.duration
   const rows = report.reps.map((r) => packRep(r, 0))
   const fresh = new E.Session(S.ex, { side: S.sideUsed, heightCm: num('height') })
   S.cor = new Corretor(S.ex)
@@ -956,7 +982,7 @@ async function renderExport(opts) {
   $('fTitle').textContent = `${S.ex.name} — gerando o vídeo anotado`
   $('fTips').innerHTML = '<li>Roda em tempo normal, sem pular. Não troque de aba até terminar.</li>'
   v.muted = true; v.pause(); v.playbackRate = 1
-  await seek(v, 0)
+  await seek(v, T0)
   ctx.drawImage(v, 0, 0, W, H)
   startRecording()
   S.recT0 = performance.now() / 1000
@@ -972,7 +998,7 @@ async function renderExport(opts) {
         ctx.drawImage(v, 0, 0, W, H)
         if (lastF) draw(ctx, lastF)
         if (performance.now() - (S.lpT || 0) > 250) { S.lpT = performance.now(); updatePanel(lastF) }
-        uploadStage(`Gerando vídeo… ${Math.round((t / dur) * 100)}%`, t / dur)
+        uploadStage(`Gerando vídeo… ${Math.round(((t - T0) / Math.max(dur - T0, 0.1)) * 100)}%`, (t - T0) / Math.max(dur - T0, 0.1))
         requestAnimationFrame(tick)
       }
       tick()
@@ -1214,6 +1240,6 @@ $('flip').onclick = async () => {
   S.facing = S.facing === 'environment' ? 'user' : 'environment'
   try { await startCamera() } catch (e) { S.facing = S.facing === 'environment' ? 'user' : 'environment'; toast('Não foi possível trocar de câmera.'); try { await startCamera() } catch {} }
 }
-$('modal').onclick = (e) => { if (e.target === $('modal')) closeSheet() }
+$('modal').onclick = (e) => { if (e.target === $('modal')) { closeSheet(); S.trimCancel?.(); S.trimCancel = null } }
 
-if (location.hash === '#teste') window.__t = { S, draw, E, Corretor }
+if (location.hash === '#teste') window.__t = { S, draw, E, Corretor, askTrim }
