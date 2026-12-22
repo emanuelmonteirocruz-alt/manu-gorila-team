@@ -31,6 +31,7 @@ import { InlineSetsEditor } from '../components/SessionEditor'
 import { topSetText } from '../format'
 import { detectMuscleGroups } from '../../engine/sessionGroups'
 import { normalizeKey } from '../../engine/exerciseSeed'
+import { suggestReference } from '../../engine/referenceSuggest'
 
 const LABELS = ['Treino A', 'Treino B', 'Treino C', 'Treino D', 'Treino E', 'Treino F']
 
@@ -121,6 +122,12 @@ export default function InPerson() {
     const all = await studentSessions(student, undefined, undefined, student.modality === 'online' ? { inPerson: 'only' } : {})
     return all.filter((s) => s.label === session.label && s.id !== session.id && s.exercises.length && (s.date < session.date || (s.date === session.date && s.created_at < session.created_at))).pop()
   }, [student?.id, session?.id, session?.label])
+  // treinos anteriores (todas as letras): para sugerir a referência quando a letra escolhida não bate com os exercícios
+  const history = useLiveQuery(async () => {
+    if (!student || !session) return []
+    const all = await studentSessions(student, undefined, undefined, student.modality === 'online' ? { inPerson: 'only' } : {})
+    return all.filter((s) => s.id !== session.id && s.exercises.length && (s.date < session.date || (s.date === session.date && s.created_at < session.created_at)))
+  }, [student?.id, session?.id]) ?? []
 
   // aluno da consultoria: treinos do ciclo atual da consultoria, para usar no atendimento presencial
   const consultWeek = useLiveQuery(async () => (student ? consultCurrentWeek(student) : []), [student?.id]) ?? []
@@ -242,8 +249,8 @@ export default function InPerson() {
       )}
 
       {step === 4 && session && student && (
-        <LiveSession student={student} session={session} previous={previousOf}
-          onChange={setSession} onDone={reset} />
+        <LiveSession student={student} session={session} previous={previousOf} history={history}
+          onChange={(s) => { setSession(s); setLabel(s.label) }} onDone={reset} />
       )}
     </>
   )
@@ -346,8 +353,8 @@ function exerciseToDraft(e: SessionExercise): Draft {
  * Abaixo da última vez fica em alerta (para não regredir sem querer); igual ou acima fica verde.
  */
 const kgFmt = (k: number) => fmtNum(k, Number.isInteger(k) ? 0 : 1)
-function LiveSession({ student, session, previous, onChange, onDone }: {
-  student: Student; session: Session; previous?: Session; onChange: (s: Session) => void; onDone: () => void
+function LiveSession({ student, session, previous: sameLabel, history, onChange, onDone }: {
+  student: Student; session: Session; previous?: Session; history: Session[]; onChange: (s: Session) => void; onDone: () => void
 }) {
   const sp = useSpeech()
   // rascunho do ditado guardado no aparelho: sair da tela, tocar num aviso ou fechar o app não perde nada
@@ -373,6 +380,22 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
     const k = normalizeKey(name)
     const prof = cache.find((p) => p.key === k || p.aliases.some((a) => normalizeKey(a) === k))
     return (prof && lastMap[prof.key]) || lastMap[k] || Object.values(lastMap).find((l) => normalizeKey(l.display_name) === k)
+  }
+  // referência: o anterior da mesma letra, ou o treino que você escolheu na sugestão
+  const [refId, setRefId] = useState<string | null>(null)
+  const [dismissed, setDismissed] = useState<string[]>([])
+  const keyOf = (name: string) => {
+    const k = normalizeKey(name)
+    return cache.find((p) => p.key === k || p.aliases.some((a) => normalizeKey(a) === k))?.key ?? k
+  }
+  const todayKeys = [...session.exercises.map((e) => e.exercise_key), ...drafts.filter((d) => d.name.trim()).map((d) => keyOf(d.name))]
+  const chosenRef = refId ? history.find((s) => s.id === refId) : undefined
+  const previous = chosenRef ?? sameLabel
+  const suggestion = chosenRef ? null : suggestReference(todayKeys, history, session)
+  const showSuggestion = suggestion && !dismissed.includes(suggestion.id) ? suggestion : null
+  async function switchLabel(to: string) {
+    setRefId(null)
+    onChange(await save(db.sessions, { ...session, label: to }))
   }
   const [busy, setBusy] = useState(false)
   const [ending, setEnding] = useState(false)
@@ -627,7 +650,7 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
           <div><h1>{student.full_name.split(' ')[0]} · {session.label}</h1><div className="muted">{session.exercises.length ? `${session.muscle_groups.map((g) => g.replace('Perna - ', '')).join(', ')} · ` : ''}{totals.valid} válidas · {totals.heavy} pesadas</div>
             <div className="kg-live" aria-live="polite">
               <b>{fmtNum(liveKg)} kg</b><span className="muted"> levantados</span>
-              {prevKg > 0 && <span className={`kg-prev ${liveKg >= prevKg ? 'up' : ''}`}>{liveKg >= prevKg ? `▲ ${fmtNum(liveKg - prevKg)} kg acima do ${previous!.label} anterior` : `${fmtNum(prevKg - liveKg)} kg para o ${previous!.label} anterior (${fmtNum(prevKg)} kg)`}</span>}
+              {prevKg > 0 && <span className={`kg-prev ${liveKg >= prevKg ? 'up' : ''}`}>{liveKg >= prevKg ? `▲ ${fmtNum(liveKg - prevKg)} kg acima do ${previous!.label} de ${fmtBR(previous!.date).slice(0, 5)}` : `${fmtNum(prevKg - liveKg)} kg para o ${previous!.label} de ${fmtBR(previous!.date).slice(0, 5)} (${fmtNum(prevKg)} kg)`}</span>}
             </div>
             <label className="weight-today muted">Peso hoje
               <input inputMode="decimal" defaultValue={student.weight_kg ?? ''} placeholder={weightOf(student.id) ? kgFmt(weightOf(student.id)!) : '—'} onBlur={async (e) => {
@@ -652,6 +675,26 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
             <button className={`btn ${ending ? '' : 'ok'}`} onClick={() => setEnding((v) => !v)}>{ending ? 'Continuar treino' : 'Encerrar treino'}</button>
           </div>
         </div>
+
+        {showSuggestion && (
+          <div className="card ref-suggest">
+            <span>Parece o <b>{showSuggestion.label}</b> de {fmtBR(showSuggestion.date).slice(0, 5)}{showSuggestion.muscle_groups.length ? ` (${showSuggestion.muscle_groups.map((g) => g.replace('Perna - ', '')).join(', ')})` : ''}</span>
+            <div className="row">
+              <button className="btn primary sm" onClick={() => switchLabel(showSuggestion.label)}>Trocar para {showSuggestion.label.slice(-1)}</button>
+              <button className="btn sm" onClick={() => setRefId(showSuggestion.id)}>Usar como referência</button>
+              <button className="btn icon" aria-label="Ignorar sugestão" onClick={() => setDismissed((d) => [...d, showSuggestion.id])}><X size={16} /></button>
+            </div>
+          </div>
+        )}
+        {chosenRef && chosenRef.label !== session.label && (
+          <div className="card ref-suggest">
+            <span>Referência: <b>{chosenRef.label}</b> de {fmtBR(chosenRef.date).slice(0, 5)} · treino salvo como {session.label}</span>
+            <div className="row">
+              <button className="btn primary sm" onClick={() => switchLabel(chosenRef.label)}>Trocar para {chosenRef.label.slice(-1)}</button>
+              <button className="btn sm" onClick={() => setRefId(null)}>Voltar ao {session.label.slice(-1)}</button>
+            </div>
+          </div>
+        )}
 
         {/* PSE logo abaixo do Encerrar treino, só quando ele é tocado */}
         {ending && (
@@ -841,7 +884,7 @@ function LiveSession({ student, session, previous, onChange, onDone }: {
         {previous && (
           <div className="card grid">
             <div className="row" style={{ justifyContent: 'space-between' }}>
-              <h2 style={{ margin: 0 }}>Cargas do {previous.label} anterior ({fmtBR(previous.date).slice(0, 5)})</h2>
+              <h2 style={{ margin: 0 }}>Cargas do {previous.label} {previous.label === session.label ? 'anterior ' : ''}({fmtBR(previous.date).slice(0, 5)})</h2>
               <span className="muted">maior carga de cada exercício · Repetir cria o card com as mesmas séries para ajustar</span>
             </div>
             {previous.exercises.filter((e) => e.valid_sets > 0).map((e) => {

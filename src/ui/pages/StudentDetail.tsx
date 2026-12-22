@@ -6,7 +6,6 @@ import { db, save } from '../../data/db'
 import { consultCurrentWeek, mergeIntoStudent, resetTimeline } from '../../data/repo'
 import { fmtBR } from '../../engine/metrics'
 import type { Student } from '../../domain/types'
-import NextCycle from '../components/NextCycle'
 import { CardioPanel } from '../components/CardioPanel'
 import { NutritionPanel } from '../components/NutritionPanel'
 import { ChangeBadge, ConfirmButton, PayBadge, StudentForm } from '../components/common'
@@ -17,15 +16,15 @@ import { SessionList } from '../components/SessionList'
 import { FocusCheck } from '../components/FocusCheck'
 import { AnamnesePanel } from '../components/AnamnesePanel'
 import TrainerNotes from '../components/TrainerNotes'
-import { ConsultSummary, PasteWeekButton, PresencialSummary, ReportsMenu, WeeksPanel } from '../components/StudentTabs'
+import { ConsultSummary, PresencialSummary, ReportsMenu, WeeksPanel } from '../components/StudentTabs'
 
-type Tab = 'resumo' | 'treinos' | 'montar' | 'evolucao' | 'aluno'
+type Tab = 'resumo' | 'treinos' | 'evolucao' | 'aluno'
 
 /** Abas antigas (links já salvos) → abas novas. */
 function tabFrom(aba: string | null, treino: string | null): Tab {
   if (treino) return 'treinos'
   switch (aba) {
-    case 'copiloto': case 'montar': return 'montar'
+    // Montar saiu (o treino é montado fora do app): links antigos abrem o Resumo
     case 'anamnese': case 'ficha': case 'aluno': return 'aluno'
     case 'historico': case 'treinos': return 'treinos'
     case 'evolucao': return 'evolucao'
@@ -39,7 +38,6 @@ export default function StudentDetail() {
   const student = useLiveQuery(() => db.students.get(id!), [id])
   const [params, setParams] = useSearchParams()
   const [tab0, setTab] = useState<Tab>(tabFrom(params.get('aba'), params.get('treino')))
-  const [build, setBuild] = useState<'ia' | 'colar'>('ia') // Montar: gerar automático ou colar do WhatsApp
   const [openSession, setOpenSession] = useState<string | null>(params.get('treino'))
   if (!student) return <div className="muted">Carregando…</div>
   const online = student.modality === 'online'
@@ -48,7 +46,7 @@ export default function StudentDetail() {
   // a aba fica no endereço: ao voltar de um relatório, a página reabre na mesma aba
   const go = (t: Tab) => { setTab(t); setParams((p) => { const n = new URLSearchParams(p); n.set('aba', t); n.delete('treino'); return n }, { replace: true }); window.scrollTo({ top: 0 }) }
   const tabs: [Tab, string][] = online
-    ? [['resumo', 'Resumo'], ['treinos', 'Treinos'], ['montar', 'Montar'], ['evolucao', 'Evolução']]
+    ? [['resumo', 'Resumo'], ['treinos', 'Treinos'], ['evolucao', 'Evolução']]
     : [['resumo', 'Resumo'], ['treinos', 'Treinos'], ['evolucao', 'Evolução']]
   // ficha recolhida (o Resumo mostra a situação primeiro); abre sozinha pelo link "Ficha" (#ficha)
   const fichaOpen = !online || window.location.hash === '#ficha'
@@ -96,10 +94,10 @@ export default function StudentDetail() {
             ? <>
                 <div className="card grid situation-card">
                   <ConsultSummary student={student} bare />
-                  <ConsultancyBar student={student} showPaste={false} hideName bare />
+                  <ConsultancyBar student={student} hideName bare />
                 </div>
                 <StudentFeedback student={student} />
-                <div id="anamnese-panel"><AnamnesePanel student={student} onGoCycle={() => go('montar')} /></div>
+                <div id="anamnese-panel"><AnamnesePanel student={student} /></div>
                 <NutritionPanel student={student} />
                 {ficha}
                 {moreCard}
@@ -120,24 +118,6 @@ export default function StudentDetail() {
             <CardioPanel student={student} />
             <SessionList key={openSession ?? ''} student={student} initialOpen={openSession} />
           </div>)}
-
-      {tab === 'montar' && online && (
-        <div className="grid">
-          <div className="chips build-choice">
-            <button type="button" className={`chip ${build === 'ia' ? 'on' : ''}`} onClick={() => setBuild('ia')}>Gerar automático</button>
-            <button type="button" className={`chip ${build === 'colar' ? 'on' : ''}`} onClick={() => setBuild('colar')}>Colar do WhatsApp</button>
-          </div>
-          {build === 'colar' ? (
-            <div className="card grid">
-              <b>Colar o treino que você montou no WhatsApp</b>
-              <div className="muted">Cole o texto (Treino A, Treino B…). O app lê, confere com a anamnese e salva como a próxima semana.</div>
-              <div className="row stack-sm"><PasteWeekButton student={student} /></div>
-            </div>
-          ) : (<>
-            <NextCycle student={student} onOpenAnamnese={() => go('resumo')} />
-          </>)}
-        </div>
-      )}
 
       {tab === 'evolucao' && (
         <div className="grid">

@@ -1173,25 +1173,13 @@ function pillText(r: LoadRow): string {
   if (r.dReps) return `${r.dReps > 0 ? '+' : '-'}${Math.abs(r.dReps)} ${Math.abs(r.dReps) === 1 ? 'rep' : 'reps'}`
   return r.status === 'up' ? 'subiu' : r.status === 'down' ? 'caiu' : 'mantém'
 }
-function statusPill(d: jsPDF, xRight: number, y: number, r: LoadRow) {
-  const t = tone(r)
-  const label = pillText(r)
-  d.setFont('helvetica', 'bold')
-  d.setFontSize(8)
-  const w = Math.max(48, d.getTextWidth(label) + 16)
-  fill(d, t.bg)
-  d.setDrawColor(...([1, 3, 5].map((i) => parseInt(t.line.slice(i, i + 2), 16)) as [number, number, number]))
-  d.setLineWidth(0.8)
-  d.roundedRect(xRight - w, y, w, 17, 8.5, 8.5, 'FD')
-  text(d, label, xRight - w / 2, y + 11.6, { size: 8, bold: true, c: t.ink, align: 'center' })
-  if (r.pct != null && r.status !== 'same' && Math.abs(r.pct) >= 1) text(d, `${r.pct > 0 ? '+' : '-'}${Math.round(Math.abs(r.pct))}% força`, xRight - w / 2, y + 26, { size: 5.8, c: t.ink, align: 'center' })
-}
-
-export function templateL(mode: 'semana' | 'mes', weeks: string[], rows: LoadRow[], o: ReportOptions): jsPDF {
+export function templateL(mode: 'semana' | 'mes', weeks: string[], rows: LoadRow[], o: ReportOptions, f: { only?: 'up' | 'down'; treino?: string } = {}): jsPDF {
+  // 4 semanas: grade em 2 colunas (aprovada); semana × vez anterior: um cartão largo por exercício
+  const style = mode === 'mes' ? 'grade' : 'linhas'
   // (as linhas são reordenadas por treino mais abaixo)
   const d = start(o)
   const wk = weeks[weeks.length - 1]
-  header(d, 'Progressão de Carga', mode === 'semana' ? `Semana de ${fmtBR(wk).slice(0, 5)} · cada exercício × a vez anterior` : `${weeks.length} semanas · ${fmtBR(weeks[0]).slice(0, 5)} a ${fmtBR(addDaysISO(wk, 6)).slice(0, 5)}`, nm(o))
+  header(d, 'Progressão de Carga', `${f.treino ? `Treino ${f.treino} · ` : ''}${mode === 'semana' ? `Semana de ${fmtBR(wk).slice(0, 5)} · cada exercício × a vez anterior` : `${weeks.length} semanas · ${fmtBR(weeks[0]).slice(0, 5)} a ${fmtBR(addDaysISO(wk, 6)).slice(0, 5)}`}`, nm(o))
   let y = 92
   const compared = rows.filter((r) => r.status !== 'new')
   const up = rows.filter((r) => r.status === 'up').length
@@ -1228,80 +1216,113 @@ export function templateL(mode: 'semana' | 'mes', weeks: string[], rows: LoadRow
   })
   y += 46
 
-  // 3) linhas por exercício, agrupadas por treino (A, B, C…); dentro do treino, quem mais evoluiu primeiro
+  // 3) exercícios com comparação: gráfico de linha por exercício (padrão aprovado), agrupados por treino;
+  //    "1ª vez" vai para uma lista compacta no fim (um ponto só não é evolução)
   const RANKL = { up: 0, same: 1, down: 2, new: 3 } as const
-  rows = [...rows].sort((a, b) => a.label.localeCompare(b.label) || RANKL[a.status] - RANKL[b.status] || (b.pct ?? 0) - (a.pct ?? 0))
-  const rowH = mode === 'semana' ? 36 : 44
-  const groupH = 16
-  const colX0 = PAGE.m + 118, colX1 = PAGE.m + W - 66
-  const drawHeadRow = () => {
-    if (mode === 'mes') {
-      const cw = (colX1 - colX0) / weeks.length
-      weeks.forEach((w, i) => text(d, fmtBR(w).slice(0, 5), colX0 + cw * i + cw / 2, y + 6, { size: 5.8, bold: true, c: C.sub, align: 'center' }))
-      y += 12
-    }
+  const sorted = [...rows].sort((a, b) => a.label.localeCompare(b.label) || RANKL[a.status] - RANKL[b.status] || (b.pct ?? 0) - (a.pct ?? 0))
+  const lined = sorted.filter((r) => r.status !== 'new' && r.points.filter(Boolean).length > 1)
+  // filtro: só os que subiram / só os que caíram (sem a lista de primeiro registro)
+  const withLine = f.only ? lined.filter((r) => r.status === f.only) : lined
+  const firsts = f.only ? [] : sorted.filter((r) => !lined.includes(r))
+  if (f.only && !withLine.length) text(d, f.only === 'up' ? 'Nenhum exercício subiu no período.' : 'Nenhum exercício caiu no período.', PAGE.m, y + 14, { size: 8.5, bold: true, c: C.sub })
+  const grid = style === 'grade'
+  const cardH = grid ? 76 : 70, groupH = 15
+  const cols = grid ? 2 : 1, gap = 8, cw = (W - gap * (cols - 1)) / cols
+  const newPage = () => {
+    d.addPage([PAGE.w, PAGE.h], 'portrait')
+    y = 28
+    text(d, 'PROGRESSÃO DE CARGA · CONTINUAÇÃO', PAGE.m, y, { size: 6.5, bold: true, c: C.sub })
+    chartSeal(d, PAGE.m + W, y)
+    y += 12
   }
-  sectionTitle(d, mode === 'semana' ? 'Exercício a exercício' : 'Carga por semana (melhor série)', y + 6)
-  chartSeal(d, PAGE.m + W, y + 6)
-  y += 16
-  drawHeadRow()
-  let group = ''
-  for (const r of rows) {
-    const newGroup = r.label !== group
-    if (y + rowH + (newGroup ? groupH : 0) > BOTTOM) {
-      d.addPage([PAGE.w, PAGE.h], 'portrait')
-      y = 28
-      text(d, 'PROGRESSÃO DE CARGA · CONTINUAÇÃO', PAGE.m, y, { size: 6.5, bold: true, c: C.sub })
-      chartSeal(d, PAGE.m + W, y)
-      y += 12
-      drawHeadRow()
-      group = ''
-    }
+  if (withLine.length) {
+    sectionTitle(d, `${mode === 'semana' ? 'Esta semana × a vez anterior' : 'Evolução de carga'}${f.only === 'up' ? ' · subiram' : f.only === 'down' ? ' · caíram' : ''}`, y + 6)
+    chartSeal(d, PAGE.m + W, y + 6)
+    y += 16
+  }
+  let group = '', col = 0
+  for (const r of withLine) {
     if (r.label !== group) {
+      if (col) { y += cardH + 5; col = 0 }
+      if (y + groupH + cardH > BOTTOM) newPage()
       group = r.label
       text(d, `TREINO ${r.label}`, PAGE.m + 2, y + 10, { size: 7, bold: true, c: C.heavy })
-      fill(d, C.grid)
-      d.rect(PAGE.m + 52, y + 7, W - 52, 0.8, 'F')
+      fill(d, C.grid); d.rect(PAGE.m + 52, y + 7, W - 52, 0.8, 'F')
       y += groupH
     }
-    const t = tone(r)
-    card(d, PAGE.m, y, W, rowH - 6, '#FFFFFF')
-    fill(d, t.ink === NEW.ink ? C.grid : t.ink)
-    d.roundedRect(PAGE.m, y, 3, rowH - 6, 1.5, 1.5, 'F')
-    const name = r.name.length > 21 ? r.name.slice(0, 20) + '…' : r.name
-    if (mode === 'semana') {
-      const [a, b] = r.points
-      text(d, name, PAGE.m + 10, y + 13, { size: 8.3, bold: true })
-      text(d, a ? `antes ${kgTxt(a, r.perSide)} · ${fmtBR(a.date).slice(0, 5)}` : 'primeira vez com carga', PAGE.m + 10, y + 24, { size: 6.2, c: C.sub })
-      text(d, kgTxt(b, r.perSide), colX0 + 8, y + 19, { size: 9.5, bold: true, c: C.ink })
-    } else {
-      text(d, name, PAGE.m + 10, y + 15, { size: 8.3, bold: true })
-      if (r.perSide) text(d, 'kg por lado', PAGE.m + 10, y + 26, { size: 6, c: C.sub })
-      // linha (padrão da evolução de carga): um ponto por semana, kg escrito, maior carga preenchida
-      const cw = (colX1 - colX0) / weeks.length
-      const vals = r.points.map((p) => p?.kg).filter((v): v is number => v != null)
-      const hi = Math.max(...vals, 1), lo = Math.min(...vals)
-      const span = Math.max(hi - lo, hi * 0.08, 1)
-      const top0 = y + 14, hLine = rowH - 26
-      const xy = r.points.map((p, i) => p ? [colX0 + cw * i + cw / 2, top0 + hLine - ((p.kg - lo) / span) * hLine] as const : null)
-      const ok = xy.filter((q): q is readonly [number, number] => !!q)
-      stroke(d, r.status === 'down' ? DOWN.ink : C.heavy); d.setLineWidth(1.4)
-      for (let k = 1; k < ok.length; k++) d.line(ok[k - 1][0], ok[k - 1][1], ok[k][0], ok[k][1])
-      const topI = r.points.findIndex((p) => p?.kg === hi)
-      r.points.forEach((p, i) => {
-        const q = xy[i]
-        if (!p || !q) { text(d, '·', colX0 + cw * i + cw / 2, y + rowH - 14, { size: 9, c: '#CBD5E1', align: 'center' }); return }
-        const ink = r.status === 'down' ? DOWN.ink : C.heavy
-        fill(d, i === topI ? ink : '#FFFFFF'); stroke(d, ink); d.setLineWidth(1.1); d.circle(q[0], q[1], 2.3, 'FD')
-        text(d, kgN(p.kg), q[0], q[1] - 4.5, { size: 5.8, bold: i === topI, c: i === topI ? ink : C.ink, align: 'center' })
-      })
-    }
-    statusPill(d, PAGE.m + W - 8, y + 6, r)
-    y += rowH
+    if (col === 0 && y + cardH > BOTTOM) newPage()
+    loadCard(d, PAGE.m + col * (cw + gap), y, cw, cardH, r, mode === 'mes' ? weeks : null, grid)
+    col = (col + 1) % cols
+    if (col === 0) y += cardH + 5
   }
-  if (y + 14 <= BOTTOM) text(d, 'Melhor série de trabalho de cada exercício (aquecimento fora).', PAGE.m, y + 6, { size: 5.8, c: '#94A3B8' })
+  if (col) y += cardH + 5
+
+  // primeiros registros: só reps × kg, em duas colunas
+  if (firsts.length) {
+    const lh = 15, n2 = Math.ceil(firsts.length / 2)
+    if (y + 22 + Math.min(n2, 3) * lh > BOTTOM) newPage()
+    text(d, 'PRIMEIRO REGISTRO', PAGE.m + 2, y + 10, { size: 7, bold: true, c: C.sub })
+    fill(d, C.grid); d.rect(PAGE.m + 80, y + 7, W - 80, 0.8, 'F')
+    y += 18
+    const fw = (W - 8) / 2
+    firsts.forEach((r, i) => {
+      const cx = PAGE.m + (i % 2) * (fw + 8)
+      if (i % 2 === 0 && y + lh > BOTTOM) newPage()
+      const last = [...r.points].reverse().find(Boolean) ?? null
+      const nmF = r.name.length > 20 ? r.name.slice(0, 19) + '…' : r.name
+      text(d, nmF, cx + 2, y + 9, { size: 7.2, c: C.ink })
+      text(d, kgTxt(last, r.perSide), cx + fw - 2, y + 9, { size: 7.2, bold: true, c: C.ink, align: 'right' })
+      fill(d, C.grid); d.rect(cx, y + 13, fw, 0.5, 'F')
+      if (i % 2 === 1 || i === firsts.length - 1) y += lh
+    })
+  }
+  if (y + 14 <= BOTTOM) text(d, 'Melhor série de trabalho de cada exercício (aquecimento fora).', PAGE.m, y + 8, { size: 5.8, c: '#94A3B8' })
   signature(d)
   return d
+}
+
+/** Cartão de um exercício: nome, ganho no canto e a linha da carga (kg em cada ponto, data embaixo, maior carga preenchida). */
+function loadCard(d: jsPDF, x: number, y: number, w: number, h: number, r: LoadRow, weeks: string[] | null, small: boolean) {
+  const t = tone(r)
+  card(d, x, y, w, h, '#FFFFFF')
+  fill(d, t.ink); d.roundedRect(x, y, 3, h, 1.5, 1.5, 'F')
+  const maxName = small ? 18 : 30
+  text(d, r.name.length > maxName ? r.name.slice(0, maxName - 1) + '…' : r.name, x + 10, y + 14, { size: small ? 7.8 : 8.8, bold: true })
+  if (r.perSide) text(d, 'kg por lado', x + 10, y + 24, { size: 5.8, c: C.sub })
+  // ganho no canto: ▲ +5 kg (ou +2 reps), e a força estimada embaixo
+  const g = pillText(r)
+  const gs = small ? 9 : 11
+  text(d, g, x + w - 10, y + 15, { size: gs, bold: true, c: t.ink, align: 'right' })
+  d.setFont('helvetica', 'bold'); d.setFontSize(gs)
+  if (r.status === 'up' || r.status === 'down') iconTrend(d, x + w - 10 - d.getTextWidth(g) - 7, y + 11.5, small ? 5 : 6, r.status === 'up', t.ink)
+  if (r.pct != null && r.status !== 'same' && Math.abs(r.pct) >= 1) text(d, `${r.pct > 0 ? '+' : '-'}${Math.round(Math.abs(r.pct))}% força`, x + w - 10, y + 24, { size: 5.8, c: t.ink, align: 'right' })
+  // linha: um lugar por semana (semana sem registro fica vazia), só os pontos com carga
+  const slots = weeks ?? r.points.map((p) => p?.date ?? '')
+  const pad = small ? 16 : 26
+  const box = { x: x + pad, y: y + 42, w: w - pad * 2, h: small ? 12 : 12 }
+  const step = slots.length > 1 ? box.w / (slots.length - 1) : 0
+  const vals = r.points.map((p) => p?.kg).filter((v): v is number => v != null)
+  const hi = Math.max(...vals), lo = Math.min(...vals)
+  const span = Math.max(hi - lo, hi * 0.08, 1)
+  const ink = r.status === 'down' ? DOWN.ink : C.heavy
+  const pts = r.points.map((p, i) => (p ? { p, x: box.x + step * i, y: box.y + box.h - ((p.kg - lo) / span) * box.h } : null))
+  const ok = pts.filter((q): q is NonNullable<typeof q> => !!q)
+  stroke(d, ink); d.setLineWidth(small ? 1.4 : 1.7)
+  for (let k = 1; k < ok.length; k++) d.line(ok[k - 1].x, ok[k - 1].y, ok[k].x, ok[k].y)
+  // maior carga = a mais recente entre as iguais (preenchida)
+  let topI = -1
+  r.points.forEach((p, i) => { if (p?.kg === hi) topI = i })
+  const firstI = r.points.findIndex(Boolean)
+  // semana: reps × kg em cada ponto (mostra quando subiu só nas repetições)
+  const lab = (b: BestSet) => (weeks ? kgN(b.kg) : kgTxt(b, false).replace(' kg', ''))
+  slots.forEach((s, i) => {
+    const q = pts[i]
+    const lx = box.x + step * i
+    if (!q) { if (!small) text(d, fmtBR(s).slice(0, 5), lx, y + h - 6, { size: 5.4, c: '#CBD5E1', align: 'center' }); return }
+    fill(d, i === topI ? ink : '#FFFFFF'); stroke(d, ink); d.setLineWidth(1.2); d.circle(q.x, q.y, small ? 2.3 : 2.7, 'FD')
+    text(d, lab(q.p), q.x, q.y - 5, { size: small ? 6.2 : 7, bold: true, c: i === topI ? ink : C.ink, align: 'center' })
+    if (!small || i === firstI || i === topI) text(d, fmtBR(q.p.date).slice(0, 5), lx, y + h - 6, { size: 5.6, c: C.sub, align: 'center' })
+  })
 }
 const addDaysISO = (iso: string, n: number) => {
   const x = new Date(iso + 'T12:00:00')

@@ -30,6 +30,11 @@ export default function Reports() {
   const [month, setMonth] = useState(params.get('mes') ?? toISODate(new Date()).slice(0, 7))
   const [sessionId, setSessionId] = useState('')
   const [loadMode, setLoadMode] = useState<'semana' | 'mes'>(params.get('modo') === 'mes' ? 'mes' : 'semana')
+  // progressão de carga: um treino só (A, B…) e só os que subiram / caíram
+  const [loadTreino, setLoadTreino] = useState('')
+  const [loadOnly, setLoadOnly] = useState<'' | 'up' | 'down'>('')
+  useEffect(() => setLoadTreino(''), [studentId])
+  const treinos = useLiveQuery(async () => (studentId ? [...new Set((await db.sessions.where('student_id').equals(studentId).toArray()).filter((x) => !x._deleted && x.exercises.length).map((x) => x.label.replace('Treino ', '')))].sort() : []), [studentId]) ?? []
   const isPresencial = useLiveQuery(async () => (studentId ? (await db.students.get(studentId))?.modality === 'presencial' : false), [studentId]) ?? false
   // consultoria: a progressão de carga vale quando o aluno mandou as cargas pelo app dele
   const hasLoads = useLiveQuery(async () => (studentId ? (await db.sessions.where('student_id').equals(studentId).toArray()).some((s) => !s._deleted && s.exercises.some((e) => e.load_kg || e.loads?.some(Boolean))) : false), [studentId]) ?? false
@@ -89,7 +94,8 @@ export default function Reports() {
     } else if (tpl === 'L') {
       // progressão de carga: só faz sentido no presencial (consultoria não registra carga)
       const lp = await buildLoadProgress(s, loadMode, single)
-      make = () => templateL(loadMode, lp.weeks, lp.rows, o)
+      const rowsL = loadTreino ? lp.rows.filter((r) => r.label === loadTreino) : lp.rows
+      make = () => templateL(loadMode, lp.weeks, rowsL, o, { treino: loadTreino || undefined, only: loadOnly || undefined })
       name = `progressao-carga-${first}-${loadMode}-${lp.weeks[lp.weeks.length - 1]}.pdf`
     } else if (tpl === 'W') {
       if (!before || !after) return
@@ -181,6 +187,19 @@ export default function Reports() {
                 </select>
               </label>
             )}
+            {treinos.length > 1 && (
+              <label className="f">Treino
+                <select id="report-load-treino" value={loadTreino} onChange={(e) => setLoadTreino(e.target.value)}>
+                  <option value="">Todos</option>
+                  {treinos.map((t) => <option key={t} value={t}>Treino {t}</option>)}
+                </select>
+              </label>
+            )}
+            <div className="chips">
+              <button className={`chip sm ${loadOnly === '' ? 'on' : ''}`} onClick={() => setLoadOnly('')}>Todos os exercícios</button>
+              <button className={`chip sm ${loadOnly === 'up' ? 'on' : ''}`} onClick={() => setLoadOnly('up')}>Só os que subiram</button>
+              <button className={`chip sm ${loadOnly === 'down' ? 'on' : ''}`} onClick={() => setLoadOnly('down')}>Só os que caíram</button>
+            </div>
           </>)}
           {tpl === 'E' && (weeks.length ? (
             <label className="f">Semana

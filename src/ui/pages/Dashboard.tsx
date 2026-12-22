@@ -144,7 +144,7 @@ export default function Dashboard() {
         {late.length > 0 && <div className="alert-line danger"><AlertCircle size={15} strokeWidth={2} /><span><b>Mensalidade atrasada</b> · {names(late)}</span></div>}
         {overdue.length > 0 && <div className="alert-line warn"><Wallet size={15} strokeWidth={1.8} /><span><b>Vencimento passou</b> (confira se pagou) · {names(overdue, (s) => fmtBR(s.due_date!).slice(0, 5))}</span></div>}
         {dueSoon.length > 0 && <div className="alert-line"><Wallet size={15} strokeWidth={1.8} /><span><b>Vence em até 3 dias</b> · {names(dueSoon, (s) => s.due_date ? fmtBR(s.due_date).slice(0, 5) : `dia ${s.due_day}`)}</span></div>}
-        {changes.length > 0 && <div className="alert-line warn"><Bell size={15} strokeWidth={1.8} /><span><b>Troca de treino</b> · {changes.map(({ s, st }, i) => <span key={s.id}>{i ? ' · ' : ''}<Link to={`/consultoria?aluno=${s.id}`}>{titleCase(s.full_name)}</Link> ({st.label})</span>)}</span></div>}
+        {changes.length > 0 && <div className="alert-line warn"><Bell size={15} strokeWidth={1.8} /><span><b>Troca de treino</b> · {changes.map(({ s, st }, i) => <span key={s.id}>{i ? ' · ' : ''}<Link to={`/alunos/${s.id}?aba=treinos`}>{titleCase(s.full_name)}</Link> ({st.label})</span>)}</span></div>}
       </div>)}
 
       <WeeklyFeedback students={students.filter((s) => !prime.has(s.id))} />
