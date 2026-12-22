@@ -1,5 +1,5 @@
 import * as E from './engine.js'
-import { Corretor, deFrente } from './bank.js'
+import { Corretor, deFrente, alvoVec } from './bank.js'
 
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0'
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task'
@@ -184,6 +184,22 @@ function uploadStage(msg, pct) {
   $('pbar').firstElementChild.style.width = `${Math.round((pct ?? 0) * 100)}%`
 }
 
+/** Mostra o trecho do erro no vídeo original para o treinador decidir se mantém ou descarta. */
+function verErro(i) {
+  const l = S.revisao[i], v = $('vid')
+  openSheet(`<h3 style="margin:4px 0 8px">${esc(l.msg.replace(/\.$/, ''))} · ${mmss(l.t0)}</h3>
+    <video id="vrV" src="${v._url}" controls playsinline muted style="width:100%;max-height:60vh;border-radius:10px;background:#000"></video>
+    <div class="actions" style="margin-top:8px"><button id="vrK" class="primary">É erro (manter)</button><button id="vrD">Não é erro (descartar)</button></div>`, (r) => {
+    const tv = r.querySelector('#vrV')
+    const ir = () => { tv.currentTime = Math.max(0, l.t0 - 1); tv.play().catch(() => {}) }
+    tv.onloadedmetadata = ir
+    tv.ontimeupdate = () => { if (tv.currentTime > l.t1 + 0.8) { tv.pause(); tv.currentTime = Math.max(0, l.t0 - 1) } }
+    const fim = (keep) => { l.keep = keep; tv.pause(); closeSheet(); renderReport(); show('report') }
+    r.querySelector('#vrK').onclick = () => fim(true)
+    r.querySelector('#vrD').onclick = () => fim(false)
+  })
+}
+
 /** Corte do vídeo enviado: o aluno liga a câmera, anda até o exercício e se prepara. Só o trecho marcado é analisado. */
 function askTrim(v) {
   const dur = v.duration
@@ -193,6 +209,7 @@ function askTrim(v) {
     openSheet(`<h3 style="margin:4px 0 8px">Cortar o vídeo</h3>
       <video id="trV" src="${v._url}" controls playsinline muted style="width:100%;max-height:52vh;border-radius:10px;background:#000"></video>
       <p class="note" id="trT" style="text-align:center;margin:8px 0"></p>
+      <p class="note" style="text-align:center;margin:0 0 8px">Para a análise ficar certa: corpo inteiro no quadro, roupa justa e câmera parada.</p>
       <div class="actions"><button id="trA">Começar aqui</button><button id="trB">Terminar aqui</button></div>
       <div class="actions" style="margin-top:8px"><button id="trGo" class="primary">Analisar este trecho</button><button id="trAll">Vídeo todo</button><button id="trX">Cancelar</button></div>`, (r) => {
       const tv = r.querySelector('#trV'), lab = r.querySelector('#trT')
@@ -251,6 +268,12 @@ async function openFile(f) {
     $('camHelp').innerHTML = msg; $('camHelp').hidden = false
   }
 }
+
+/** Erros apontados na análise: o treinador confere e descarta o que não é erro antes de gerar o vídeo. */
+function guardarRevisao() {
+  S.revisao = (S.cor?.log ?? []).map((l) => ({ id: l.id, msg: l.msg, t0: l.t0, t1: l.t1 ?? l.t0 + 1, keep: true }))
+}
+const mmss = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`
 
 async function analyzeUpload(v) {
   const ex = S.ex, W = v.videoWidth, H = v.videoHeight, T0 = S.trim?.a ?? 0, dur = S.trim?.b ?? v.duration
@@ -318,6 +341,7 @@ async function analyzeUpload(v) {
     })
     if (S.abort) return
     S.auto = false
+    guardarRevisao()
     await finish()
     return
   }
@@ -334,6 +358,7 @@ async function analyzeUpload(v) {
   }
   if (S.abort) return
   S.auto = false
+  guardarRevisao()
   await finish()
 }
 
@@ -652,6 +677,27 @@ function plumbOffset(F, sd, px, mpp) {
   return kp ? { kp, cm: (kp.x - px) * facingOf(F, s) * mpp * 100 } : null
 }
 
+/** Fantasma verde: o segmento do jeito certo, calculado do quadro (só onde o alvo é medido: quadril, joelho, tronco). */
+function fantasma(ctx, F, est, u, sd) {
+  const s = nearSide(F, sd), f = facingOf(F, s)
+  for (const e of est.ativos) {
+    const vec = e.alvo && alvoVec(e, F, s, S.sess, f)
+    if (!vec || Math.hypot(vec.x, vec.y) < 8 * u) continue
+    ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round'
+    for (const [a, b] of e.seg) {
+      const A = E.pt(F, a, s), B = E.pt(F, b, s)
+      if (!A || !B) continue
+      const mv = (p, part) => (part === e.alvo.p ? { x: p.x + vec.x, y: p.y + vec.y } : p)
+      const A2 = mv(A, a), B2 = mv(B, b)
+      if (A2 === A && B2 === B) continue
+      ctx.strokeStyle = 'rgba(0,230,118,.78)'; ctx.lineWidth = 6 * u
+      ctx.beginPath(); ctx.moveTo(A2.x, A2.y); ctx.lineTo(B2.x, B2.y); ctx.stroke()
+      for (const [p, o] of [[A2, A], [B2, B]]) if (p !== o) { ctx.fillStyle = 'rgba(0,230,118,.9)'; ctx.beginPath(); ctx.arc(p.x, p.y, 7 * u, 0, Math.PI * 2); ctx.fill() }
+    }
+    ctx.restore()
+  }
+}
+
 function draw(ctx, F) {
   const { W, H } = F
   const u = U(W, H)
@@ -659,6 +705,7 @@ function draw(ctx, F) {
   const est = sess && S.cor ? S.cor.push(F, sess) : { ativos: [] }
   const seg = (l) => new Set(l.flatMap((e) => e.seg.map(([a, b]) => `${a}-${b}`)))
   if (F.lm) skeleton(ctx, F, seg(est.ativos))
+  if (F.lm && sess && est.ativos.length) fantasma(ctx, F, est, u, sess.side)
   if (!sess || S.mode === 'framing') return
   // topo: só exercício e fase
   const nome = S.ex.name.toUpperCase(), fase = est.exec ? 'Executando' : 'Preparando'
@@ -681,7 +728,7 @@ function flashBanner(ctx, W, H, u, est, sess) {
     ctx.fillStyle = el > MAX_S - 10 ? '#ffd60a' : '#fff'; ctx.fillText(txt, W - wdt - 8 * u + 8 * u, 8 * u + 20 * u)
   }
   const erro = est.ativos[0]
-  const f = erro ? { cor: 'rgba(200,20,20,.97)', text: `× ${erro.msg.replace(/\.$/, '')}` }
+  const f = est.aviso ? { cor: 'rgba(190,130,0,.97)', text: `⚠ ${est.aviso}` } : erro ? { cor: 'rgba(200,20,20,.97)', text: `× ${erro.msg.replace(/\.$/, '')}` }
     : est.ver ? { cor: 'rgba(20,140,60,.96)', text: est.ver.tipo === 'corrigido' ? '✓ Corrigido' : '✓ Certo' } : null
   if (!f) return
   const h = 56 * u, x = 8 * u, w = W - 16 * u, y = H - h - 10 * u
@@ -973,7 +1020,7 @@ async function renderExport(opts) {
   const report = S.sess, sum = S.entry, W = v.videoWidth, H = v.videoHeight, T0 = S.trim?.a ?? 0, dur = S.trim?.b ?? v.duration
   const rows = report.reps.map((r) => packRep(r, 0))
   const fresh = new E.Session(S.ex, { side: S.sideUsed, heightCm: num('height') })
-  S.cor = new Corretor(S.ex)
+  S.cor = new Corretor(S.ex, (S.revisao || []).filter((x) => !x.keep))
   for (const F of S.calibFrames || []) fresh.calibrate(F)
   S.abort = false; S.auto = true; S.source = 'file'; S.mode = 'running'; S.flash = null; S.live = null; S.plumbBuf = []; S.sess = fresh; S.showPath = false
   cv.width = W; cv.height = H
@@ -1123,7 +1170,8 @@ function renderReport(cmpDays = null) {
     S.saved ? 'Análise salva neste aparelho.' : reps.length ? 'Não foi possível salvar no aparelho (armazenamento bloqueado).' : '',
   ].filter(Boolean).join(' ')}</p>
 
-  ${(S.cor?.log?.length) ? `<h2>Onde começou a falha</h2><p class="note">${S.cor.log.map((l) => `<b>${esc(l.msg.replace(/\.$/, ''))}</b> a partir de ${Math.floor(l.t0 / 60)}:${String(Math.floor(l.t0 % 60)).padStart(2, '0')}`).join('<br>')}</p>` : ''}
+  ${S.revisao?.length ? `<h2>Revisão do treinador</h2><p class="note">Onde começou cada falha. Desmarque o que não é erro: só o que ficar marcado entra no vídeo anotado.</p>
+  ${S.revisao.map((l, i) => `<div class="rv"><label><input type="checkbox" data-rv="${i}" ${l.keep ? 'checked' : ''}> <b>${esc(l.msg.replace(/\.$/, ''))}</b> · ${mmss(l.t0)}</label> <button data-rvv="${i}">Ver</button></div>`).join('')}` : ''}
 
   ${reps.length ? `<h2>Amplitude por repetição</h2><p class="note">${reps.map((r) => `${r.n}ª: <b class="${r.complete === false ? 'bad' : ''}">${r.complete === false ? 'incompleta' : 'completa'}</b>`).join(' · ')}</p>` : ''}
 
@@ -1190,6 +1238,8 @@ function renderReport(cmpDays = null) {
     $('rvSh').onclick = () => shareVideo(S.recBlob, vname(sum.id, S.recBlob))
     $('rvDl').onclick = () => download(S.recBlob, vname(sum.id, S.recBlob))
   }
+  document.querySelectorAll('[data-rv]').forEach((c) => { c.onchange = () => { S.revisao[+c.dataset.rv].keep = c.checked } })
+  document.querySelectorAll('[data-rvv]').forEach((b) => { b.onclick = () => verErro(+b.dataset.rvv) })
   if ($('exGen')) $('exGen').onclick = () => renderExport({ path: false, target: false })
   $('rNew').onclick = () => { renderHistory(); show('setup') }
   if ($('cmp30')) $('cmp30').onclick = () => renderReport(30)
@@ -1242,4 +1292,4 @@ $('flip').onclick = async () => {
 }
 $('modal').onclick = (e) => { if (e.target === $('modal')) { closeSheet(); S.trimCancel?.(); S.trimCancel = null } }
 
-if (location.hash === '#teste') window.__t = { S, draw, E, Corretor, askTrim }
+if (location.hash === '#teste') window.__t = { S, draw, E, Corretor, askTrim, verErro }

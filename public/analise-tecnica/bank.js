@@ -5,7 +5,7 @@
 //   regra: { m: métrica, op: '>' | '<', v: limite } sobre METRICAS (abaixo).
 //   seg:  segmentos do corpo que ficam vermelhos (só isso é desenhado; `alvo` não aparece na tela). msg: até 6 palavras.
 // Ponto oculto ou sem confiança = métrica nula = nunca vira erro.
-import { pt, mid, trunkLean, jointAngle, dist, isLateral } from './engine.js'
+import { pt, mid, trunkLean, jointAngle, dist, isLateral, IDX } from './engine.js'
 
 const TR = [['shoulder', 'hip']], PERNA = [['hip', 'knee'], ['knee', 'ankle']], BRACO = [['shoulder', 'elbow'], ['elbow', 'wrist']]
 const E_ = (id, o) => ({ id, ...o })
@@ -40,9 +40,9 @@ export const BANK = {
       E_('kneefix', { regra: { m: 'joelho', op: '<', v: 125 }, seg: PERNA, alvo: { p: 'knee', d: 'tras' }, msg: 'Menos joelho, quadril para trás' }),
       E_('arch', { regra: { m: 'troncoTras', op: '>', v: 15 }, seg: TR, alvo: { p: 'shoulder', d: 'frente' }, msg: 'Fique reto, sem inclinar para trás' }),
     ] },
-  supino: { nome: 'Supino', alias: ['supino reto', 'bench press'], equip: 'Barra e banco', cam: 'De lado', erros: [] },
-  inclinado: { nome: 'Supino inclinado', alias: ['inclinado', 'supino inclinado'], equip: 'Barra ou halteres e banco', cam: 'De lado', erros: [] },
-  supinohalter: { nome: 'Supino com halteres (de frente)', alias: ['supino halteres', 'supino com halter'], equip: 'Halteres e banco', cam: 'De frente',
+  supino: { vistaOk: 'lateral', conf: .8, nome: 'Supino', alias: ['supino reto', 'bench press'], equip: 'Barra e banco', cam: 'De lado', erros: [] },
+  inclinado: { vistaOk: 'lateral', conf: .8, nome: 'Supino inclinado', alias: ['inclinado', 'supino inclinado'], equip: 'Barra ou halteres e banco', cam: 'De lado', erros: [] },
+  supinohalter: { vistaOk: 'frontal', conf: .8, nome: 'Supino com halteres (de frente)', alias: ['supino halteres', 'supino com halter'], equip: 'Halteres e banco', cam: 'De frente',
     erros: [E_('sym', { usa: 'sym', seg: BRACO, alvo: { p: 'wrist', d: 'cima' }, msg: 'Suba os dois braços igual' })] },
   desenvolvimento: { nome: 'Desenvolvimento (ombros)', alias: ['desenvolvimento', 'militar', 'shoulder press'], equip: 'Halteres ou barra', cam: 'De lado',
     erros: [E_('arch', { regra: { m: 'troncoTras', op: '>', v: 15 }, seg: TR, alvo: { p: 'shoulder', d: 'frente' }, msg: 'Costelas para baixo, sem arquear' })] },
@@ -58,12 +58,12 @@ export const BANK = {
       E_('sym', { usa: 'sym', seg: BRACO, alvo: { p: 'wrist', d: 'cima' }, msg: 'Suba os dois lados igual' }),
       E_('sway', { usa: 'sway', seg: TR, alvo: { p: 'hip', d: 'baixo' }, msg: 'Corpo parado, sem balançar' }),
     ] },
-  remada: { nome: 'Remada curvada', alias: ['remada curvada', 'remada com barra', 'bent over row'], equip: 'Barra', cam: 'De lado',
+  remada: { vistaOk: 'lateral', conf: .8, nome: 'Remada curvada', alias: ['remada curvada', 'remada com barra', 'bent over row'], equip: 'Barra', cam: 'De lado',
     erros: [
       E_('hinge', { usa: 'hinge', seg: TR, alvo: { p: 'shoulder', d: 'baixo' }, msg: 'Tronco inclinado, sem subir' }),
       E_('sway', { usa: 'sway', seg: TR, alvo: { p: 'shoulder', d: 'baixo' }, msg: 'Tronco firme, sem impulso' }),
     ] },
-  remadamaq: { nome: 'Remada sentada (máquina / baixa)', alias: ['remada sentada', 'remada baixa', 'remada máquina', 'seated row'], equip: 'Máquina ou polia baixa', cam: 'De lado',
+  remadamaq: { vistaOk: 'lateral', conf: .8, nome: 'Remada sentada (máquina / baixa)', alias: ['remada sentada', 'remada baixa', 'remada máquina', 'seated row'], equip: 'Máquina ou polia baixa', cam: 'De lado',
     erros: [E_('sway', { usa: 'sway', seg: TR, alvo: { p: 'shoulder', d: 'cima' }, msg: 'Tronco parado, puxe com as costas' })] },
   rosca: { nome: 'Rosca direta', alias: ['rosca', 'rosca direta', 'biceps curl'], equip: 'Barra ou halteres', cam: 'De lado',
     erros: [
@@ -72,14 +72,14 @@ export const BANK = {
     ] },
   tricepspolia: { nome: 'Tríceps na polia', alias: ['tríceps polia', 'triceps polia', 'tríceps corda', 'pushdown'], equip: 'Polia', cam: 'De lado',
     erros: [E_('sway', { usa: 'sway', seg: TR, alvo: { p: 'shoulder', d: 'cima' }, msg: 'Tronco parado, sem impulso' })] },
-  elevacao: { nome: 'Elevação lateral', alias: ['elevação lateral', 'lateral raise'], equip: 'Halteres', cam: 'De frente',
+  elevacao: { vistaOk: 'frontal', nome: 'Elevação lateral', alias: ['elevação lateral', 'lateral raise'], equip: 'Halteres', cam: 'De frente',
     erros: [
       E_('cap', { usa: 'cap', seg: [['shoulder', 'elbow']], alvo: { p: 'elbow', d: 'baixo' }, msg: 'Pare na altura do ombro' }),
       E_('sym', { usa: 'sym', seg: BRACO, alvo: { p: 'wrist', d: 'cima' }, msg: 'Suba os dois braços igual' }),
     ] },
-  frontal: { nome: 'Elevação frontal', alias: ['elevação frontal', 'front raise'], equip: 'Halteres', cam: 'De lado',
+  frontal: { vistaOk: 'lateral', nome: 'Elevação frontal', alias: ['elevação frontal', 'front raise'], equip: 'Halteres', cam: 'De lado',
     erros: [E_('sway', { usa: 'sway', seg: TR, alvo: { p: 'shoulder', d: 'cima' }, msg: 'Tronco parado, sem impulso' })] },
-  voador: { nome: 'Voador / crucifixo', alias: ['voador', 'crucifixo', 'peck deck', 'fly'], equip: 'Máquina ou halteres', cam: 'De frente',
+  voador: { vistaOk: 'frontal', nome: 'Voador / crucifixo', alias: ['voador', 'crucifixo', 'peck deck', 'fly'], equip: 'Máquina ou halteres', cam: 'De frente',
     erros: [E_('sym', { usa: 'sym', seg: BRACO, alvo: { p: 'wrist', d: 'dentro' }, msg: 'Feche os dois braços igual' })] },
   legpress: { nome: 'Leg press 45°', alias: ['leg press', 'leg 45', 'leg'], equip: 'Máquina', cam: 'De lado',
     erros: [E_('back', { usa: 'back', seg: TR, alvo: { p: 'shoulder', d: 'tras' }, msg: 'Quadril e costas no banco' })] },
@@ -150,10 +150,20 @@ export function alvoVec(e, F, s, sess, f) {
 const OPS = { '>': (a, b) => a > b, '<': (a, b) => a < b }
 
 // ---- corretor: um por vídeo. Erro por quadro; veredito ("Certo"/"Corrigido") só quando uma execução inteira termina.
-const HOLD = 0.2, MIN_ERRO = 0.5, VEREDITO = 2.2
+const N_JANELA = 6, M_ERRO = 4, MIN_ERRO = 0.5, VEREDITO = 2.2, AVISO_S = 1
+/** Largura dos ombros em relação ao tronco: ~0 = de lado, >0.7 = de frente. */
+function razaoOmbro(F) {
+  const a = F.lm?.[11], c = F.lm?.[12], d = F.lm?.[23], e = F.lm?.[24]
+  if (!a || !c || !d || !e) return null
+  const tr = Math.hypot(((a.x + c.x) - (d.x + e.x)) / 2 * F.W, ((a.y + c.y) - (d.y + e.y)) / 2 * F.H)
+  return tr > 0 ? (Math.abs(a.x - c.x) * F.W) / tr : null
+}
 export class Corretor {
-  constructor(ex) {
+  /** ignorar: erros que o treinador descartou na revisão ({id, t0, t1}). */
+  constructor(ex, ignorar = []) {
     this.ex = ex
+    this.ignorar = ignorar
+    this.avisoDesde = null
     this.def = BANK[ex.id] ?? { erros: [] }
     this.st = {}
     this.log = []
@@ -165,9 +175,20 @@ export class Corretor {
     this.out = { ativos: [], verdes: [], ver: null }
   }
 
+  /** Pontos do segmento com confiança baixa (ou ocultos): não se avalia, nunca vira erro. */
+  confiavel(e, F, s) {
+    const min = this.def.conf ?? 0.7
+    for (const par of e.seg) for (const p of par) {
+      const i = IDX[p]?.[s]
+      if (i == null || (F.lm?.[i]?.visibility ?? 0) < min) return false
+    }
+    return true
+  }
+
   viol(e, F, sess) {
     if (e.vista === 'frontal' && !deFrente(F)) return null
     const s = sess.side === 'both' ? lado(F, 'both') : sess.side
+    if (!this.confiavel(e, F, s)) return null
     if (e.regra) {
       const v = METRICAS[e.regra.m]?.(F, s, sess)
       return v == null ? null : OPS[e.regra.op](v, e.regra.v)
@@ -211,22 +232,30 @@ export class Corretor {
     const t = F.t
     if (F.lm) this.exec(F)
     const ativos = []
+    // vista errada (ex.: supino filmado de frente): em vez de corrigir, pede para filmar de outro jeito
+    const rz = F.lm ? razaoOmbro(F) : null
+    const vo = this.def.vistaOk
+    const errada = rz != null && ((vo === 'lateral' && rz > 0.8) || (vo === 'frontal' && rz < 0.25))
+    if (errada) this.avisoDesde ??= t; else this.avisoDesde = null
+    const aviso = errada && t - this.avisoDesde >= AVISO_S ? (vo === 'lateral' ? 'Filme de lado' : 'Filme de frente') : null
     for (const e of this.def.erros) {
-      const st = (this.st[e.id] ??= { on: false, since: null, off: null, at: 0 })
-      const v = F.lm ? this.viol(e, F, sess) : null
-      if (v === true) {
-        st.off = null; st.since ??= t
-        if (!st.on && t - st.since >= HOLD) { st.on = true; st.at = t; this.log.push({ id: e.id, msg: e.msg, t0: st.since, t1: null }); this.ep?.errs.add(e.id) }
-        if (st.on) this.ep?.errs.add(e.id)
-      } else {
-        st.since = null
-        if (st.on) { st.off ??= t; if (t - st.off >= HOLD && t - st.at >= MIN_ERRO) { st.on = false; const l = this.log.findLast((x) => x.id === e.id && x.t1 == null); if (l) l.t1 = st.off } }
+      const st = (this.st[e.id] ??= { on: false, win: [], at: 0 })
+      let v = F.lm && !aviso ? this.viol(e, F, sess) : null
+      if (v && this.ignorar.some((x) => x.id === e.id && t >= x.t0 - 0.3 && t <= (x.t1 ?? x.t0 + 1) + 0.3)) v = false
+      if (v != null) { st.win.push({ t, v }); if (st.win.length > N_JANELA) st.win.shift() } // ponto oculto não entra na janela
+      const n = st.win.filter((x) => x.v).length
+      if (!st.on && n >= M_ERRO) { // 4 dos últimos 6 quadros com o erro: confirma
+        st.on = true; st.at = t
+        this.log.push({ id: e.id, msg: e.msg, t0: st.win.find((x) => x.v).t, t1: null })
+      } else if (st.on && n <= 1 && t - st.at >= MIN_ERRO) {
+        st.on = false
+        const l = this.log.findLast((x) => x.id === e.id && x.t1 == null); if (l) l.t1 = t
       }
-      if (st.on) ativos.push(e)
+      if (st.on) { ativos.push(e); this.ep?.errs.add(e.id) }
     }
     if (this.ver && t > this.ver.until) this.ver = null
     const verdes = this.ver?.segs ? this.def.erros.filter((e) => this.ver.segs.includes(e.id)) : []
-    this.out = { ativos, verdes, ver: ativos.length ? null : this.ver, exec: !!this.ep }
+    this.out = { ativos, verdes, ver: ativos.length || aviso ? null : this.ver, exec: !!this.ep, aviso }
     return this.out
   }
 }
