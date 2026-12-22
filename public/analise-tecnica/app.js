@@ -689,9 +689,8 @@ function flashBanner(ctx, W, H, u, est, sess) {
     ctx.fillStyle = el > MAX_S - 10 ? '#ffd60a' : '#fff'; ctx.fillText(txt, W - wdt - 8 * u + 8 * u, 8 * u + 20 * u)
   }
   const erro = est.ativos[0]
-  const f = erro ? { cor: 'rgba(200,35,30,.96)', text: `× ${erro.msg.replace(/\.$/, '')}` }
-    : est.verdes.length ? { cor: 'rgba(20,140,60,.96)', text: '✓ Corrigido' }
-      : sess.state !== 'wait' && S.mode === 'running' ? { cor: 'rgba(20,140,60,.9)', text: '✓ Certo' } : null
+  const f = erro ? { cor: 'rgba(200,20,20,.97)', text: `× ${erro.msg.replace(/\.$/, '')}` }
+    : est.ver ? { cor: 'rgba(20,140,60,.96)', text: est.ver.tipo === 'corrigido' ? '✓ Corrigido' : '✓ Certo' } : null
   if (!f) return
   const h = 56 * u, x = 8 * u, w = W - 16 * u, y = H - h - 10 * u
   ctx.fillStyle = f.cor; roundRect(ctx, x, y, w, h, 10 * u); ctx.fill()

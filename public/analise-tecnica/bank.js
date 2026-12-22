@@ -5,7 +5,7 @@
 //   regra: { m: métrica, op: '>' | '<', v: limite } sobre METRICAS (abaixo).
 //   seg:  segmentos do corpo que ficam vermelhos. alvo: { p: ponto, d: direção } da seta verde. msg: até 6 palavras.
 // Ponto oculto ou sem confiança = métrica nula = nunca vira erro.
-import { pt, mid, trunkLean, jointAngle, dist } from './engine.js'
+import { pt, mid, trunkLean, jointAngle, dist, isLateral } from './engine.js'
 
 const TR = [['shoulder', 'hip']], PERNA = [['hip', 'knee'], ['knee', 'ankle']], BRACO = [['shoulder', 'elbow'], ['elbow', 'wrist']]
 const E_ = (id, o) => ({ id, ...o })
@@ -22,16 +22,16 @@ export const BANK = {
     ] },
   terra: { nome: 'Levantamento terra', alias: ['terra', 'deadlift', 'terra convencional'], equip: 'Barra', cam: 'De lado',
     erros: [
-      E_('together', { regra: { m: 'quadrilAntes', op: '>', v: 0.12 }, seg: [['hip', 'knee'], ['shoulder', 'hip']], alvo: { p: 'hip', d: 'baixo' }, msg: 'Quadril e peito sobem juntos.' }),
+      E_('together', { regra: { m: 'quadrilAntes', op: '>', v: 0.14 }, seg: [['hip', 'knee'], ['shoulder', 'hip']], alvo: { p: 'hip', d: 'baixo' }, msg: 'Quadril e peito sobem juntos.' }),
       E_('close', { usa: 'close', seg: BRACO, alvo: { p: 'wrist', d: 'tras' }, msg: 'Barra colada na perna' }),
       E_('arch', { regra: { m: 'troncoTras', op: '>', v: 15 }, seg: TR, alvo: { p: 'shoulder', d: 'frente' }, msg: 'Não jogue o tronco para trás' }),
     ] },
   sumo: { nome: 'Terra sumô', alias: ['sumô', 'sumo', 'terra sumo', 'deadlift sumo'], equip: 'Barra', cam: 'De lado ou de frente',
     erros: [
-      E_('hipfirst', { regra: { m: 'quadrilAntes', op: '>', v: 0.12 }, seg: [['hip', 'knee'], ['shoulder', 'hip']], alvo: { p: 'hip', d: 'baixo' }, msg: 'Quadril e peito sobem juntos.' }),
-      E_('knees', { usa: 'knees', seg: PERNA, alvo: { p: 'knee', d: 'fora' }, msg: 'Joelhos para fora' }),
-      E_('shift', { usa: 'shift', seg: TR, alvo: { p: 'shoulder', d: 'cima' }, msg: 'Tronco reto, sem tombar' }),
-      E_('sym', { usa: 'sym', seg: PERNA, alvo: { p: 'knee', d: 'fora' }, msg: 'Suba os dois lados igual' }),
+      E_('hipfirst', { regra: { m: 'quadrilAntes', op: '>', v: 0.14 }, seg: [['hip', 'knee'], ['shoulder', 'hip']], alvo: { p: 'hip', d: 'baixo' }, msg: 'Quadril e peito sobem juntos.' }),
+      E_('knees', { vista: 'frontal', usa: 'knees', seg: PERNA, alvo: { p: 'knee', d: 'fora' }, msg: 'Joelhos para fora' }),
+      E_('shift', { vista: 'frontal', usa: 'shift', seg: TR, alvo: { p: 'shoulder', d: 'cima' }, msg: 'Tronco reto, sem tombar' }),
+      E_('sym', { vista: 'frontal', usa: 'sym', seg: PERNA, alvo: { p: 'knee', d: 'fora' }, msg: 'Suba os dois lados igual' }),
     ] },
   stiff: { nome: 'Stiff / romeno', alias: ['stiff', 'romeno', 'rdl'], equip: 'Barra ou halteres', cam: 'De lado',
     erros: [
@@ -89,15 +89,16 @@ export const BANK = {
 
 // ---- métricas por quadro (nulas quando o ponto não está visível: nunca inventam erro)
 const lado = (F, s) => (s === 'both' ? ((F.lm?.[24]?.visibility ?? 0) > (F.lm?.[23]?.visibility ?? 0) ? 1 : 0) : s)
-/** Quadril subindo antes do ombro, medido na janela dos últimos 0,8 s (não depende de repetição contada). */
+/** Quadril subindo antes do ombro: do ponto mais baixo recente (últimos 2,5 s) até agora. Não depende de repetição contada. */
 function quadrilAntes(F, s, sess) {
-  const w = (sess?.ring ?? []).filter((x) => x.t >= F.t - 0.8)
-  const a = w[0]?.F
-  if (!a || w.length < 5) return null
-  const h0 = mid(a, 'hip', 'both'), o0 = mid(a, 'shoulder', 'both'), h = mid(F, 'hip', 'both'), o = mid(F, 'shoulder', 'both')
-  const tr = h0 && o0 ? Math.hypot(h0.x - o0.x, h0.y - o0.y) : 0
-  if (!h0 || !o0 || !h || !o || !tr) return null
-  const hr = (h0.y - h.y) / tr, sr = (o0.y - o.y) / tr
+  const w = (sess?.ring ?? []).filter((x) => x.t >= F.t - 2.5)
+  let b = null
+  for (const x of w) { const h = mid(x.F, 'hip', 'both'); if (h && (!b || h.y > b.h.y)) b = { F: x.F, h } }
+  const o0 = b && mid(b.F, 'shoulder', 'both'), h = mid(F, 'hip', 'both'), o = mid(F, 'shoulder', 'both')
+  const tr = o0 ? Math.hypot(b.h.x - o0.x, b.h.y - o0.y) : 0
+  if (!b || !o0 || !h || !o || !tr) return null
+  const hr = (b.h.y - h.y) / tr, sr = (o0.y - o.y) / tr
+  // só conta depois que o quadril já subiu um pouco
   return hr > 0.1 ? hr - sr : 0
 }
 export const METRICAS = {
@@ -113,8 +114,8 @@ export const METRICAS = {
 }
 const OPS = { '>': (a, b) => a > b, '<': (a, b) => a < b }
 
-// ---- corretor: um por série/vídeo. push(F, sess) → estado para desenhar
-const HOLD = 0.25, VERDE = 1.6
+// ---- corretor: um por vídeo. Erro por quadro; veredito ("Certo"/"Corrigido") só quando uma execução inteira termina.
+const HOLD = 0.25, MIN_ERRO = 1.4, VEREDITO = 2.2
 export class Corretor {
   constructor(ex) {
     this.ex = ex
@@ -122,10 +123,15 @@ export class Corretor {
     this.st = {}
     this.log = []
     this.last = null
-    this.out = { ativos: [], verdes: [] }
+    this.hist = []
+    this.ep = null
+    this.prevBad = null // erros da última execução errada (esperando o "corrigido")
+    this.ver = null
+    this.out = { ativos: [], verdes: [], ver: null }
   }
 
   viol(e, F, sess) {
+    if (e.vista === 'frontal' && isLateral(F) !== false) return null
     const s = sess.side === 'both' ? lado(F, 'both') : sess.side
     if (e.regra) {
       const v = METRICAS[e.regra.m]?.(F, s, sess)
@@ -138,25 +144,54 @@ export class Corretor {
     try { const r = k.live(F, sess.ctx(), cur); return r ? r.ok === false : false } catch { return null }
   }
 
+  /** Início e fim da execução pelo movimento do quadril (sem contar repetições). */
+  exec(F) {
+    const h = mid(F, 'hip', 'both'), o = mid(F, 'shoulder', 'both')
+    if (!h || !o) return
+    const t = F.t, tr = Math.hypot(h.x - o.x, h.y - o.y)
+    if (!tr) return
+    this.hist.push({ t, y: h.y / tr }); while (this.hist[0].t < t - 1) this.hist.shift()
+    const ys = this.hist.map((x) => x.y), mov = Math.max(...ys) - Math.min(...ys) > 0.12
+    if (mov) {
+      this.still = null
+      this.ep ??= { t0: t, min: h.y / tr, max: h.y / tr, errs: new Set() }
+      this.ep.min = Math.min(this.ep.min, h.y / tr); this.ep.max = Math.max(this.ep.max, h.y / tr)
+    } else if (this.ep) {
+      this.still ??= t
+      if (t - this.still >= 0.7) this.fim(t)
+    }
+  }
+
+  fim(t) {
+    const ep = this.ep; this.ep = null; this.still = null
+    if (!ep || ep.max - ep.min < 0.3) return // movimento pequeno demais para ser uma execução
+    if (ep.errs.size) { this.prevBad = [...ep.errs]; return }
+    this.ver = { tipo: this.prevBad ? 'corrigido' : 'certo', until: t + VEREDITO, segs: this.prevBad }
+    this.prevBad = null
+  }
+
   push(F, sess) {
     if (F === this.last || !sess) return this.out
     this.last = F
     const t = F.t
-    const ativos = [], verdes = []
+    if (F.lm) this.exec(F)
+    const ativos = []
     for (const e of this.def.erros) {
-      const st = (this.st[e.id] ??= { on: false, since: null, off: null, ok: null })
+      const st = (this.st[e.id] ??= { on: false, since: null, off: null, at: 0 })
       const v = F.lm ? this.viol(e, F, sess) : null
       if (v === true) {
         st.off = null; st.since ??= t
-        if (!st.on && t - st.since >= HOLD) { st.on = true; this.log.push({ id: e.id, msg: e.msg, t0: st.since, t1: null }) }
+        if (!st.on && t - st.since >= HOLD) { st.on = true; st.at = t; this.log.push({ id: e.id, msg: e.msg, t0: st.since, t1: null }); this.ep?.errs.add(e.id) }
+        if (st.on) this.ep?.errs.add(e.id)
       } else {
         st.since = null
-        if (st.on) { st.off ??= t; if (t - st.off >= HOLD) { st.on = false; st.ok = t; const l = this.log.findLast((x) => x.id === e.id && x.t1 == null); if (l) l.t1 = st.off } }
+        if (st.on) { st.off ??= t; if (t - st.off >= HOLD && t - st.at >= MIN_ERRO) { st.on = false; const l = this.log.findLast((x) => x.id === e.id && x.t1 == null); if (l) l.t1 = st.off } }
       }
       if (st.on) ativos.push(e)
-      else if (st.ok != null && t - st.ok < VERDE && t >= st.ok) verdes.push(e)
     }
-    this.out = { ativos, verdes }
+    if (this.ver && t > this.ver.until) this.ver = null
+    const verdes = this.ver?.segs ? this.def.erros.filter((e) => this.ver.segs.includes(e.id)) : []
+    this.out = { ativos, verdes, ver: ativos.length ? null : this.ver }
     return this.out
   }
 }
