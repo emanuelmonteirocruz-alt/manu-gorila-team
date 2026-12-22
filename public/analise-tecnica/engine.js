@@ -159,13 +159,16 @@ export function hipLead(seq) {
   for (let i = 0; i <= topI; i++) if (P[i].h.y > P[bI].h.y) bI = i
   const b = P[bI], tr = dist(b.h, b.o), rise = b.h.y - P[topI].h.y
   if (!tr || rise < 0.2 * tr) return null
-  let v = 0, t1 = b.t
+  let v = 0, t1 = b.t, hr = 0, sr = 0
   for (let i = bI; i <= topI; i++) {
     const p = P[i]
     if (b.h.y - p.h.y > 0.5 * rise) break
-    v = Math.max(v, ((b.h.y - p.h.y) - (b.o.y - p.o.y)) / tr); t1 = p.t
+    const e = ((b.h.y - p.h.y) - (b.o.y - p.o.y)) / tr
+    if (e >= v) { v = e; hr = (b.h.y - p.h.y) / tr; sr = (b.o.y - p.o.y) / tr }
+    t1 = p.t
   }
-  return { v, win: [b.t, t1] } // win = trecho medido (do fundo à metade da subida), usado para marcar o erro no vídeo
+  // win = trecho medido (do fundo à metade da subida), usado para marcar o erro no vídeo; hr/sr = quanto quadril e ombro subiram no pior instante
+  return { v, win: [b.t, t1], hr, sr }
 }
 const heelChk = (w) =>
   chk('heel', 'Calcanhar no chão', w, 'subida ≤ 8% da canela', 'Calcanhar no chão', 'Manter o calcanhar apoiado: peso no meio do pé',
@@ -284,7 +287,7 @@ export const EXERCISES = [
       chk('together', 'Quadril e ombro sobem juntos', 20, 'quadril sobe ≤ 15% do tronco a mais que o ombro na 1ª metade da subida', 'Peito e quadril sobem juntos', 'Não deixar o quadril subir antes do peito na saída do chão',
         (r) => {
           const L = hipLead([...(r.rise ?? []), ...r.con])
-          return L == null ? null : { ...R(L.v, L.v <= HIP_LEAD, pct(Math.max(0, L.v))), win: L.win }
+          return L == null ? null : { ...R(L.v, L.v <= HIP_LEAD, pct(Math.max(0, L.v))), win: L.win, hr: L.hr, sr: L.sr }
         },
         (F, c, cur) => hipsFirstLive(F, cur)),
       chk('arch', 'Sem jogar o tronco para trás', 15, 'inclinação para trás ≤ 10°', 'Termina reto', 'No topo, parar com o tronco vertical, sem inclinar para trás',

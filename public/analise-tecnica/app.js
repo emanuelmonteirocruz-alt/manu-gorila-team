@@ -1125,8 +1125,8 @@ function renderReport(cmpDays = null) {
   $('report').innerHTML = `
   <h1>${esc(ex.name)}</h1><p class="note">${headline}</p>
   ${S.source === 'file' && !S.recBlob && reps.length ? `<h2>Vídeo para o aluno</h2><p class="note">Gera o vídeo só com a correção (segmento vermelho, alvo verde e uma frase), em tempo normal, ${esc(n1(document.getElementById('vid').duration || 0, 0))} s.</p>
-  <div class="actions"><button id="exGen" class="primary">Gerar vídeo anotado</button></div>` : ''}
-  ${S.recBlob && reps.length ? `<h2>Vídeo da série</h2>${reviewHtml(sum.repRows, !sum.baked)}<div class="actions"><button id="rvSh" class="primary">Compartilhar vídeo</button><button id="rvDl">Baixar vídeo</button></div>${S.vidSaved ? '<p class="note">Vídeo salvo neste aparelho: fica no histórico em "Rever vídeo".</p>' : '<p class="note">Não foi possível guardar o vídeo no aparelho (sem espaço ou armazenamento bloqueado): baixe agora.</p>'}` : ''}
+  <div class="actions"><button id="exGen" class="primary">Gerar vídeo anotado</button><button id="rImg">Imagem do relatório</button></div>` : ''}
+  ${S.recBlob && reps.length ? `<h2>Vídeo da série</h2>${reviewHtml(sum.repRows, !sum.baked)}<div class="actions"><button id="rvSh" class="primary">Compartilhar vídeo</button><button id="rvDl">Baixar vídeo</button><button id="rImg">Imagem do relatório</button></div>${S.vidSaved ? '<p class="note">Vídeo salvo neste aparelho: fica no histórico em "Rever vídeo".</p>' : '<p class="note">Não foi possível guardar o vídeo no aparelho (sem espaço ou armazenamento bloqueado): baixe agora.</p>'}` : ''}
   ${sum.diag ? `<div class="warn" style="margin-bottom:12px"><b>Vídeo na diagonal.</b>O app mede o que vale nesse ângulo (${esc(ex.checks.filter((k) => k.diag).map((k) => k.label.toLowerCase()).join(', '))} e os tempos). Ângulos e distâncias de perfil ficam de fora: para medir tudo, grave ${esc(ex.tip.angle.toLowerCase())}.</div>` : ''}
   ${!reps.length ? '<div class="warn"><b>Nenhuma repetição completa contada.</b>Confira o enquadramento (corpo inteiro, ângulo indicado) e se o movimento passou dos limiares do exercício.</div>' : ''}
   <div class="kpis">
@@ -1213,6 +1213,7 @@ function renderReport(cmpDays = null) {
     $('rvDl').onclick = () => download(S.recBlob, vname(sum.id, S.recBlob))
   }
   if ($('exGen')) $('exGen').onclick = () => renderExport({ path: false, target: false })
+  if ($('rImg')) $('rImg').onclick = () => showReportImage()
   $('rNew').onclick = () => { renderHistory(); show('setup') }
   if ($('cmp30')) $('cmp30').onclick = () => renderReport(30)
   if ($('cmpLast')) $('cmpLast').onclick = () => renderReport(null)
@@ -1249,6 +1250,170 @@ function renderObliquo(sum, sess, ex, reps) {
   <p class="note">${S.saved ? 'Análise salva neste aparelho (fica fora das comparações de técnica).' : ''}</p>
   <div class="actions"><button id="rNew" class="primary">Nova série</button></div>`
   $('rNew').onclick = () => { renderHistory(); show('setup') }
+}
+
+// ───────────────────────── imagem do relatório (para o aluno, sem PDF)
+const IMG = { bg: '#F5F6F7', ink: '#14181D', sub: '#454d52', mute: '#6b7479', card: '#fff', red: '#D63B2F', teal: '#0D6E68' }
+let logoImg = null
+const loadLogo = () => (logoImg ??= new Promise((res) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = '../pwa-192.png' }))
+const nomeCurto = (n) => { const p = String(n || '').trim().split(/\s+/).filter(Boolean); return p.length > 1 ? `${p[0]} ${p[p.length - 1][0].toUpperCase()}.` : p[0] || '' }
+function linhas(ctx, txt, w) {
+  const out = []; let cur = ''
+  for (const wd of String(txt).split(/\s+/)) { const t = cur ? `${cur} ${wd}` : wd; if (ctx.measureText(t).width > w && cur) { out.push(cur); cur = wd } else cur = t }
+  if (cur) out.push(cur)
+  return out
+}
+/** Erro principal da série: checagem da linha do exercício que mais falhou (empate: maior peso). */
+function erroPrincipal(reps, ex, sum) {
+  const fora = (k) => (sum.lateral && k.frontalOnly) || (sum.diag && !k.diag)
+  let best = null
+  for (const k of ex.checks) {
+    if (!k.pat || fora(k)) continue
+    const falhas = reps.filter((r) => { const c = r.checks.find((x) => x.id === k.id); return c?.measured && !c.ok })
+    if (falhas.length && (!best || falhas.length > best.falhas.length || (falhas.length === best.falhas.length && k.weight > best.k.weight))) best = { k, falhas }
+  }
+  return best
+}
+/** Quadro do momento do erro (vídeo enviado: busca o instante no vídeo; câmera: quadro-chave da repetição). */
+async function quadroDoErro(rep, id) {
+  const c0 = rep?.checks.find((x) => x.id === id), v = $('vid')
+  const t = c0?.win ? (c0.win[0] + c0.win[1]) / 2 : null
+  if (S.source === 'file' && t != null && v.videoWidth && S.frames?.length) {
+    await seek(v, t)
+    const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight
+    c.getContext('2d').drawImage(v, 0, 0)
+    let F = S.frames[0]
+    for (const x of S.frames) if (x.lm && Math.abs(x.t - t) < Math.abs(F.t - t)) F = x
+    return { canvas: c, F, k: 1 }
+  }
+  return rep?.key ? { canvas: rep.key.canvas, F: rep.key.F, k: rep.key.scale } : null
+}
+async function renderReportImage() {
+  const sum = S.entry, ex = S.sess.ex, reps = S.sess.reps
+  const asc = (r) => (ex.conDir > 0 ? r.conT : r.ecc), desc = (r) => (ex.conDir > 0 ? r.ecc : r.conT)
+  const main = erroPrincipal(reps, ex, sum)
+  const bankErr = main ? BANK[ex.id]?.erros.find((e) => e.id === main.k.id) : null
+  const W = 1080, PAD = 56, colX = 522, colW = W - PAD - colX
+  const meas = document.createElement('canvas').getContext('2d')
+  // correção
+  const titulo = main ? (bankErr?.msg ?? main.k.cue) : 'Sem correção nesta série'
+  const expl = main ? main.k.fix : 'Todas as repetições dentro da linha do exercício.'
+  meas.font = '800 40px system-ui,sans-serif'; const tL = linhas(meas, titulo.replace(/\.$/, ''), colW - 70)
+  meas.font = '500 25px system-ui,sans-serif'; const eL = linhas(meas, expl, colW - 70)
+  const corrH = 72 + tL.length * 46 + 14 + eL.length * 34 + 26
+  // quadro por repetição
+  const barras = main?.k.id === 'together' && main.falhas.length
+  const rowH = Math.max(30, Math.min(48, 260 / Math.max(1, reps.length)))
+  meas.font = '700 24px system-ui,sans-serif'; const sL = barras ? linhas(meas, 'O certo é quadril e peito subirem juntos', colW - 60) : []
+  const chartH = 30 + 34 + sL.length * 30 + 16 + reps.length * rowH + (barras ? 44 : 10)
+  const photoY = 190, photoH = 523
+  const corrY = photoY, chartY = corrY + corrH + 22
+  const tilesY = Math.max(photoY + photoH, chartY + chartH) + 32
+  const H = tilesY + 160 + 84 // altura pelo conteúdo, sem espaço vazio
+  const c = document.createElement('canvas'); c.width = W; c.height = H
+  const ctx = c.getContext('2d')
+  const txt = (s, x, y, font, color, align = 'left', sp = 0) => { ctx.font = font; ctx.fillStyle = color; ctx.textAlign = align; try { ctx.letterSpacing = `${sp}px` } catch {} ctx.fillText(s, x, y); try { ctx.letterSpacing = '0px' } catch {} }
+  const box = (x, y, w, h, r, color) => { ctx.fillStyle = color; roundRect(ctx, x, y, w, h, r); ctx.fill() }
+  ctx.fillStyle = IMG.bg; ctx.fillRect(0, 0, W, H)
+  // cabeçalho
+  ctx.fillStyle = IMG.ink; ctx.fillRect(0, 0, W, 150)
+  const logo = await loadLogo()
+  if (logo) { ctx.save(); roundRect(ctx, PAD, 36, 78, 78, 12); ctx.clip(); ctx.drawImage(logo, PAD, 36, 78, 78); ctx.restore() }
+  txt('ANÁLISE DE EXECUÇÃO', 162, 66, '700 20px system-ui,sans-serif', '#9fb8b5', 'left', 3)
+  ctx.font = '800 46px system-ui,sans-serif'
+  txt(linhas(ctx, ex.name, 560)[0], 162, 116, '800 46px system-ui,sans-serif', '#fff')
+  const quem = nomeCurto(sum.student), quando = [new Date(sum.date).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }), sum.load ? `${n1(sum.load)} kg` : ''].filter(Boolean).join(' · ')
+  if (quem) txt(quem, W - PAD, 80, '600 26px system-ui,sans-serif', '#cfd6d9', 'right')
+  txt(quando, W - PAD, quem ? 116 : 98, '600 26px system-ui,sans-serif', '#cfd6d9', 'right')
+  // foto do momento do erro (ou da melhor repetição), com o traço vermelho
+  const repFoto = main ? main.falhas.reduce((a, r) => { const va = a.checks.find((x) => x.id === main.k.id)?.v ?? 0, vr = r.checks.find((x) => x.id === main.k.id)?.v ?? 0; return vr > va ? r : a }) : reps.find((r) => r.n === sum.bestRep) ?? reps[0]
+  const q = await quadroDoErro(repFoto, main?.k.id)
+  ctx.save(); roundRect(ctx, PAD, photoY, 430, photoH, 24); ctx.clip()
+  ctx.fillStyle = '#20262b'; ctx.fillRect(PAD, photoY, 430, photoH)
+  if (q) {
+    const src = document.createElement('canvas'); src.width = q.canvas.width; src.height = q.canvas.height
+    const sx = src.getContext('2d'); sx.drawImage(q.canvas, 0, 0)
+    const bad = new Set()
+    for (const [a, z] of bankErr?.seg ?? [...failedBones(repFoto, ex)].map((k) => k.split('-'))) { bad.add(`${a}-${z}`); bad.add(`${z}-${a}`) }
+    if (q.F?.lm) skeleton(sx, q.F, main ? bad : new Set(), q.k)
+    // recorte no corpo (centro no quadril), proporção da moldura
+    const ar = 430 / photoH, sw = Math.min(src.width, src.height * ar), sh = sw / ar
+    const hp = q.F?.lm ? E.mid(q.F, 'hip', 'both') : null
+    const cx = hp ? hp.x * q.k : src.width / 2, cy = hp ? hp.y * q.k : src.height / 2
+    const x0 = Math.max(0, Math.min(src.width - sw, cx - sw / 2)), y0 = Math.max(0, Math.min(src.height - sh, cy - sh / 2))
+    ctx.drawImage(src, x0, y0, sw, sh, PAD, photoY, 430, photoH)
+  }
+  ctx.restore()
+  if (repFoto) { box(PAD + 16, photoY + 16, 96, 44, 10, 'rgba(20,24,29,.82)'); txt(`Rep ${repFoto.n}`, PAD + 64, photoY + 46, '700 22px system-ui,sans-serif', '#fff', 'center') }
+  // correção
+  box(colX, corrY, colW, corrH, 24, IMG.card)
+  ctx.fillStyle = main ? IMG.red : IMG.teal; ctx.save(); roundRect(ctx, colX, corrY, colW, corrH, 24); ctx.clip(); ctx.fillRect(colX, corrY, 10, corrH); ctx.restore()
+  txt(main ? 'CORREÇÃO' : 'EXECUÇÃO', colX + 40, corrY + 52, '800 20px system-ui,sans-serif', main ? IMG.red : IMG.teal, 'left', 3)
+  tL.forEach((l, i) => txt(l, colX + 40, corrY + 104 + i * 46, '800 40px system-ui,sans-serif', IMG.ink))
+  eL.forEach((l, i) => txt(l, colX + 40, corrY + 104 + tL.length * 46 + 8 + i * 34, '500 25px system-ui,sans-serif', IMG.sub))
+  // quadro por repetição
+  box(colX, chartY, colW, chartH, 24, IMG.card)
+  let y = chartY + 52
+  txt(barras ? 'NA SAÍDA DO CHÃO' : 'POR REPETIÇÃO', colX + 30, y, '800 20px system-ui,sans-serif', IMG.mute, 'left', 3)
+  y += 8
+  sL.forEach((l) => { y += 30; txt(l, colX + 30, y, '700 24px system-ui,sans-serif', IMG.ink) })
+  y += 22
+  const bx = colX + 122, bw = colW - 152
+  const top = barras ? Math.max(0.05, ...reps.map((r) => { const k = r.checks.find((x) => x.id === 'together'); return Math.max(k?.hr ?? 0, k?.sr ?? 0) })) : 1
+  for (const r of reps) {
+    const k = main ? r.checks.find((x) => x.id === main.k.id) : null
+    txt(`Rep ${r.n}`, colX + 30, y + rowH / 2 + 6, '800 22px system-ui,sans-serif', IMG.ink)
+    if (barras && k?.measured) {
+      const bh = Math.min(16, rowH / 3)
+      box(bx, y + rowH / 2 - bh - 3, Math.max(bh, (bw * Math.max(0, k.hr)) / top), bh, bh / 2, IMG.red)
+      box(bx, y + rowH / 2 + 3, Math.max(bh, (bw * Math.max(0, k.sr)) / top), bh, bh / 2, IMG.teal)
+    } else {
+      const ok = !k || !k.measured || k.ok
+      txt(ok ? '✓ certo' : `✗ ${k.label.toLowerCase()}`, bx, y + rowH / 2 + 6, '700 22px system-ui,sans-serif', ok ? IMG.teal : IMG.red)
+    }
+    y += rowH
+  }
+  if (barras) {
+    y += 22
+    box(colX + 30, y - 12, 18, 12, 6, IMG.red); txt('quadril subiu', colX + 56, y, '600 19px system-ui,sans-serif', IMG.sub)
+    box(colX + 220, y - 12, 18, 12, 6, IMG.teal); txt('peito subiu', colX + 246, y, '600 19px system-ui,sans-serif', IMG.sub)
+  }
+  // números
+  const tw = (W - 2 * PAD - 60) / 4
+  const ascs = reps.map(asc).filter((v) => v > 0)
+  const queda = ascs.length >= 2 ? Math.max(0, 1 - ascs[0] / ascs[ascs.length - 1]) : null
+  const tiles = [
+    ['REPETIÇÕES', `${sum.reps}`, sum.partials ? `+${sum.partials} incompleta(s)` : 'completas', IMG.ink],
+    ['DESCIDA', `${n1(reps.length ? E.MEAN(reps.map(desc)) : null)} s`, 'média', IMG.ink],
+    ['SUBIDA', `${n1(reps.length ? E.MEAN(reps.map(asc)) : null)} s`, 'média', IMG.ink],
+    ['VELOCIDADE', queda == null ? '—' : `${Math.round(queda * 100)}%`, `de queda 1ª → ${reps.length}ª`, queda != null && queda >= 0.2 ? IMG.red : IMG.teal],
+  ]
+  tiles.forEach(([l, v, s2, col], i) => {
+    const x = PAD + i * (tw + 20)
+    box(x, tilesY, tw, 160, 22, IMG.card)
+    txt(l, x + 24, tilesY + 40, '700 17px system-ui,sans-serif', IMG.mute, 'left', 3)
+    txt(v, x + 24, tilesY + 104, '800 52px system-ui,sans-serif', col)
+    txt(s2, x + 24, tilesY + 138, '600 21px system-ui,sans-serif', IMG.mute)
+  })
+  txt(`Medido por vídeo${sum.diag ? ' · câmera na diagonal' : ''}`, PAD, H - 30, '500 19px system-ui,sans-serif', '#8a9397')
+  txt('@emanuelcruzz', W - PAD, H - 30, '500 19px system-ui,sans-serif', '#8a9397', 'right')
+  return c
+}
+async function showReportImage() {
+  let c
+  try { c = await renderReportImage() } catch (e) { return toast('Não foi possível gerar a imagem.') }
+  const blob = await new Promise((r) => c.toBlob(r, 'image/png'))
+  if (!blob) return toast('Não foi possível gerar a imagem.')
+  const url = URL.createObjectURL(blob)
+  const name = `relatorio-${S.ex.id}-${(S.entry.date || '').slice(0, 10)}.png`
+  const file = new File([blob], name, { type: 'image/png' })
+  const canShare = !!navigator.canShare?.({ files: [file] })
+  openSheet(`<img src="${url}" alt="Imagem do relatório">
+    <div class="actions"><button id="iDl" class="primary">Baixar imagem</button><button id="iSh" ${canShare ? '' : 'disabled'}>Compartilhar</button><button id="iX">Fechar</button></div>`, (el) => {
+    el.querySelector('#iDl').onclick = () => download(blob, name)
+    el.querySelector('#iSh').onclick = async () => { try { await navigator.share({ files: [file] }) } catch (e) { if (e?.name !== 'AbortError') toast('Compartilhamento recusado: use Baixar imagem.') } }
+    el.querySelector('#iX').onclick = () => { closeSheet(); URL.revokeObjectURL(url) }
+  })
 }
 
 // ───────────────────────── utilitários
