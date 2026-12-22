@@ -103,17 +103,31 @@ const eccCheck = (min, weight, cue) =>
     `Controlar a volta do movimento em pelo menos ${String(min).replace('.', ',')} s`,
     (r) => R(r.ecc, r.ecc >= min, sec(r.ecc)))
 
+/** Quadro com os dois membros lidos de verdade: segmentos esquerdo e direito de tamanho parecido (até 1,5×).
+ *  Um braço "pulando" para o halter ou para o fundo fica muito mais comprido que o outro: esse quadro não entra na simetria. */
+function ladosLidos(F, joint) {
+  const segs = [[joint[0], joint[1]], [joint[1], joint[2]]]
+  for (const [p, q] of segs) {
+    const a0 = pt(F, p, 0), b0 = pt(F, q, 0), a1 = pt(F, p, 1), b1 = pt(F, q, 1)
+    if (!a0 || !b0 || !a1 || !b1) return false
+    const l0 = dist(a0, b0), l1 = dist(a1, b1)
+    if (!l0 || !l1 || Math.max(l0, l1) / Math.min(l0, l1) > 1.5) return false
+  }
+  return true
+}
 const symCheck = (joint, limit, weight, cue) =>
   chk('sym', 'Simetria esquerda/direita', weight, `diferença ≤ ${limit}°`, cue,
     'Igualar os dois lados: mesma amplitude e mesmo ritmo',
     (r) => {
       const v = measure(r.samples, (F) => {
+        if (!ladosLidos(F, joint)) return null
         const a = jointAngle(F, joint, 0), b = jointAngle(F, joint, 1)
         return a == null || b == null ? null : Math.abs(a - b)
       }, MEAN)
-      return v == null ? null : R(v, v <= limit, deg(v))
+      return v == null ? null : { ...R(v, v <= limit, deg(v)), win: [r.t0, r.t1] }
     },
     (F) => {
+      if (!ladosLidos(F, joint)) return null
       const a = jointAngle(F, joint, 0), b = jointAngle(F, joint, 1)
       if (a == null || b == null) return null
       const d = Math.abs(a - b)
@@ -151,8 +165,11 @@ function hipsFirstLive(F, cur) {
  *  em comprimentos de tronco. Só a altura na tela: vale de lado e na diagonal (girar a câmera não muda a altura). 0 = sobem juntos. */
 export const HIP_LEAD = 0.15
 export function hipLead(seq) {
-  const P = seq.map((s) => ({ t: s.t, h: mid(s.F, 'hip', 'both'), o: mid(s.F, 'shoulder', 'both') })).filter((p) => p.h && p.o)
-  if (P.length < 4) return null
+  const P0 = seq.map((s) => ({ t: s.t, h: mid(s.F, 'hip', 'both'), o: mid(s.F, 'shoulder', 'both') })).filter((p) => p.h && p.o)
+  if (P0.length < 4) return null
+  // mediana de 3 quadros: um quadro com o ponto pulando não vira o fundo nem o pico (com mais quadros analisados, mais ruído aparece)
+  const m3 = (i, k, c) => { const v = [P0[Math.max(0, i - 1)][k][c], P0[i][k][c], P0[Math.min(P0.length - 1, i + 1)][k][c]].sort((x, y) => x - y); return v[1] }
+  const P = P0.map((p, i) => ({ t: p.t, h: { x: m3(i, 'h', 'x'), y: m3(i, 'h', 'y') }, o: { x: m3(i, 'o', 'x'), y: m3(i, 'o', 'y') } }))
   let topI = 0
   P.forEach((p, i) => { if (p.h.y < P[topI].h.y) topI = i })
   let bI = 0
@@ -229,6 +246,31 @@ function thighSignal(F, side) {
   return 180 - (Math.acos(Math.max(-1, Math.min(1, dy / len))) * 180) / Math.PI
 }
 const thighShow = (v) => ['Coxa', `${Math.round(180 - v)}° da vertical`]
+
+/** Supino com halteres de frente (câmera nos pés): altura dos cotovelos em relação aos ombros, em larguras de ombro (100 = na linha do ombro).
+ *  Do pé do banco o antebraço aponta para a câmera e o punho some atrás do halter: o ângulo do cotovelo não serve para contar; a altura do cotovelo sim. */
+function pressSignal(F) {
+  // no fundo o halter cobre ombro e cotovelo: a visibilidade cai, mas a posição estimada continua boa (aceita a partir de 0,2)
+  const P = (part, s) => { const p = F.lm?.[IDX[part][s]]; return p && (p.visibility ?? 0) >= 0.2 ? { x: p.x * F.W, y: p.y * F.H } : null }
+  const v = []
+  const a = P('shoulder', 0), b = P('shoulder', 1)
+  if (!a || !b) return null
+  const sw = dist(a, b)
+  if (!sw) return null
+  for (const s of [0, 1]) { const sh = P('shoulder', s), el = P('elbow', s); if (sh && el) v.push((sh.y - el.y) / sw) }
+  if (v.length < 2) return null
+  return 100 + 100 * Math.max(-1.2, Math.min(1.5, (v[0] + v[1]) / 2))
+}
+/** Altura do cotovelo acima do ombro, em larguras de ombro (negativo = abaixo), por lado. */
+function elbowRise(F, s) {
+  const P = (part, k) => { const p = F.lm?.[IDX[part][k]]; return p && (p.visibility ?? 0) >= 0.2 ? { x: p.x * F.W, y: p.y * F.H } : null }
+  const a = P('shoulder', 0), b = P('shoulder', 1), sh = P('shoulder', s), el = P('elbow', s)
+  if (!a || !b || !sh || !el) return null
+  const sw = dist(a, b)
+  return sw ? (sh.y - el.y) / sw : null
+}
+const MEDIAN = (v) => percentile(v, 0.5)
+const pressShow = (v) => ['Cotovelos', v >= 100 ? 'acima do ombro' : 'abaixo do ombro']
 
 /** Sinal principal da contagem: ângulo da articulação, ou `sig` quando o exercício não tem uma articulação única (voador). */
 export function signal(F, ex, side) { return ex.sig ? ex.sig(F, side) : ang(F, ex.joint, side) }
@@ -591,18 +633,21 @@ export const EXERCISES = [
     ],
   },
   {
-    id: 'supinohalter', name: 'Supino com halteres (de frente)', view: 'frontal', joint: ELBOW, rest: 'high', lo: 120, hi: 150, alpha: 0.4, holdMs: 90, minRepMs: 700,
+    id: 'supinohalter', name: 'Supino com halteres (de frente)', view: 'frontal', joint: ELBOW, sig: pressSignal, sigShow: pressShow, rest: 'high', lo: 80, hi: 105, alpha: 0.4, holdMs: 90, minRepMs: 700,
     phases: ['Descida', 'Peito', 'Subida', 'Topo'], ecc: 'leave', conDir: 1,
     key: { part: 'wrist', label: 'halteres (punhos)' }, ref: { part: 'shoulder', label: 'ombro' }, keyFrame: 'fundo',
     required: ['shoulder', 'elbow', 'wrist', 'hip'],
     tip: { angle: 'De frente, pelo lado dos pés, câmera na altura do banco', dist: '2,5 a 3,5 m', height: 'Na altura do banco (~0,5 m), celular na vertical e apoiado' },
-    note: 'A abertura do cotovelo é medida em 3D a partir de uma câmera só, a medida menos confiável do app: confirme olhando o vídeo. A orientação de 45° é teoria clínica não testada (Noteboom 2024); a linha do padrão fica no extremo (cotovelo na linha dos halteres, ~90°).',
+    note: 'Do pé do banco o app conta pela altura dos cotovelos em relação aos ombros (o halter esconde o punho e o ângulo do cotovelo não vale para contar). A abertura do cotovelo não é medida nesse ângulo: confira olhando o vídeo.', romDeg: false,
     checks: [
-      chk('flare', 'Abertura do cotovelo (em relação ao tronco)', 25, 'ombro–cotovelo ≤ 80° do tronco no fundo', 'Cotovelos mais perto do corpo', 'Descer com os cotovelos a no máximo 80° do tronco (90° = cotovelo na linha dos halteres)',
-        (r) => { const v = measure(r.top, (F) => ang(F, ABD, 'both'), MAX); return v == null ? null : R(v, Math.round(v) <= 80, deg(v)) }),
-      angLE('depth', 'Amplitude (descida)', 25, 'cotovelo', ELBOW, 95, 'Desce até o peito', 'Descer até o cotovelo passar de 95°'),
-      angGE('lockout', 'Cotovelo estendido no topo', 15, 'cotovelo', ELBOW, 160, 'Estende em cima', 'Estender os cotovelos no topo (160° ou mais)', (r) => r.end.concat(r.samples.slice(0, 3))),
-      symCheck(ELBOW, 15, 15, 'Sobe os dois lados iguais'),
+      // Do pé do banco: abertura do cotovelo e ângulo do cotovelo não se medem com confiança (antebraço aponta para a câmera, halter cobre o punho).
+      // Valem a altura dos cotovelos (descida e simetria) e a extensão no topo.
+      chk('depth', 'Amplitude (descida)', 25, 'cotovelos passam da linha do ombro no fundo', 'Desce até o peito', 'Descer até os cotovelos passarem da linha do ombro',
+        (r) => { const v = measure(r.samples, (F) => { const a = elbowRise(F, 0), b = elbowRise(F, 1); return a == null || b == null ? null : (a + b) / 2 }, MIN); return v == null ? null : R(v, v <= -0.1, v <= -0.1 ? 'passou do ombro' : 'parou antes do ombro') }),
+      angGE('lockout', 'Cotovelo estendido no topo', 15, 'cotovelo', ELBOW, 150, 'Estende em cima', 'Estender os cotovelos no topo (150° ou mais)', (r) => r.end.concat(r.samples.slice(0, 3))),
+      chk('sym', 'Simetria esquerda/direita', 15, 'diferença de altura dos cotovelos ≤ 25% da largura do ombro', 'Sobe os dois lados iguais', 'Subir e descer os dois halteres juntos, na mesma altura',
+        (r) => { const v = measure(r.samples, (F) => { const a = elbowRise(F, 0), b = elbowRise(F, 1); return a == null || b == null ? null : Math.abs(a - b) }, MEDIAN); return v == null ? null : { ...R(v, v <= 0.25, pct(v)), win: [r.t0, r.t1] } },
+        (F) => { const a = elbowRise(F, 0), b = elbowRise(F, 1); if (a == null || b == null) return null; const d = Math.abs(a - b); return d <= 0.45 ? { ok: true } : { ok: false, bones: [['shoulder', 'elbow'], ['elbow', 'wrist']], msg: 'Um halter mais baixo' } }),
       eccCheck(1, 20, 'Desce em 2 tempos'),
     ],
   },
@@ -755,7 +800,7 @@ const LINE = {
   sumo: ['knees', 'lockout', 'stance', 'kneeflex', 'level', 'hipfirst', 'hipline', 'heel'],
   stiff: ['hinge', 'kneefix', 'close', 'lockout', 'arch'],
   supino: ['depth', 'lockout'],
-  supinohalter: ['flare', 'depth', 'lockout'],
+  supinohalter: ['depth', 'lockout'],
   elevacao: ['height', 'cap', 'sway'],
   remada: ['depth', 'hinge', 'sway'],
   terra: ['together', 'lockout'],
@@ -769,7 +814,7 @@ const LINE_NOTE = {
   sumo: 'Linha do exercício: quadril conduzido na vertical do calcanhar (só de lado, limite provisório de 35% do tronco), quadril e ombro sobem juntos (se o quadril sobe antes, vira stiff), calcanhar no chão, base bem mais larga que a do convencional (~70 cm contra ~32 cm em Escamilla 2000, ou seja, mais de 1,25× a largura dos ombros), joelhos abertos na direção dos pés, saída com joelho dobrado e barra nivelada. As medidas de base, joelhos e barra só valem com a câmera de frente.',
   stiff: 'Linha do exercício: joelho quase fixo, movimento no quadril, barra rente às pernas e sem hiperextensão no topo. A profundidade exata depende da flexibilidade do posterior. Limites são convenção de treino.',
   supino: 'Linha do exercício: a barra desce até o cotovelo passar de ~95° e sobe até estender. Largura de pegada e arco variam por pessoa. A abertura do cotovelo só se mede com câmera de frente (use "Supino com halteres (de frente)").',
-  supinohalter: 'Linha do exercício: cotovelo até 80° do tronco no fundo (90° = cotovelo na linha dos halteres, o extremo), amplitude completa e extensão no topo. Entre 45° e 80° é estilo do aluno.',
+  supinohalter: 'Linha do exercício: cotovelos passam da linha do ombro na descida e o cotovelo estende no topo. Gravado do pé do banco, a abertura do cotovelo não é medida (o antebraço aponta para a câmera): confira olhando o vídeo.',
   elevacao: 'Linha do exercício: braço sobe de ~70° até a linha do ombro (até 100°, margem de medida), sem impulso do tronco. Acima de 90° houve associação com sinais de impacto no ombro em treinados (estudo observacional, não prova causa).',
   remada: 'Linha do exercício: tronco inclinado (25° ou mais da vertical, senão vira outro movimento), cotovelo fechando até 100° e sem impulso do tronco. O ângulo exato do tronco é do aluno; não achei estudo que fixe um valor. Limites são convenção de treino.',
 }

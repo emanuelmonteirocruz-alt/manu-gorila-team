@@ -23,7 +23,7 @@ function loadModel() {
     const { FilesetResolver, PoseLandmarker } = await import(`${MP}/vision_bundle.mjs`)
     const fs = await FilesetResolver.forVisionTasks(`${MP}/wasm`)
     lmkFs = fs
-    const opt = lmkOpt = (delegate) => ({ baseOptions: { modelAssetPath: MODEL, delegate }, runningMode: 'VIDEO', numPoses: 1, minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.5 })
+    const opt = lmkOpt = (delegate) => ({ baseOptions: { modelAssetPath: MODEL, delegate }, runningMode: 'VIDEO', numPoses: 3, minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.5 })
     if (location.search.includes('cpu')) { lmk = await PoseLandmarker.createFromOptions(fs, opt('CPU')); lmkDel = 'CPU' }
     else try { lmk = await PoseLandmarker.createFromOptions(fs, opt('GPU')); lmkDel = 'GPU' } catch { lmk = await PoseLandmarker.createFromOptions(fs, opt('CPU')); lmkDel = 'CPU' }
     PoseLandmarker_ = PoseLandmarker
@@ -117,7 +117,7 @@ function camHelp(e) {
 }
 
 async function startCamera() {
-  stopStream()
+  stopStream(); S.alvo = null
   const v = $('vid')
   const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: S.facing }, width: { ideal: 1280 }, height: { ideal: 720 } } })
   S.stream = stream
@@ -157,7 +157,33 @@ function detectAt(v, W, H, t) {
   S.lastTs = Math.max(S.lastTs, ts)
   let res = null
   try { res = lmk.detectForVideo(v, ts) } catch {}
-  return { t, lm: res?.landmarks?.[0] ?? null, wl: res?.worldLandmarks?.[0] ?? null, W, H }
+  return { t, ...escolhePessoa(res, W, H), W, H }
+}
+/** Até 3 pessoas por quadro: segue sempre o aluno (a mais perto da última posição dele; no começo, a maior e mais central).
+ *  Quem passa atrás não rouba o esqueleto. */
+function escolhePessoa(res, W, H) {
+  const L = res?.landmarks ?? [], WL = res?.worldLandmarks ?? []
+  if (!L.length) return { lm: null, wl: null }
+  const info = L.map((lm, i) => {
+    const vis = lm.filter((p) => (p.visibility ?? 0) >= 0.5)
+    const xs = vis.map((p) => p.x * W), ys = vis.map((p) => p.y * H)
+    const ctr = [11, 12, 23, 24].map((j) => lm[j]).filter(Boolean)
+    const cx = ctr.reduce((a, p) => a + p.x * W, 0) / (ctr.length || 1), cy = ctr.reduce((a, p) => a + p.y * H, 0) / (ctr.length || 1)
+    const size = xs.length ? Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) : 0
+    return { i, cx, cy, size }
+  })
+  let pick
+  if (S.alvo) {
+    pick = info.reduce((a, b) => (Math.hypot(b.cx - S.alvo.cx, b.cy - S.alvo.cy) < Math.hypot(a.cx - S.alvo.cx, a.cy - S.alvo.cy) ? b : a))
+    // longe demais da última posição do aluno = outra pessoa (o aluno saiu do quadro neste instante)
+    if (Math.hypot(pick.cx - S.alvo.cx, pick.cy - S.alvo.cy) > 0.8 * Math.max(S.alvo.size, 1)) {
+      if (++S.alvoMiss > 45) S.alvo = null // sumiu por ~1,5 s: escolhe de novo
+      return { lm: null, wl: null }
+    }
+    S.alvoMiss = 0
+  } else pick = info.reduce((a, b) => (b.size - Math.abs(b.cx - W / 2) * 0.5 > a.size - Math.abs(a.cx - W / 2) * 0.5 ? b : a))
+  S.alvo = S.alvo ? { cx: 0.7 * S.alvo.cx + 0.3 * pick.cx, cy: 0.7 * S.alvo.cy + 0.3 * pick.cy, size: 0.9 * S.alvo.size + 0.1 * pick.size } : { cx: pick.cx, cy: pick.cy, size: pick.size }
+  return { lm: L[pick.i], wl: WL[pick.i] ?? null }
 }
 
 const bench = { ms: 0, n: 0, tried: false, gpuAvg: 0 }
@@ -223,7 +249,7 @@ async function openFile(f) {
   v._url = URL.createObjectURL(f)
   v.src = v._url
   v.loop = false
-  S.source = 'file'; S.auto = true; S.abort = false; S.mode = 'scan'
+  S.source = 'file'; S.auto = true; S.abort = false; S.mode = 'scan'; S.alvo = null
   S.sess = null; S.recBlob = null; S.rec = null; S.recNote = 'Vídeo enviado: use "Gerar vídeo anotado" para criar o vídeo com a análise.'
   S.tsBase = S.lastTs + 1000
   $('fTitle').textContent = `${S.ex.name} — analisando o vídeo`
@@ -315,7 +341,8 @@ async function analyzeUpload(v) {
           bench.ms += tDet; bench.n++
           if (bench.n >= 10) { v.pause(); tuneDelegate().then((sw) => { if (sw) { bench.ms = 0; bench.n = 0 } avg = 100; v.play().catch(done); v.requestVideoFrameCallback(onFrame) }); return }
         }
-        try { v.playbackRate = 1 } catch {}
+        // aparelho lento: desacelera o vídeo para analisar ~15 quadros por segundo de vídeo (menos quadros = repetições perdidas e resultado que muda a cada análise)
+        try { v.playbackRate = Math.max(0.2, Math.min(1, 66 / avg)) } catch {}
         uploadStage(`Analisando… ${S.sess.count} rep(s) até agora`, 0.1 + 0.9 * Math.min(1, (meta.mediaTime - T0) / Math.max(dur - T0, 0.1)))
         if (meta.mediaTime >= dur - 0.05) return done()
         v.requestVideoFrameCallback(onFrame)
@@ -394,7 +421,7 @@ function loop() {
   let res
   try { res = lmk.detectForVideo(v, ts) } catch { return }
   const t = S.source === 'file' ? v.currentTime : ts / 1000
-  const F = { t, lm: res.landmarks?.[0] ?? null, wl: res.worldLandmarks?.[0] ?? null, W, H }
+  const F = { t, ...escolhePessoa(res, W, H), W, H }
 
   if (S.mode === 'framing') framing(F, ts / 1000)
   else if (S.mode === 'countdown') {
@@ -763,7 +790,7 @@ function updatePanel(F) {
     $('lpNums').innerHTML = [
       ['Fase excêntrica', `${n1(last.ecc)} s`], ['Fase concêntrica', `${n1(last.conT)} s`],
       ['Pico de velocidade', last.peakVel != null ? `${n1(last.peakVel, 2)} m/s` : '—'], [`Pico vs rep ${first?.n ?? 1}`, vsFirst == null ? '—' : `${vsFirst > 0 ? '+' : ''}${vsFirst}%`],
-      ['Amplitude', `${n1(last.rom, 0)}°`], ['Medidas no padrão', last.score == null ? 'registrando' : `${last.within}/${last.measuredN}`],
+      ...(sess.ex.romDeg === false ? [] : [['Amplitude', `${n1(last.rom, 0)}°`]]), ['Medidas no padrão', last.score == null ? 'registrando' : `${last.within}/${last.measuredN}`],
     ].map(([k, x]) => `<div><small>${esc(k)}</small><b>${esc(x)}</b></div>`).join('')
   } else { $('lpNumsT').textContent = 'Números da repetição'; $('lpNums').innerHTML = '<p class="lpn">Disponíveis ao fechar a 1ª repetição.</p>' }
   // ao vivo
@@ -1135,7 +1162,7 @@ function renderReport(cmpDays = null) {
     <div><span>Métricas no padrão do aluno</span><b>${sum.avgScore != null ? `${sum.avgScore}%` : '—'}</b></div>
     <div><span>Descida média</span><b>${n1(reps.length ? E.MEAN(reps.map(desc)) : null)} s</b></div>
     <div><span>Subida média</span><b>${n1(reps.length ? E.MEAN(reps.map(asc)) : null)} s</b></div>
-    ${sum.diag ? '' : `<div><span>Amplitude média</span><b>${n1(sum.avgRom, 0)}°</b></div>`}
+    ${sum.diag || ex.romDeg === false ? '' : `<div><span>Amplitude média</span><b>${n1(sum.avgRom, 0)}°</b></div>`}
     <div><span>Velocidade de pico</span><b style="font-size:17px">${vAvg}</b></div>
   </div>
   <p class="note">${[
@@ -1169,8 +1196,8 @@ function renderReport(cmpDays = null) {
   ${reps.length && sum.notMeasured.filter((k) => !fora(k.id)).length ? `<h2>Não medido</h2><p class="note">${sum.notMeasured.filter((k) => !fora(k.id)).map((k) => esc(k.label)).join(', ')}: ponto fora do quadro ou escondido. Ajuste o enquadramento para medir.</p>` : ''}
 
   ${reps.length ? `<h2>Repetição a repetição</h2><div class="scroll"><table>
-    <thead><tr><th>Rep</th><th>Descida</th><th>Subida</th>${sum.diag ? '' : '<th>Amplitude</th>'}<th>Vel. pico</th>${shownChecks.map((k) => `<th>${esc(k.label)}</th>`).join('')}<th>No padrão</th><th>Foto</th></tr></thead>
-    <tbody>${reps.map((r) => `<tr><td>${r.n}</td><td>${n1(desc(r))} s</td><td>${n1(asc(r))} s</td>${sum.diag ? '' : `<td>${n1(r.rom, 0)}°</td>`}<td>${r.peakVel != null ? `${n1(r.peakVel, 2)} m/s` : '—'}</td>${shownChecks.map((k) => cell(r.checks.find((c) => c.id === k.id))).join('')}<td><b>${r.score == null ? '—' : `${r.within}/${r.measuredN}`}</b></td><td><button data-photo="${r.n}">Ver</button></td></tr>`).join('')}</tbody>
+    <thead><tr><th>Rep</th><th>Descida</th><th>Subida</th>${sum.diag || ex.romDeg === false ? '' : '<th>Amplitude</th>'}<th>Vel. pico</th>${shownChecks.map((k) => `<th>${esc(k.label)}</th>`).join('')}<th>No padrão</th><th>Foto</th></tr></thead>
+    <tbody>${reps.map((r) => `<tr><td>${r.n}</td><td>${n1(desc(r))} s</td><td>${n1(asc(r))} s</td>${sum.diag || ex.romDeg === false ? '' : `<td>${n1(r.rom, 0)}°</td>`}<td>${r.peakVel != null ? `${n1(r.peakVel, 2)} m/s` : '—'}</td>${shownChecks.map((k) => cell(r.checks.find((c) => c.id === k.id))).join('')}<td><b>${r.score == null ? '—' : `${r.within}/${r.measuredN}`}</b></td><td><button data-photo="${r.n}">Ver</button></td></tr>`).join('')}</tbody>
   </table></div><p class="note">↔ marca o valor que saiu do padrão do próprio aluno.</p>` : ''}
 
   <details class="card"><summary>Referências gerais</summary>
@@ -1321,7 +1348,7 @@ async function renderReportImage() {
   if (logo) { ctx.save(); roundRect(ctx, PAD, 36, 78, 78, 12); ctx.clip(); ctx.drawImage(logo, PAD, 36, 78, 78); ctx.restore() }
   txt('ANÁLISE DE EXECUÇÃO', 162, 66, '700 20px system-ui,sans-serif', '#9fb8b5', 'left', 3)
   ctx.font = '800 46px system-ui,sans-serif'
-  txt(linhas(ctx, ex.name, 560)[0], 162, 116, '800 46px system-ui,sans-serif', '#fff')
+  txt(linhas(ctx, ex.name.replace(/\s*\(.*\)\s*$/, ''), 560)[0], 162, 116, '800 46px system-ui,sans-serif', '#fff')
   const quem = nomeCurto(sum.student), quando = [new Date(sum.date).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }), sum.load ? `${n1(sum.load)} kg` : ''].filter(Boolean).join(' · ')
   if (quem) txt(quem, W - PAD, 80, '600 26px system-ui,sans-serif', '#cfd6d9', 'right')
   txt(quando, W - PAD, quem ? 116 : 98, '600 26px system-ui,sans-serif', '#cfd6d9', 'right')

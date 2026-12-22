@@ -189,6 +189,7 @@ export class Corretor {
   viol(e, F, sess) {
     if (e.vista === 'frontal' && !deFrente(F)) return null
     if (e.fase === 'subida' && !(sess.state === 0 && sess.cur)) return null // fase 0 = subida de uma repetição em curso
+    if (e.usa && !sess.cur) return null // checagem da repetição: só com uma repetição em curso (nada antes nem depois da série)
     const s = sess.side === 'both' ? lado(F, 'both') : sess.side
     if (e.regra) {
       const v = METRICAS[e.regra.m]?.(F, s, sess)
