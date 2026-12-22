@@ -442,7 +442,7 @@ async function keepAwake(on) {
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.source === 'camera' && ['framing', 'countdown', 'running'].includes(S.mode)) keepAwake(true) })
 
-const COUNT_S = 5, MAX_S = 60
+const COUNT_S = 3, MAX_S = 60
 function start() {
   $('framing').hidden = true
   $('stop').hidden = true; $('snap').hidden = true
