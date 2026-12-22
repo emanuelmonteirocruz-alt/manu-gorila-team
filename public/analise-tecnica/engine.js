@@ -94,8 +94,8 @@ const ELBOW = ['shoulder', 'elbow', 'wrist']
 const ABD = ['hip', 'shoulder', 'elbow']
 
 /** Checagem: id, rótulo, peso na nota, critério numérico, comando verbal, correção, avaliação por repetição e sinal ao vivo. */
-function chk(id, label, weight, crit, cue, fix, evalFn, live) {
-  return { id, label, weight, crit, cue, fix, eval: evalFn, live, pat: false }
+function chk(id, label, weight, crit, cue, fix, evalFn, live, short) {
+  return { id, label, weight, crit, cue, short, fix, eval: evalFn, live, pat: false }
 }
 
 const eccCheck = (min, weight, cue) =>
@@ -313,7 +313,7 @@ export const EXERCISES = [
           if (!L) return null
           const v = Math.max(...L.series.map((p) => p.hp - p.sp))
           return v <= 0.3 ? { ok: true } : { ok: false, bones: [['shoulder', 'hip'], ['hip', 'knee']], msg: `Quadril subindo antes: ${Math.round(v * 100)}% à frente` }
-        }),
+        }, 'Quadril baixo, cabeça acima do quadril'),
       chk('hipline', 'Quadril na linha do calcanhar', 20, 'quadril a ≤ 35% do tronco da linha do calcanhar, na saída (só de lado)', 'Quadril sobe na linha do calcanhar', 'Conduzir o quadril para baixo e para cima na vertical do calcanhar, com o tronco mais ereto, em vez de jogar o quadril para trás',
         (r) => {
           if (!lateralRep(r)) return null
@@ -322,7 +322,7 @@ export const EXERCISES = [
             return h && a && tr ? Math.abs(h.x - a.x) / tr : null
           }, MEAN)
           return v == null ? null : R(v, v <= 0.35, pct(v) + ' do tronco')
-        }),
+        }, undefined, 'Quadril na vertical do calcanhar'),
       heelChk(10),
       eccCheck(0.8, 10, 'Desce controlando'),
     ],
@@ -1010,7 +1010,7 @@ export class Session {
     r.checks = ex.checks.map((k) => {
       let res = null
       try { res = k.eval(r, c) } catch { res = null }
-      return { id: k.id, label: k.label, cue: k.cue, weight: k.weight, crit: k.crit, pat: !!k.pat, frontalOnly: !!k.frontalOnly, measured: !!res, ...(res ?? { v: null, ok: null, txt: 'não medido' }) }
+      return { id: k.id, label: k.label, cue: k.cue, weight: k.weight, crit: k.crit, pat: !!k.pat, frontalOnly: !!k.frontalOnly, short: k.short, measured: !!res, ...(res ?? { v: null, ok: null, txt: 'não medido' }) }
     })
     r.target = ex.id === 'sumo' ? hipTarget(r.con) : null
     r.lineChecks = r.checks.filter((c) => c.pat && c.measured)

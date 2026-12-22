@@ -484,7 +484,7 @@ function onRep() {
   const out = (r.metrics || []).filter((m) => !m.inside).sort((x, y) => Math.abs(y.d) - Math.abs(x.d))
   const lf = (r.lineFails || [])[0]
   const kind = lf ? 'line' : out.length ? 'vary' : 'in'
-  const text = lf ? `Rep ${r.n} · CORRIGIR: ${lf.cue || lf.label}`
+  const text = lf ? `Rep ${r.n} · ${lf.short || lf.cue || lf.label}`
     : kind === 'vary' ? `Rep ${r.n} · ATENÇÃO: ${E.varyText(out[0])}`
       : `Rep ${r.n} · CERTA`
   S.flash = { n: r.n, kind, text }
@@ -663,7 +663,10 @@ function flashBanner(ctx, W, H, u) {
     const h = 48 * u, x = 8 * u, w = W - 16 * u, y = H - h - 10 * u
     ctx.fillStyle = f.kind === 'line' ? 'rgba(200,35,30,.96)' : f.kind === 'vary' ? 'rgba(200,120,0,.96)' : 'rgba(20,140,60,.96)'
     roundRect(ctx, x, y, w, h, 10 * u); ctx.fill()
-    ctx.fillStyle = '#fff'; ctx.font = `800 ${18 * u}px system-ui,sans-serif`
+    ctx.fillStyle = '#fff'
+    let fs = 18
+    ctx.font = `800 ${fs * u}px system-ui,sans-serif`
+    while (fs > 12 && ctx.measureText(f.text).width > w - 20 * u) { fs -= 1; ctx.font = `800 ${fs * u}px system-ui,sans-serif` }
     let t = f.text
     while (t.length > 8 && ctx.measureText(t).width > w - 20 * u) t = `${t.slice(0, -2)}…`
     ctx.fillText(t, x + 10 * u, y + 31 * u)
@@ -903,21 +906,10 @@ function drawGuides(ctx, k, ox, oy, rows, t, opts, u) {
   }
   if (opts.target && r.target?.length > 3) {
     ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round'
-    const tp = () => { ctx.beginPath(); r.target.forEach(([, x, y], i) => { const [a, b] = P(x, y); i ? ctx.lineTo(a, b) : ctx.moveTo(a, b) }) }
-    ctx.setLineDash([]); ctx.strokeStyle = 'rgba(0,0,0,.65)'; ctx.lineWidth = 9 * u; tp(); ctx.stroke()
-    ctx.strokeStyle = '#3df06a'; ctx.lineWidth = 5 * u; tp(); ctx.stroke()
     ctx.setLineDash([12 * u, 8 * u]); ctx.strokeStyle = '#ff6a5e'; ctx.lineWidth = 5 * u
     ctx.beginPath(); let first = true
     for (const [pt, x, , ay] of r.target) { if (pt > t) break; const [a, b] = P(x, ay); first ? ctx.moveTo(a, b) : ctx.lineTo(a, b); first = false }
     ctx.stroke(); ctx.restore()
-    const last = r.target.filter((p) => p[0] <= t).at(-1) ?? r.target[0]
-    const [a, b] = P(last[1], last[2])
-    ctx.fillStyle = '#3df06a'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 3 * u; ctx.beginPath(); ctx.arc(a, b, 10 * u, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
-    ctx.font = `700 ${13 * u}px system-ui,sans-serif`
-    const lw = Math.max(ctx.measureText('verde: quadril na linha do calcanhar (simulação)').width, ctx.measureText('vermelho tracejado: como subiu').width)
-    const lx = ctx.canvas.width - lw - 18 * u
-    tag(ctx, 'verde: quadril na linha do calcanhar (simulação)', lx, 178 * u, u, '#fff', 'rgba(15,110,122,.92)', 13)
-    tag(ctx, 'vermelho tracejado: como subiu', lx, 202 * u, u, '#fff', 'rgba(190,40,30,.92)', 13)
   }
 }
 
@@ -1096,7 +1088,7 @@ function renderReport(cmpDays = null) {
   $('report').innerHTML = `
   <h1>${esc(ex.name)}</h1><p class="note">${headline}</p>
   ${S.source === 'file' && !S.recBlob && reps.length ? `<h2>Vídeo para o aluno</h2><p class="note">Gera o vídeo anotado (esqueleto, aviso de repetição fora do padrão) em tempo normal, ${esc(n1(S.ex ? (document.getElementById('vid').duration || 0) : 0, 0))} s. Escolha o que entra no vídeo:</p>
-  <div class="chips"><label class="chip"><input type="checkbox" id="exPath"> Trajetória</label>${reps.some((r) => r.target) ? '<label class="chip"><input type="checkbox" id="exTgt" checked> Correção (simulação)</label>' : ''}</div>
+  <div class="chips"><label class="chip"><input type="checkbox" id="exPath"> Trajetória</label>${reps.some((r) => r.target) ? '<label class="chip"><input type="checkbox" id="exTgt" checked> Quadril (tracejado vermelho)</label>' : ''}</div>
   <div class="actions"><button id="exGen" class="primary">Gerar vídeo anotado</button></div>` : ''}
   ${S.recBlob && reps.length ? `<h2>Vídeo da série</h2>${reviewHtml(sum.repRows, !sum.baked)}<div class="actions"><button id="rvSh" class="primary">Compartilhar vídeo</button><button id="rvDl">Baixar vídeo</button></div>${S.vidSaved ? '<p class="note">Vídeo salvo neste aparelho: fica no histórico em "Rever vídeo".</p>' : '<p class="note">Não foi possível guardar o vídeo no aparelho (sem espaço ou armazenamento bloqueado): baixe agora.</p>'}` : ''}
   ${!reps.length ? '<div class="warn"><b>Nenhuma repetição completa contada.</b>Confira o enquadramento (corpo inteiro, ângulo indicado) e se o movimento passou dos limiares do exercício.</div>' : ''}
