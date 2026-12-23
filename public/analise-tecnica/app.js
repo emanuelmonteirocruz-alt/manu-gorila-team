@@ -322,7 +322,9 @@ async function openFile(f) {
 
 /** Erros apontados na análise: o treinador confere e descarta o que não é erro antes de gerar o vídeo. */
 function guardarRevisao() {
-  S.revisao = (S.cor?.log ?? []).map((l) => ({ id: l.id, msg: l.msg, t0: l.t0, t1: l.t1 ?? l.t0 + 1, keep: true }))
+  S.cor?.fechar(S.frames.at(-1)?.t ?? 0)
+  S.trecho = S.cor?.trecho(S.sess?.reps) ?? null // onde o aluno de fato executa; fora disso (andar, pegar a barra, soltar) não é correção
+  S.revisao = (S.cor?.log ?? []).filter((l) => !S.trecho || (l.t0 >= S.trecho.a && l.t0 <= S.trecho.b)).map((l) => ({ id: l.id, msg: l.msg, t0: l.t0, t1: l.t1 ?? l.t0 + 1, keep: true }))
 }
 const mmss = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`
 
@@ -1046,7 +1048,9 @@ async function finish() {
 /** Gera o vídeo anotado do vídeo enviado (reproduz em tempo normal sobre o canvas e grava), com guias opcionais fixas no vídeo. */
 async function renderExport(opts) {
   const v = $('vid'), cv = $('cv'), ctx = cv.getContext('2d')
-  const report = S.sess, sum = S.entry, W = v.videoWidth, H = v.videoHeight, T0 = S.trim?.a ?? 0, dur = S.trim?.b ?? v.duration
+  const report = S.sess, sum = S.entry, W = v.videoWidth, H = v.videoHeight
+  // o vídeo anotado cobre só a execução (sem andar até a barra nem soltar), dentro do corte feito
+  const T0 = Math.max(S.trim?.a ?? 0, S.trecho?.a ?? 0), dur = Math.min(S.trim?.b ?? v.duration, S.trecho?.b ?? v.duration)
   const rows = report.reps.map((r) => packRep(r, 0))
   const fresh = new E.Session(S.ex, { side: S.sideUsed, heightCm: num('height') })
   S.cor = new Corretor(S.ex, (S.revisao || []).filter((x) => !x.keep))
@@ -1201,7 +1205,7 @@ function renderReport(cmpDays = null) {
     S.saved ? 'Análise salva neste aparelho.' : reps.length ? 'Não foi possível salvar no aparelho (armazenamento bloqueado).' : '',
   ].filter(Boolean).join(' ')}</p>
 
-  ${S.revisao?.length ? `<h2>Revisão do treinador</h2><p class="note">Onde começou cada falha. Desmarque o que não é erro: só o que ficar marcado entra no vídeo anotado.</p>
+  ${S.revisao?.length ? `<h2>Revisão do treinador</h2><p class="note">${S.trecho ? `Execução detectada: ${mmss(S.trecho.a)} a ${mmss(S.trecho.b)}. ` : ''}Onde começou cada falha. Desmarque o que não é erro: só o que ficar marcado entra no vídeo anotado.</p>
   ${S.revisao.map((l, i) => `<div class="rv"><label><input type="checkbox" data-rv="${i}" ${l.keep ? 'checked' : ''}> <b>${esc(l.msg.replace(/\.$/, ''))}</b> · ${mmss(l.t0)}</label> <button data-rvv="${i}">Ver</button></div>`).join('')}` : ''}
 
   ${reps.length ? `<h2>Amplitude por repetição</h2><p class="note">${reps.map((r) => `${r.n}ª: <b class="${r.complete === false ? 'bad' : ''}">${r.complete === false ? 'incompleta' : 'completa'}</b>`).join(' · ')}</p>` : ''}

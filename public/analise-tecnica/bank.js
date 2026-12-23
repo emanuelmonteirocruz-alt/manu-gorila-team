@@ -184,6 +184,7 @@ export class Corretor {
     this.last = null
     this.hist = []
     this.ep = null
+    this.eps = [] // execuções detectadas pelo movimento: {t0, t1}
     this.prevBad = null // erros da última execução errada (esperando o "corrigido")
     this.ver = null
     this.out = { ativos: [], verdes: [], ver: null }
@@ -234,11 +235,23 @@ export class Corretor {
   }
 
   fim(t) {
-    const ep = this.ep; this.ep = null; this.still = null
+    const ep = this.ep, fimT = this.still ?? t; this.ep = null; this.still = null
     if (!ep || ep.max - ep.min < 0.3) return // movimento pequeno demais para ser uma execução
+    this.eps.push({ t0: ep.t0, t1: fimT })
     if (ep.errs.size) { this.prevBad = [...ep.errs]; return }
     this.ver = { tipo: this.prevBad ? 'corrigido' : 'certo', until: t + VEREDITO, segs: this.prevBad }
     this.prevBad = null
+  }
+
+  /** Fecha a execução em aberto (fim do vídeo). */
+  fechar(t) { if (this.ep) this.fim(t) }
+
+  /** Trecho em que o aluno realmente executa: da 1ª repetição (com 3 s de preparação) ao fim da última. Antes e depois (andar, pegar e soltar a barra) não é correção. */
+  trecho(reps = []) {
+    const r = reps.filter((x) => Number.isFinite(x.t0) && Number.isFinite(x.t1))
+    if (r.length) return { a: Math.max(0, r[0].t0 - 3), b: r[r.length - 1].t1 + 0.2 }
+    if (!this.eps.length) return null
+    return { a: Math.max(0, this.eps[0].t0 - 3), b: this.eps[this.eps.length - 1].t1 + 0.2 }
   }
 
   push(F, sess) {
