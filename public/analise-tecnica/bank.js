@@ -129,6 +129,8 @@ export const METRICAS = {
   quadrilAntes,
   troncoFundo: (F, s) => troncoFundo(F, lado(F, s)),
   troncoTras: (F, s) => {
+    const mag = trunkLean(F, s, false)
+    if (mag == null || mag > 55) return null // tronco muito inclinado (saída/descida): o lado da cabeça é incerto, não avalia "para trás"
     const v = trunkLean(F, s, true)
     if (v == null) return null
     const k = fatorDiagonal(F) // diagonal: a inclinação aparece menor do que é

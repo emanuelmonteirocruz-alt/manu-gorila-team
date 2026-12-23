@@ -1,5 +1,5 @@
 import * as E from './engine.js'
-import { Corretor, deFrente, alvoVec } from './bank.js'
+import { Corretor, deFrente, alvoVec, BANK } from './bank.js'
 
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0'
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task'
@@ -182,6 +182,57 @@ function uploadStage(msg, pct) {
   $('fInd').textContent = msg
   $('pbar').hidden = pct == null
   $('pbar').firstElementChild.style.width = `${Math.round((pct ?? 0) * 100)}%`
+}
+
+/** Imagem para o aluno: um quadro por erro mantido na revisão (segmento vermelho + frase), sem números. */
+async function imagemAluno(sum) {
+  const v = $('vid'), W = v.videoWidth, H = v.videoHeight
+  if (!W || !S.frames?.length) return toast('Vídeo não disponível. Analise o vídeo de novo.')
+  const def = BANK[S.ex.id]?.erros ?? []
+  // um erro por tipo (o primeiro mantido), no máximo 3
+  const vistos = new Set(), itens = []
+  for (const l of S.revisao.filter((x) => x.keep)) { if (!vistos.has(l.id) && itens.length < 3) { vistos.add(l.id); itens.push(l) } }
+  if (!itens.length) return toast('Nenhum erro mantido na revisão.')
+  toast('Gerando a imagem…')
+  const shots = []
+  for (const l of itens) {
+    const e = def.find((x) => x.id === l.id); if (!e) continue
+    const alvoT = (l.t0 + (l.t1 ?? l.t0 + 1)) / 2
+    const F = S.frames.filter((f) => f.lm).sort((p, q) => Math.abs(p.t - alvoT) - Math.abs(q.t - alvoT))[0]
+    if (!F) continue
+    await seek(v, F.t)
+    const c = document.createElement('canvas'); c.width = W; c.height = H
+    const g = c.getContext('2d'); g.drawImage(v, 0, 0, W, H)
+    skeleton(g, F, new Set(e.seg.map(([p, q]) => `${p}-${q}`)))
+    shots.push({ c, msg: e.msg.replace(/\.$/, ''), t: l.t0 })
+  }
+  if (!shots.length) return toast('Não consegui montar os quadros.')
+  const PW = 1080, pad = 40, gap = 24, n = shots.length
+  const cw = Math.floor((PW - pad * 2 - gap * (n - 1)) / n), ch = Math.round(cw * H / W)
+  const top = 190, cap = 120
+  const page = document.createElement('canvas'); page.width = PW; page.height = top + ch + cap + 90
+  const p = page.getContext('2d')
+  p.fillStyle = '#fff'; p.fillRect(0, 0, PW, page.height)
+  p.fillStyle = BR; p.fillRect(0, 0, PW, 150)
+  p.fillStyle = '#fff'; p.font = '700 44px system-ui,sans-serif'; p.fillText(S.ex.name, pad, 70)
+  p.font = '500 28px system-ui,sans-serif'
+  p.fillText([sum.student, new Date(sum.date).toLocaleDateString('pt-BR')].filter(Boolean).join(' · '), pad, 116)
+  shots.forEach((s, i) => {
+    const x = pad + i * (cw + gap)
+    p.drawImage(s.c, x, top, cw, ch)
+    p.strokeStyle = BAD; p.lineWidth = 5; p.strokeRect(x, top, cw, ch)
+    p.fillStyle = BAD; p.fillRect(x, top + ch, cw, cap)
+    let px = 36
+    do { p.font = `800 ${px}px system-ui,sans-serif` } while (p.measureText('× ' + s.msg).width > cw - 24 && --px > 16)
+    p.fillStyle = '#fff'; p.textAlign = 'center'; p.fillText('× ' + s.msg, x + cw / 2, top + ch + cap / 2 + px * 0.35); p.textAlign = 'left'
+  })
+  p.fillStyle = '#5b666b'; p.font = '500 24px system-ui,sans-serif'; p.fillText('Em vermelho: onde o movimento saiu do padrão.', pad, page.height - 30)
+  const blob = await new Promise((r) => page.toBlob(r, 'image/png'))
+  const name = `tecnica-${sum.id ?? 'aluno'}.png`, url = URL.createObjectURL(blob)
+  openSheet(`<h3 style="margin:4px 0 8px">Imagem para o aluno</h3><img src="${url}" alt="Imagem de correção"><div class="actions" style="margin-top:8px"><button id="imS" class="primary">Compartilhar</button><button id="imD">Baixar</button></div>`, (r) => {
+    r.querySelector('#imS').onclick = () => shareVideo(blob, name)
+    r.querySelector('#imD').onclick = () => download(blob, name)
+  })
 }
 
 /** Mostra o trecho do erro no vídeo original para o treinador decidir se mantém ou descarta. */
@@ -1128,7 +1179,7 @@ function renderReport(cmpDays = null) {
   const vAvg = sum.avgPeakVel != null ? `${n1(sum.avgPeakVel, 2)} m/s` : sum.calibrated ? '—' : 'sem calibração'
   $('report').innerHTML = `
   <h1>${esc(ex.name)}</h1><p class="note">${headline}</p>
-  ${S.source === 'file' && !S.recBlob && reps.length ? `<h2>Vídeo para o aluno</h2><p class="note">Gera o vídeo só com a correção (segmento vermelho, alvo verde e uma frase), em tempo normal, ${esc(n1(document.getElementById('vid').duration || 0, 0))} s.</p>
+  ${S.source === 'file' && !S.recBlob && (reps.length || S.revisao?.length) ? `<h2>Vídeo para o aluno</h2><p class="note">Gera o vídeo só com a correção (segmento vermelho e uma frase), em tempo normal, ${esc(n1(document.getElementById('vid').duration || 0, 0))} s.</p>
   <div class="actions"><button id="exGen" class="primary">Gerar vídeo anotado</button></div>` : ''}
   ${S.recBlob && reps.length ? `<h2>Vídeo da série</h2>${reviewHtml(sum.repRows, !sum.baked)}<div class="actions"><button id="rvSh" class="primary">Compartilhar vídeo</button><button id="rvDl">Baixar vídeo</button></div>${S.vidSaved ? '<p class="note">Vídeo salvo neste aparelho: fica no histórico em "Rever vídeo".</p>' : '<p class="note">Não foi possível guardar o vídeo no aparelho (sem espaço ou armazenamento bloqueado): baixe agora.</p>'}` : ''}
   ${!reps.length ? '<div class="warn"><b>Nenhuma repetição completa contada.</b>Confira o enquadramento (corpo inteiro, ângulo indicado) e se o movimento passou dos limiares do exercício.</div>' : ''}
@@ -1141,6 +1192,8 @@ function renderReport(cmpDays = null) {
     <div><span>Amplitude média</span><b>${n1(sum.avgRom, 0)}°</b></div>
     <div><span>Velocidade de pico</span><b style="font-size:17px">${vAvg}</b></div>
   </div>
+  ${S.source === 'file' && S.revisao?.some((l) => l.keep) ? `<h2>Imagem para o aluno</h2><p class="note">Uma página com o quadro de cada erro mantido na revisão, o segmento vermelho e a frase de correção.</p><div class="actions"><button id="imgGen" class="primary">Gerar imagem para o aluno</button></div>` : ''}
+
   <p class="note">${[
     sum.partials ? `${sum.partials} repetição(ões) incompleta(s) não contada(s).` : '',
     sum.invalidPct > 0.05 ? `${Math.round(sum.invalidPct * 100)}% dos quadros ficaram fora das métricas (ponto principal escondido).` : '',
@@ -1218,6 +1271,7 @@ function renderReport(cmpDays = null) {
   }
   document.querySelectorAll('[data-rv]').forEach((c) => { c.onchange = () => { S.revisao[+c.dataset.rv].keep = c.checked } })
   document.querySelectorAll('[data-rvv]').forEach((b) => { b.onclick = () => verErro(+b.dataset.rvv) })
+  if ($('imgGen')) $('imgGen').onclick = () => imagemAluno(sum)
   if ($('exGen')) $('exGen').onclick = () => renderExport({ path: false, target: false })
   $('rNew').onclick = () => { renderHistory(); show('setup') }
   if ($('cmp30')) $('cmp30').onclick = () => renderReport(30)
