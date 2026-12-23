@@ -3,6 +3,8 @@
 // Erro = { id, usa | regra, seg, alvo, msg }
 //   usa:  id de uma checagem do exercício em engine.js que tem sinal ao vivo (regra de detecção já validada).
 //   regra: { m: métrica, op: '>' | '<', v: limite } sobre METRICAS (abaixo).
+//   fase: 'subida' = só acusa na subida de uma repetição em curso (a tabela mede essa checagem só aí).
+//   diag: true = vale com a câmera na diagonal (só altura na tela); sem isso, na diagonal o erro não é acusado.
 //   seg:  segmentos do corpo que ficam vermelhos (só isso é desenhado; `alvo` não aparece na tela). msg: até 6 palavras.
 // Ponto oculto ou sem confiança = métrica nula = nunca vira erro.
 import { pt, mid, trunkLean, jointAngle, dist, isLateral, IDX } from './engine.js'
@@ -22,15 +24,15 @@ export const BANK = {
     ] },
   terra: { nome: 'Levantamento terra', alias: ['terra', 'deadlift', 'terra convencional'], equip: 'Barra', cam: 'De lado',
     erros: [
-      E_('together', { regra: { m: 'quadrilAntes', op: '>', v: 0.1 }, seg: [['hip', 'knee'], ['shoulder', 'hip']], alvo: { p: 'hip', d: 'baixo' }, msg: 'Glúteo para baixo, peito pro alto' }),
-      E_('close', { usa: 'close', seg: BRACO, alvo: { p: 'wrist', d: 'tras' }, msg: 'Barra rente à perna' }),
-      E_('arch', { regra: { m: 'troncoTras', op: '>', v: 15 }, seg: TR, alvo: { p: 'shoulder', d: 'frente' }, msg: 'Fique reto, sem inclinar para trás' }),
+      E_('together', { diag: true, regra: { m: 'quadrilAntes', op: '>', v: 0.15 }, seg: [['hip', 'knee'], ['shoulder', 'hip']], alvo: { p: 'hip', d: 'baixo' }, msg: 'Glúteo para baixo, peito pro alto' }),
+      E_('close', { usa: 'close', fase: 'subida', seg: BRACO, alvo: { p: 'wrist', d: 'tras' }, msg: 'Barra rente à perna' }),
+      E_('arch', { regra: { m: 'troncoTrasTopo', op: '>', v: 15 }, seg: TR, alvo: { p: 'shoulder', d: 'frente' }, msg: 'Fique reto, sem inclinar para trás' }),
     ] },
   sumo: { nome: 'Terra sumô', alias: ['sumô', 'sumo', 'terra sumo', 'deadlift sumo'], equip: 'Barra', cam: 'De lado ou de frente',
     erros: [
-      E_('hipfirst', { regra: { m: 'quadrilAntes', op: '>', v: 0.1 }, seg: [['hip', 'knee'], ['shoulder', 'hip']], alvo: { p: 'hip', d: 'baixo' }, msg: 'Glúteo para baixo, peito pro alto' }),
+      E_('hipfirst', { diag: true, regra: { m: 'quadrilAntes', op: '>', v: 0.1 }, seg: [['hip', 'knee'], ['shoulder', 'hip']], alvo: { p: 'hip', d: 'baixo' }, msg: 'Glúteo para baixo, peito pro alto' }),
       E_('gluteo', { regra: { m: 'troncoFundo', op: '>', v: 60 }, seg: TR, msg: 'Peito mais alto na saída' }),
-      E_('arch', { regra: { m: 'troncoTras', op: '>', v: 15 }, seg: TR, msg: 'Fique reto, sem inclinar para trás' }),
+      E_('arch', { regra: { m: 'troncoTrasTopo', op: '>', v: 15 }, seg: TR, msg: 'Fique reto, sem inclinar para trás' }),
       E_('knees', { vista: 'frontal', usa: 'knees', seg: PERNA, alvo: { p: 'knee', d: 'fora' }, msg: 'Joelhos abertos, na linha dos pés' }),
       E_('shift', { vista: 'frontal', usa: 'shift', seg: TR, alvo: { p: 'shoulder', d: 'cima' }, msg: 'Suba com o tronco no centro' }),
       E_('sym', { vista: 'frontal', usa: 'sym', seg: PERNA, alvo: { p: 'knee', d: 'fora' }, msg: 'Suba os dois lados igual' }),
@@ -38,7 +40,7 @@ export const BANK = {
   stiff: { nome: 'Stiff / romeno', alias: ['stiff', 'romeno', 'rdl'], equip: 'Barra ou halteres', cam: 'De lado',
     erros: [
       E_('kneefix', { regra: { m: 'joelho', op: '<', v: 125 }, seg: PERNA, alvo: { p: 'knee', d: 'tras' }, msg: 'Menos joelho, quadril para trás' }),
-      E_('arch', { regra: { m: 'troncoTras', op: '>', v: 15 }, seg: TR, alvo: { p: 'shoulder', d: 'frente' }, msg: 'Fique reto, sem inclinar para trás' }),
+      E_('arch', { regra: { m: 'troncoTrasTopo', op: '>', v: 15 }, seg: TR, alvo: { p: 'shoulder', d: 'frente' }, msg: 'Fique reto, sem inclinar para trás' }),
     ] },
   supino: { vistaOk: 'lateral', conf: .8, nome: 'Supino', alias: ['supino reto', 'bench press'], equip: 'Barra e banco', cam: 'De lado', erros: [] },
   inclinado: { vistaOk: 'lateral', conf: .8, nome: 'Supino inclinado', alias: ['inclinado', 'supino inclinado'], equip: 'Barra ou halteres e banco', cam: 'De lado', erros: [] },
@@ -98,6 +100,20 @@ export function deFrente(F) {
   const tr = Math.hypot(((a.x + b.x) - (c.x + d.x)) / 2 * F.W, ((a.y + b.y) - (c.y + d.y)) / 2 * F.H)
   return tr > 0 && Math.abs(a.x - b.x) * F.W / tr >= 0.7
 }
+/** Ângulo da câmera pela largura dos ombros na imagem (em comprimentos de tronco, mediana dos quadros):
+ *  'lado' (< 0,26: perfil), 'diagonal' (até 0,6: ex.: de trás na diagonal, ~0,35) ou 'frente' (de frente ou de costas). */
+export function vistaCamera(frames) {
+  const r = []
+  for (const F of frames) {
+    const a = F.lm?.[11], b = F.lm?.[12], c = F.lm?.[23], d = F.lm?.[24]
+    if (!a || !b || !c || !d) continue
+    const tr = Math.hypot(((a.x + b.x) - (c.x + d.x)) / 2 * F.W, ((a.y + b.y) - (c.y + d.y)) / 2 * F.H)
+    if (tr > 0) r.push(Math.abs(a.x - b.x) * F.W / tr)
+  }
+  if (r.length < 3) return 'lado'
+  const m = [...r].sort((p, q) => p - q)[Math.floor(r.length / 2)]
+  return m < 0.26 ? 'lado' : m < 0.6 ? 'diagonal' : 'frente'
+}
 /** Quadril subindo antes do ombro: do fundo desta subida até agora (vale em repetição lenta ou com pausa). Não depende de repetição contada.
  *  Devolve o excesso (em comprimentos de tronco) e o tronco em px. */
 function quadrilInfo(F, sess) {
@@ -136,6 +152,8 @@ export const METRICAS = {
     const k = fatorDiagonal(F) // diagonal: a inclinação aparece menor do que é
     return -((Math.atan(Math.tan((v * Math.PI) / 180) * k) * 180) / Math.PI)
   },
+  // só em pé (quadril estendido), como a checagem "Sem jogar o tronco para trás" da tabela, que mede no topo
+  troncoTrasTopo: (F, s) => { const q = jointAngle(F, ['shoulder', 'hip', 'knee'], s); return q == null || q < 150 ? null : METRICAS.troncoTras(F, s) },
   joelho: (F, s) => jointAngle(F, ['hip', 'knee', 'ankle'], s),
   joelhoAlemPe: (F, s) => {
     const k = pt(F, 'knee', s), a = pt(F, 'ankle', s), f = pt(F, 'foot', s), n = pt(F, 'nose', 0), h = pt(F, 'hip', s)
@@ -153,7 +171,7 @@ export function alvoVec(e, F, s, sess, f) {
     const v = METRICAS.joelhoAlemPe(F, s), k = pt(F, 'knee', s), a = pt(F, 'ankle', s)
     return v != null && k && a ? { x: -f * Math.max(0, v - 0.05) * dist(k, a), y: 0 } : null
   }
-  if (m === 'troncoTras') {
+  if (m === 'troncoTras' || m === 'troncoTrasTopo') {
     const sh = pt(F, 'shoulder', s), h = pt(F, 'hip', s), lean = METRICAS.troncoTras(F, s)
     if (!sh || !h || lean == null) return null
     const L = Math.hypot(sh.x - h.x, sh.y - h.y), r = (10 * Math.PI) / 180
@@ -173,12 +191,14 @@ function razaoOmbro(F) {
   return tr > 0 ? (Math.abs(a.x - c.x) * F.W) / tr : null
 }
 export class Corretor {
-  /** ignorar: erros que o treinador descartou na revisão ({id, t0, t1}). */
-  constructor(ex, ignorar = []) {
+  /** ignorar: erros que o treinador descartou na revisão ({id, t0, t1}). diag: vídeo na diagonal (só vale o que é marcado diag). */
+  constructor(ex, opts = {}) {
+    const { diag = false, ignorar = [] } = Array.isArray(opts) ? { ignorar: opts } : opts
     this.ex = ex
     this.ignorar = ignorar
     this.avisoDesde = null
     this.def = BANK[ex.id] ?? { erros: [] }
+    if (diag) this.def = { ...this.def, erros: this.def.erros.filter((e) => e.diag) }
     this.st = {}
     this.log = []
     this.last = null
@@ -188,6 +208,8 @@ export class Corretor {
     this.prevBad = null // erros da última execução errada (esperando o "corrigido")
     this.ver = null
     this.out = { ativos: [], verdes: [], ver: null }
+    this.janelas = null // [t0, t1] das repetições contadas (vídeo enviado): fora delas não acusa, como a tabela
+    this.forcar = null // { idDoErro: [[t0, t1], …] }: erro que a tabela mediu (vídeo enviado) aparece exatamente nesses trechos
   }
 
   /** Pontos do segmento com confiança baixa (ou ocultos): não se avalia, nunca vira erro. */
@@ -203,6 +225,8 @@ export class Corretor {
 
   viol(e, F, sess) {
     if (e.vista === 'frontal' && !deFrente(F)) return null
+    if (e.fase === 'subida' && !(sess.state === 0 && sess.cur)) return null // fase 0 = subida de uma repetição em curso
+    if (e.usa && !sess.cur) return null // checagem da repetição: só com uma repetição em curso (nada antes nem depois da série)
     const s = sess.side === 'both' ? lado(F, 'both') : sess.side
     if (!this.confiavel(e, F, s)) return null
     if (e.regra) {
@@ -254,6 +278,8 @@ export class Corretor {
     return { a: Math.max(0, this.eps[0].t0 - 3), b: this.eps[this.eps.length - 1].t1 + 0.2 }
   }
 
+  dentro(t) { return !this.janelas || this.janelas.some(([a, b]) => t >= a - 0.3 && t <= b + 0.3) }
+
   push(F, sess) {
     if (F === this.last || !sess) return this.out
     this.last = F
@@ -268,7 +294,8 @@ export class Corretor {
     const aviso = errada && t - this.avisoDesde >= AVISO_S ? (vo === 'lateral' ? 'Filme de lado' : 'Filme de frente') : null
     for (const e of this.def.erros) {
       const st = (this.st[e.id] ??= { on: false, win: [], at: 0 })
-      let v = F.lm && !aviso ? this.viol(e, F, sess) : null
+      const fz = this.forcar?.[e.id]
+      let v = fz ? fz.some(([a, b]) => t >= a && t <= b + 0.4) : F.lm && !aviso && this.ep && this.dentro(t) ? this.viol(e, F, sess) : null
       if (v && this.ignorar.some((x) => x.id === e.id && t >= x.t0 - 0.3 && t <= (x.t1 ?? x.t0 + 1) + 0.3)) v = false
       if (v != null) { st.win.push({ t, v }); if (st.win.length > N_JANELA) st.win.shift() } // ponto oculto não entra na janela
       const n = st.win.filter((x) => x.v).length
