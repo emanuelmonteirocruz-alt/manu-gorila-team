@@ -1244,7 +1244,7 @@ function renderReport(cmpDays = null) {
   <div class="actions"><button id="exGen" class="primary">Gerar vídeo anotado</button><button id="rImg">Imagem do relatório</button></div>` : ''}
   ${S.recBlob && reps.length ? `<h2>Vídeo da série</h2>${reviewHtml(sum.repRows, !sum.baked)}<div class="actions"><button id="rvSh" class="primary">Compartilhar vídeo</button><button id="rvDl">Baixar vídeo</button><button id="rImg">Imagem do relatório</button></div>${S.vidSaved ? '<p class="note">Vídeo salvo neste aparelho: fica no histórico em "Rever vídeo".</p>' : '<p class="note">Não foi possível guardar o vídeo no aparelho (sem espaço ou armazenamento bloqueado): baixe agora.</p>'}` : ''}
   ${sum.diag ? `<div class="warn" style="margin-bottom:12px"><b>Vídeo na diagonal.</b>O app mede o que vale nesse ângulo (${esc(ex.checks.filter((k) => k.diag).map((k) => k.label.toLowerCase()).join(', '))} e os tempos). Ângulos e distâncias de perfil ficam de fora: para medir tudo, grave ${esc(ex.tip.angle.toLowerCase())}.</div>` : ''}
-  ${!reps.length ? '<div class="warn"><b>Nenhuma repetição completa contada.</b>Confira o enquadramento (corpo inteiro, ângulo indicado) e se o movimento passou dos limiares do exercício.</div>' : ''}
+  ${!reps.length ? `<div class="warn"><b>Nenhuma repetição completa contada.</b>Confira o enquadramento (corpo inteiro, ângulo indicado) e se o movimento passou dos limiares do exercício.${S.source === 'camera' && S.recBlob ? '<div class="actions" style="margin-top:10px"><button id="rawDl">Baixar a gravação</button></div>' : ''}</div>` : ''}
   <div class="kpis">
     <div><span>Repetições</span><b>${sum.reps}</b></div>
     ${sum.line?.length ? `<div><span>Movimento no padrão do exercício</span><b>${sum.reps - (sum.lineRepsOut?.length || 0)} de ${sum.reps}</b></div>` : ''}
@@ -1330,6 +1330,8 @@ function renderReport(cmpDays = null) {
   }
   if ($('exGen')) $('exGen').onclick = () => renderExport({ path: false, target: false })
   if ($('rImg')) $('rImg').onclick = () => showReportImage()
+  // sem repetição contada a gravação não vai para o histórico: dá para baixar e analisar depois em "Enviar vídeo"
+  if ($('rawDl')) $('rawDl').onclick = () => download(S.recBlob, `gravacao-${S.ex.id}.${(S.recBlob.type || '').includes('mp4') ? 'mp4' : 'webm'}`)
   $('rNew').onclick = () => { renderHistory(); show('setup') }
   if ($('cmp30')) $('cmp30').onclick = () => renderReport(30)
   if ($('cmpLast')) $('cmpLast').onclick = () => renderReport(null)
@@ -1354,7 +1356,7 @@ function renderObliquo(sum, sess, ex, reps) {
   $('report').innerHTML = `
   <h1>${esc(ex.name)}</h1><p class="note">${headline}</p>
   <div class="warn" style="margin-bottom:12px"><b>Vídeo ${sum.vista === 'diagonal' ? 'na diagonal' : 'de frente ou de costas'}: só repetições e tempos.</b>Nesse ângulo os ângulos do corpo saem distorcidos, então o app não corrige a técnica deste exercício. Para corrigir a técnica, grave assim: ${esc(ex.tip.angle)}, a ${esc(ex.tip.dist)}.</div>
-  ${!reps.length ? '<div class="warn"><b>Nenhuma repetição completa contada.</b>Confira o enquadramento (corpo inteiro) e o ângulo indicado.</div>' : ''}
+  ${!reps.length ? `<div class="warn"><b>Nenhuma repetição completa contada.</b>Confira o enquadramento (corpo inteiro) e o ângulo indicado.${S.source === 'camera' && S.recBlob ? '<div class="actions" style="margin-top:10px"><button id="rawDl">Baixar a gravação</button></div>' : ''}</div>` : ''}
   <div class="kpis">
     <div><span>Repetições</span><b>${sum.reps}</b></div>
     <div><span>Descida média</span><b>${n1(reps.length ? E.MEAN(reps.map(desc)) : null)} s</b></div>
@@ -1366,6 +1368,7 @@ function renderObliquo(sum, sess, ex, reps) {
   <p class="note">${S.saved ? 'Análise salva neste aparelho (fica fora das comparações de técnica).' : ''}</p>
   <div class="actions"><button id="rNew" class="primary">Nova série</button></div>`
   $('rNew').onclick = () => { renderHistory(); show('setup') }
+  if ($('rawDl')) $('rawDl').onclick = () => download(S.recBlob, `gravacao-${S.ex.id}.${(S.recBlob.type || '').includes('mp4') ? 'mp4' : 'webm'}`)
 }
 
 // ───────────────────────── imagem do relatório (para o aluno, sem PDF)
