@@ -1253,6 +1253,7 @@ function renderReport(cmpDays = null) {
     <div><span>Velocidade de pico</span><b style="font-size:17px">${vAvg}</b></div>
   </div>
   ${S.source === 'file' && S.revisao?.some((l) => l.keep) ? `<h2>Imagem para o aluno</h2><p class="note">Uma página com o quadro de cada erro mantido na revisão, o segmento vermelho e a frase de correção.</p><div class="actions"><button id="imgGen" class="primary">Gerar imagem para o aluno</button></div>` : ''}
+  ${S.source === 'file' && reps.length ? `<h2>Página do aluno</h2><p class="note">Tabela por repetição (só ✓ e ×), até 3 ajustes e o que está certo. Sem números.</p><div class="actions"><button id="pgGen">Gerar página do aluno</button></div>` : ''}
 
   <p class="note">${[
     sum.partials ? `${sum.partials} repetição(ões) incompleta(s) não contada(s).` : '',
@@ -1332,6 +1333,7 @@ function renderReport(cmpDays = null) {
   document.querySelectorAll('[data-rv]').forEach((c) => { c.onchange = () => { S.revisao[+c.dataset.rv].keep = c.checked } })
   document.querySelectorAll('[data-rvv]').forEach((b) => { b.onclick = () => verErro(+b.dataset.rvv) })
   if ($('imgGen')) $('imgGen').onclick = () => imagemAluno(sum)
+  if ($('pgGen')) $('pgGen').onclick = () => paginaAluno()
   if ($('exGen')) $('exGen').onclick = () => renderExport({ path: false, target: false })
   if ($('rImg')) $('rImg').onclick = () => showReportImage()
   $('rNew').onclick = () => { renderHistory(); show('setup') }
@@ -1533,6 +1535,85 @@ async function showReportImage() {
     el.querySelector('#iDl').onclick = () => download(blob, name)
     el.querySelector('#iSh').onclick = async () => { try { await navigator.share({ files: [file] }) } catch (e) { if (e?.name !== 'AbortError') toast('Compartilhamento recusado: use Baixar imagem.') } }
     el.querySelector('#iX').onclick = () => { closeSheet(); URL.revokeObjectURL(url) }
+  })
+}
+
+/** Página do aluno: tabela por repetição (só cor e ícone), até 3 ajustes e o que está certo. Sem números, nota ou frase motivacional. */
+async function paginaAluno() {
+  const sum = S.entry, ex = S.sess.ex, reps = S.sess.reps
+  if (!reps.length) return toast('Nenhuma repetição contada.')
+  const bank = BANK[ex.id]?.erros ?? []
+  const ids = [...new Set(reps.flatMap((r) => r.checks.filter((c) => c.measured && !c.diagOff && c.ok != null).map((c) => c.id)))]
+  const rows = ids.map((id) => {
+    const cs = reps.map((r) => r.checks.find((c) => c.id === id)), c0 = cs.find((c) => c?.measured)
+    const st = cs.map((c) => (!c || !c.measured || c.ok == null ? null : !!c.ok))
+    const msg = bank.find((e) => e.id === id)?.msg ?? c0.cue ?? c0.label
+    return { id, label: c0.label, st, falhas: st.filter((x) => x === false).length, w: c0.weight ?? 1, msg }
+  })
+  const ruins = rows.filter((r) => r.falhas).sort((p, q) => q.falhas - p.falhas || q.w - p.w)
+  const ajustes = ruins.slice(0, 3), certos = rows.filter((r) => !r.falhas && r.st.some((x) => x === true))
+  const W = 1080, PAD = 56, VERDE = '#1E9E6A'
+  const labW = 420, cell = Math.min(140, (W - 2 * PAD - labW) / Math.max(1, reps.length)), rowH = 64
+  const meas = document.createElement('canvas').getContext('2d')
+  meas.font = '600 28px system-ui,sans-serif'
+  const lab = rows.map((r) => linhas(meas, r.label, labW - 24).slice(0, 2))
+  meas.font = '700 30px system-ui,sans-serif'
+  const adj = ajustes.map((r) => linhas(meas, r.msg.replace(/\.$/, ''), W - 2 * PAD - 70))
+  const tabH = 56 + rows.length * rowH
+  const H = 150 + 40 + tabH + 50 + (ajustes.length ? 70 + adj.reduce((s, l) => s + l.length * 40 + 24, 0) : 0) + (certos.length ? 70 + certos.length * 44 : 0) + 10
+  const c = document.createElement('canvas'); c.width = W; c.height = H
+  const ctx = c.getContext('2d')
+  const txt = (s, x, y, font, color, align = 'left') => { ctx.font = font; ctx.fillStyle = color; ctx.textAlign = align; ctx.fillText(s, x, y) }
+  ctx.fillStyle = IMG.bg; ctx.fillRect(0, 0, W, H)
+  ctx.fillStyle = IMG.ink; ctx.fillRect(0, 0, W, 150)
+  txt('ANÁLISE DE EXECUÇÃO', PAD, 62, '700 20px system-ui,sans-serif', '#9fb8b5')
+  txt(ex.name.replace(/\s*\(.*\)\s*$/, ''), PAD, 116, '800 46px system-ui,sans-serif', '#fff')
+  const quem = nomeCurto(sum.student), quando = new Date(sum.date).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })
+  if (quem) txt(quem, W - PAD, 80, '600 26px system-ui,sans-serif', '#cfd6d9', 'right')
+  txt(quando, W - PAD, quem ? 116 : 98, '600 26px system-ui,sans-serif', '#cfd6d9', 'right')
+  let y = 190
+  // tabela
+  ctx.fillStyle = IMG.card; roundRect(ctx, PAD, y, W - 2 * PAD, tabH, 20); ctx.fill()
+  const x0 = PAD + labW
+  reps.forEach((r, i) => txt(`${i + 1}ª`, x0 + cell * i + cell / 2, y + 38, '700 24px system-ui,sans-serif', IMG.mute, 'center'))
+  rows.forEach((r, k) => {
+    const ry = y + 56 + k * rowH
+    ctx.fillStyle = '#e6e9eb'; ctx.fillRect(PAD + 20, ry, W - 2 * PAD - 40, 2)
+    const ls = lab[k]; ls.forEach((l, j) => txt(l, PAD + 24, ry + (ls.length > 1 ? 28 : 40) + j * 28, '600 26px system-ui,sans-serif', IMG.ink))
+    r.st.forEach((s, i) => {
+      const cx = x0 + cell * i + cell / 2, cy = ry + rowH / 2 + 1
+      if (s == null) return txt('–', cx, cy + 9, '600 28px system-ui,sans-serif', IMG.mute, 'center')
+      ctx.fillStyle = s ? VERDE : IMG.red; ctx.beginPath(); ctx.arc(cx, cy, 17, 0, 7); ctx.fill()
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 4; ctx.lineCap = 'round'; ctx.beginPath()
+      if (s) { ctx.moveTo(cx - 8, cy); ctx.lineTo(cx - 2, cy + 6); ctx.lineTo(cx + 8, cy - 6) } else { ctx.moveTo(cx - 7, cy - 7); ctx.lineTo(cx + 7, cy + 7); ctx.moveTo(cx + 7, cy - 7); ctx.lineTo(cx - 7, cy + 7) }
+      ctx.stroke()
+    })
+  })
+  y += tabH + 50
+  if (ajustes.length) {
+    txt('PARA CORRIGIR', PAD, y + 20, '800 22px system-ui,sans-serif', IMG.red); y += 50
+    ajustes.forEach((r, i) => {
+      const ls = adj[i]
+      ctx.fillStyle = IMG.red; ctx.beginPath(); ctx.arc(PAD + 22, y + 22, 22, 0, 7); ctx.fill()
+      txt(String(i + 1), PAD + 22, y + 32, '800 26px system-ui,sans-serif', '#fff', 'center')
+      ls.forEach((l, j) => txt(l, PAD + 70, y + 32 + j * 40, '700 30px system-ui,sans-serif', IMG.ink))
+      y += ls.length * 40 + 24
+    })
+    y += 20
+  }
+  if (certos.length) {
+    txt('ESTÁ CERTO', PAD, y + 20, '800 22px system-ui,sans-serif', VERDE); y += 50
+    certos.forEach((r) => { ctx.fillStyle = VERDE; ctx.beginPath(); ctx.arc(PAD + 12, y + 14, 8, 0, 7); ctx.fill(); txt(r.label, PAD + 40, y + 24, '600 27px system-ui,sans-serif', IMG.sub); y += 44 })
+  }
+  const blob = await new Promise((r) => c.toBlob(r, 'image/png'))
+  const url = URL.createObjectURL(blob), name = `pagina-aluno-${S.ex.id}-${(sum.date || '').slice(0, 10)}.png`
+  const file = new File([blob], name, { type: 'image/png' })
+  const canShare = !!navigator.canShare?.({ files: [file] })
+  openSheet(`<img id="pgImg" src="${url}" alt="Página do aluno" style="width:100%;border-radius:12px">
+    <div class="actions"><button id="pgSh" class="primary" ${canShare ? '' : 'disabled'}>Compartilhar</button><button id="pgDl">Baixar</button><button id="pgX">Fechar</button></div>`, (el) => {
+    el.querySelector('#pgSh').onclick = async () => { try { await navigator.share({ files: [file] }) } catch (e) { if (e?.name !== 'AbortError') toast('Compartilhamento recusado: use Baixar.') } }
+    el.querySelector('#pgDl').onclick = () => download(blob, name)
+    el.querySelector('#pgX').onclick = () => { closeSheet(); URL.revokeObjectURL(url) }
   })
 }
 
