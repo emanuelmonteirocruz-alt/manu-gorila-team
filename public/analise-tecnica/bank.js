@@ -197,6 +197,7 @@ export class Corretor {
     this.ignorar = ignorar
     this.avisoDesde = null
     this.def = BANK[ex.id] ?? { erros: [] }
+    this.diag = diag // diagonal: medida menos fiel, então exige mais para acusar
     if (diag) this.def = { ...this.def, erros: this.def.erros.filter((e) => e.diag) }
     this.st = {}
     this.log = []
@@ -230,7 +231,7 @@ export class Corretor {
     if (!this.confiavel(e, F, s)) return null
     if (e.regra) {
       const v = METRICAS[e.regra.m]?.(F, s, sess)
-      return v == null ? null : OPS[e.regra.op](v, e.regra.v)
+      return v == null ? null : OPS[e.regra.op](v, e.regra.v * (this.diag && e.regra.m === 'quadrilAntes' ? 1.6 : 1))
     }
     const k = this.ex.checks.find((c) => c.id === e.usa)
     if (!k?.live) return null
@@ -302,7 +303,7 @@ export class Corretor {
       if (v != null) this.ep?.meas.add(e.id)
       if (v != null) { st.win.push({ t, v }); if (st.win.length > N_JANELA) st.win.shift() } // ponto oculto não entra na janela
       const n = st.win.filter((x) => x.v).length
-      if (!st.on && n >= M_ERRO) { // 4 dos últimos 6 quadros com o erro: confirma
+      if (!st.on && n >= (this.diag ? M_ERRO + 1 : M_ERRO) && st.win.length >= (this.diag ? N_JANELA : 0)) { // 4 dos últimos 6 quadros com o erro: confirma
         st.on = true; st.at = t; this.msgHold = { e, ate: t + MSG_S }
         this.log.push({ id: e.id, msg: e.msg, t0: st.win.find((x) => x.v).t, t1: null })
       } else if (st.on && n <= 1 && t - st.at >= MIN_ERRO) {
