@@ -273,7 +273,7 @@ const MEDIAN = (v) => percentile(v, 0.5)
 const pressShow = (v) => ['Cotovelos', v >= 100 ? 'acima do ombro' : 'abaixo do ombro']
 
 /** Sinal principal da contagem: ângulo da articulação, ou `sig` quando o exercício não tem uma articulação única (voador). */
-export function signal(F, ex, side) { return ex.sig ? ex.sig(F, side) : ang(F, ex.joint, side) }
+export function signal(F, ex, side) { return F.sup !== undefined ? F.sup : ex.sig ? ex.sig(F, side) : ang(F, ex.joint, side) }
 
 /**
  * rest: posição de repouso do ângulo principal ('high' = começa estendido).
@@ -397,16 +397,16 @@ export const EXERCISES = [
     id: 'supino', name: 'Supino', view: 'lateral', joint: ELBOW, rest: 'high', lo: 120, hi: 150, alpha: 0.4, holdMs: 90, minRepMs: 600,
     phases: ['Descida', 'Peito', 'Subida', 'Topo'], ecc: 'leave', conDir: 1,
     key: { part: 'wrist', label: 'barra (punhos)' }, ref: { part: 'shoulder', label: 'ombro' }, keyFrame: 'fundo',
-    required: ['shoulder', 'elbow', 'wrist', 'hip'],
-    tip: { angle: 'De lado, na altura do banco, perpendicular à barra', dist: '2 a 3 m', height: 'Na altura do banco (~50 cm), celular na horizontal e apoiado' },
+    required: ['shoulder', 'hip'], folga: 8, lados: ['shoulder', 'elbow', 'wrist', 'hip'], // a anilha pode tapar o braço: a contagem segue a barra (anilha.js)
+    tip: { angle: 'Na diagonal, do lado da cabeça, com a anilha sem tapar o braço', dist: '2 a 3 m', height: 'Um pouco acima do banco, celular apoiado' },
     checks: [
       chk('depth', 'Amplitude (descida)', 25, 'cotovelo ≤ 95° embaixo', 'Leva a barra até o peito', 'Descer a barra até o cotovelo passar de 95°',
-        (r, c) => { const v = measure(r.samples, (F) => jointAngle(F, ELBOW, c.side), MIN); return v == null ? null : R(v, Math.round(v) <= 95, deg(v)) }),
+        (r, c) => { const v = r.semBraco ? null : measure(r.samples, (F) => jointAngle(F, ELBOW, c.side), MIN); return v == null ? null : R(v, Math.round(v) <= 95, deg(v)) }),
       chk('lockout', 'Cotovelo estendido no topo', 15, 'cotovelo ≥ 160°', 'Estende os braços em cima', 'Estender os cotovelos no topo (160° ou mais)',
-        (r, c) => { const v = measure(r.end.concat(r.samples.slice(0, 3)), (F) => jointAngle(F, ELBOW, c.side), MAX); return v == null ? null : R(v, Math.round(v) >= 160, deg(v)) }),
+        (r, c) => { const v = r.semBraco ? null : measure(r.end.concat(r.samples.slice(0, 3)), (F) => jointAngle(F, ELBOW, c.side), MAX); return v == null ? null : R(v, Math.round(v) >= 160, deg(v)) }),
       eccCheck(1, 20, 'Desce em 2 tempos'),
       chk('path', 'Barra estável', 20, 'desvio horizontal ≤ 20% do tronco', 'Barra no mesmo trilho', 'Descer e subir a barra no mesmo trajeto, sem oscilar para frente e para trás',
-        (r, c) => { const v = measure(r.samples, (F) => pt(F, 'wrist', c.side)?.x, RANGE); return v == null || !c.torso ? null : R(v / c.torso, v / c.torso <= 0.2, pct(v / c.torso)) }),
+        (r, c) => { const v = measure(r.samples, (F) => (F.an ?? (r.semBraco ? null : pt(F, 'wrist', c.side)))?.x, RANGE); return v == null || !c.torso ? null : R(v / c.torso, v / c.torso <= 0.2, pct(v / c.torso)) }),
       chk('hips', 'Quadril no banco', 20, 'subida do quadril ≤ 5% do tronco', 'Quadril no banco', 'Manter o quadril apoiado no banco a repetição inteira',
         (r, c) => {
           const base = measure(r.samples.slice(0, 4), (F) => pt(F, 'hip', c.side)?.y, MEAN)
@@ -942,6 +942,10 @@ export class Session {
     const ex = this.ex, t = F.t
     this.frames++
     this.calibrate(F)
+    // supino: levantou do banco; o que estava em curso não é repetição
+    if (F.saiu) { this.finalizeIfDue(t, [], true); this.cur = null; this.state = 'wait'; this.pending = {}; this.ema = null; this.ring = [] }
+    // supino: a barra foi reconhecida com o movimento já em curso; corrige os quadros anteriores
+    if (F.retro) for (const x of this.ring) { const p = F.retro.find((q) => Math.abs(q.t - x.t) < 1e-3); if (p) { x.a = x.raw = p.a; if (p.an) { x.F.an = p.an; x.kp = { ...p.an, t: x.t } } } }
     const raw = signal(F, ex, this.side)
     this.liveIssues = []
     if (raw == null) {
@@ -954,7 +958,7 @@ export class Session {
     const a = this.ema
 
     // ponto principal (barra) e velocidade vertical
-    const kp = mid(F, ex.key.part, this.side)
+    const kp = F.an ?? (F.braco === false ? null : mid(F, ex.key.part, this.side))
     let vel = null
     if (kp) {
       const prev = this.kpPrev
@@ -997,7 +1001,7 @@ export class Session {
           let startT = since
           if (win.length) {
             const best = ex.rest === 'high' ? Math.max(...win.map((x) => x.a)) : Math.min(...win.map((x) => x.a))
-            for (const x of win) if (Math.abs(x.a - best) <= 2) startT = x.t
+            for (const x of win) if (Math.abs(x.a - best) <= (ex.folga ?? 2)) startT = x.t
           }
           const start = this.ring.filter((x) => x.t >= startT)
           // fundo de verdade: quadril mais baixo nos 2 s antes do início (o quadril pode subir antes do ângulo do quadril abrir)
@@ -1117,7 +1121,7 @@ export class Session {
     const after = all.filter((x) => x.t >= cur.tx)
     if (after.length) {
       const best = ex.rest === 'high' ? Math.max(...after.map((x) => x.a)) : Math.min(...after.map((x) => x.a))
-      const f = after.find((x) => Math.abs(x.a - best) <= 2)
+      const f = after.find((x) => Math.abs(x.a - best) <= (ex.folga ?? 2))
       if (f) cur.t1 = f.t
     }
     const inRep = all.filter((x) => x.t <= cur.t1)
@@ -1136,6 +1140,12 @@ export class Session {
       rom: Math.abs(cur.extremeA - (inRep[0]?.a ?? cur.extremeA)),
       path: cur.path, kpStart: cur.kpStart, kpExt: cur.kpExt, kpEnd: inRep[inRep.length - 1]?.kp ?? null,
       key: cur.key ?? null,
+    }
+    if (inRep.some((x) => x.F.sup !== undefined)) {
+      // supino: a contagem é pela barra; a amplitude em graus só existe se o cotovelo foi lido de verdade
+      const s = this.side === 'both' ? 0 : this.side, ang_ = inRep.filter((x) => x.F.braco !== false).map((x) => jointAngle(x.F, ex.joint, s)).filter((v) => v != null)
+      r.semBraco = ang_.length < Math.max(4, 0.6 * inRep.length)
+      r.rom = r.semBraco ? null : percentile(ang_, 0.95) - percentile(ang_, 0.05)
     }
     const vs = conS.map((x) => x.vel).filter((v) => v != null)
     // amplitude completa = saiu e voltou ao repouso de verdade (não só passou da metade da volta)
@@ -1193,7 +1203,7 @@ function metricsOf(r) {
   const out = r.checks.filter((c) => c.measured && Number.isFinite(c.v)).map((c) => ({ id: c.id, label: c.label, v: c.v, txt: c.txt, unit: unitOf(c.txt) }))
   if (!r.checks.some((c) => c.id === 'ecc')) out.push({ id: '_ecc', label: 'Tempo da fase excêntrica', v: r.ecc, txt: sec(r.ecc), unit: 'sec' })
   out.push({ id: '_con', label: 'Tempo da fase concêntrica', v: r.conT, txt: sec(r.conT), unit: 'sec' })
-  out.push({ id: '_rom', label: 'Amplitude do movimento', v: r.rom, txt: deg(r.rom), unit: 'deg' })
+  if (r.rom != null) out.push({ id: '_rom', label: 'Amplitude do movimento', v: r.rom, txt: deg(r.rom), unit: 'deg' })
   return out
 }
 
@@ -1238,7 +1248,7 @@ export function varyText(m) {
 export function bestRep(reps) {
   const c = reps.filter((r) => r.measuredN > 0)
   if (c.length < MIN_PATTERN) return null
-  return c.slice().sort((a, b) => b.within / b.measuredN - a.within / a.measuredN || a.meanAbs - b.meanAbs || b.rom - a.rom)[0]
+  return c.slice().sort((a, b) => b.within / b.measuredN - a.within / a.measuredN || a.meanAbs - b.meanAbs || (b.rom ?? 0) - (a.rom ?? 0))[0]
 }
 
 /** Métricas que mudaram do começo para o fim da série mais do que a tolerância (sinal de fadiga ou de perda de controle). */
@@ -1283,7 +1293,8 @@ export function summarize(session, meta) {
     exercise: ex.id, exerciseName: ex.name, ...meta,
     reps: reps.length, partials: session.partials, incompleteReps: reps.filter((r) => r.complete === false).map((r) => r.n),
     avgScore: scores.length ? Math.round(MEAN(scores)) : null,
-    avgRom: reps.length ? MEAN(reps.map((r) => r.rom)) : null,
+    avgRom: reps.some((r) => r.rom != null) ? MEAN(reps.map((r) => r.rom).filter((v) => v != null)) : null,
+    semBraco: reps.filter((r) => r.semBraco).length,
     avgEcc: reps.length ? MEAN(reps.map((r) => r.ecc)) : null,
     avgCon: reps.length ? MEAN(reps.map((r) => r.conT)) : null,
     avgPeakVel: vel.length ? MEAN(vel) : null,
@@ -1378,7 +1389,7 @@ export function summaryText(sum, reps) {
 
 export function csv(reps, ex) {
   const head = ['rep', 'tempo_excentrica_s', 'tempo_concentrica_s', 'amplitude_graus', 'velocidade_pico_m_s', 'consistencia_pct', ...ex.checks.flatMap((k) => [`${k.id}_valor`, `${k.id}_no_padrao`])]
-  const rows = reps.map((r) => [r.n, r.ecc.toFixed(2), r.conT.toFixed(2), r.rom.toFixed(0), r.peakVel != null ? r.peakVel.toFixed(2) : '', r.score ?? '',
+  const rows = reps.map((r) => [r.n, r.ecc.toFixed(2), r.conT.toFixed(2), r.rom != null ? r.rom.toFixed(0) : '', r.peakVel != null ? r.peakVel.toFixed(2) : '', r.score ?? '',
     ...ex.checks.flatMap((k) => { const c = r.checks.find((x) => x.id === k.id); return c?.measured ? [Number.isFinite(c.v) ? c.v.toFixed(2) : '', c.inside == null ? '' : c.inside ? 'sim' : 'nao'] : ['nao medido', ''] })])
   return [head, ...rows].map((r) => r.join(';')).join('\n')
 }

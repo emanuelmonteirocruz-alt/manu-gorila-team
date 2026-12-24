@@ -1,10 +1,10 @@
 import * as E from './engine.js'
 import { Corretor, deFrente, vistaCamera, BANK } from './bank.js'
 import { Firmeza } from './filtro.js'
+import { Barra, deitado } from './anilha.js'
 
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0'
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task'
-const MODEL_PRECISO = MODEL.replaceAll('pose_landmarker_full', 'pose_landmarker_heavy') // mais preciso e mais lento: só vídeo enviado de supino
 const HKEY = 'manuLiveHistory.v1'
 const BR = '#0f6e7a', OK = '#34c759', BAD = '#ff1f1f', YEL = '#ffd60a', TEAL = '#4fd1c5', AMBER = '#ffb340'
 
@@ -19,13 +19,13 @@ const pedeLado = (ex) => ex.view === 'lateral' && !/frente|costas/i.test(BANK[ex
 
 // ───────────────────────── modelo
 let PoseLandmarker_ = null
-let lmk = null, lmkP = null, lmkDel = 'GPU', lmkFs = null, lmkOpt = null, modelo = MODEL
+let lmk = null, lmkP = null, lmkDel = 'GPU', lmkFs = null, lmkOpt = null
 function loadModel() {
   lmkP ??= (async () => {
     const { FilesetResolver, PoseLandmarker } = await import(`${MP}/vision_bundle.mjs`)
     const fs = await FilesetResolver.forVisionTasks(`${MP}/wasm`)
     lmkFs = fs
-    const opt = lmkOpt = (delegate, path = modelo) => ({ baseOptions: { modelAssetPath: path, delegate }, runningMode: 'VIDEO', numPoses: 3, minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.5 })
+    const opt = lmkOpt = (delegate) => ({ baseOptions: { modelAssetPath: MODEL, delegate }, runningMode: 'VIDEO', numPoses: 3, minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.5 })
     if (location.search.includes('cpu')) { lmk = await PoseLandmarker.createFromOptions(fs, opt('CPU')); lmkDel = 'CPU' }
     else try { lmk = await PoseLandmarker.createFromOptions(fs, opt('GPU')); lmkDel = 'GPU' } catch { lmk = await PoseLandmarker.createFromOptions(fs, opt('CPU')); lmkDel = 'CPU' }
     PoseLandmarker_ = PoseLandmarker
@@ -40,19 +40,25 @@ function loadModel() {
   return lmkP
 }
 
-/** Troca o modelo de pose; se não der (sem rede, aparelho sem memória, demora), segue com o que já está carregado. */
-async function trocaModelo(path) {
-  if (modelo === path || !PoseLandmarker_) return modelo === path
-  const novo = PoseLandmarker_.createFromOptions(lmkFs, lmkOpt(lmkDel, path))
-  try {
-    const m = await Promise.race([novo, new Promise((_, rej) => setTimeout(() => rej(new Error('demorou')), 60000))])
-    lmk.close?.(); lmk = m; modelo = path
-    Object.assign(bench, { ms: 0, n: 0, tried: false, after: false, gpuAvg: 0 })
-    return true
-  } catch { novo.then((m) => m.close?.()).catch(() => {}); return false }
-}
 const ehSupino = () => S.ex?.id === 'supino'
-const firmeza = new Firmeza()
+const firmeza = new Firmeza(), barra = new Barra()
+let cinzaCv = null
+/** Imagem pequena em cinza (lado maior 320) para seguir a anilha: custa poucos ms por quadro. */
+function cinza(v, W, H) {
+  const k = 320 / Math.max(W, H), w = Math.round(W * k), h = Math.round(H * k)
+  cinzaCv ??= document.createElement('canvas')
+  if (cinzaCv.width !== w || cinzaCv.height !== h) { cinzaCv.width = w; cinzaCv.height = h }
+  const c = cinzaCv.getContext('2d', { willReadFrequently: true })
+  c.drawImage(v, 0, 0, w, h)
+  const d = c.getImageData(0, 0, w, h).data, g = new Uint8Array(w * h)
+  for (let i = 0, j = 0; i < g.length; i++, j += 4) g[i] = (d[j] * 77 + d[j + 1] * 150 + d[j + 2] * 29) >> 8
+  return { g, w, h }
+}
+/** Supino: a contagem segue a barra (anilha), não o ângulo do cotovelo. */
+function segueBarra(F, v) {
+  if (!ehSupino()) return F
+  try { const { g, w, h } = cinza(v, F.W, F.H); return barra.push(F, g, w, h, sessSide() === 1 ? 1 : 0) } catch { return F }
+}
 /** Supino: pontos firmes (barra, anilha e pescoço confundem o modelo). Outros exercícios: como vieram. */
 function firma(P, t, W, H) {
   if (!ehSupino()) return P
@@ -140,7 +146,7 @@ function camHelp(e) {
 }
 
 async function startCamera() {
-  stopStream(); S.alvo = null; S.revisao = null; S.trecho = null; S.prevLm = null; S.rot = 0; S.rotTried = 0; firmeza.zera()
+  stopStream(); S.alvo = null; S.revisao = null; S.trecho = null; S.prevLm = null; S.rot = 0; S.rotTried = 0; firmeza.zera(); barra.zera()
   const v = $('vid')
   const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: S.facing }, width: { ideal: 1280 }, height: { ideal: 720 } } })
   S.stream = stream
@@ -157,7 +163,6 @@ async function openCamera() {
   try {
     await startCamera()
   } catch (e) { return camHelp(e) }
-  if (modelo !== MODEL) trocaModelo(MODEL) // ao vivo: sempre o modelo rápido
   S.source = 'camera'
   S.auto = false
   keepAwake(true)
@@ -181,7 +186,7 @@ function detectAt(v, W, H, t) {
   S.lastTs = Math.max(S.lastTs, ts)
   let res = null
   try { res = detectRot(v, ts) } catch {}
-  return { t, ...firma(escolhePessoa(res, W, H), t, W, H), W, H }
+  return segueBarra({ t, ...firma(escolhePessoa(res, W, H), t, W, H), W, H }, v)
 }
 // ───────────────────────── pessoa deitada (supino): gira a imagem para o modelo ver o corpo em pé
 // O modelo de pose foi treinado com gente em pé: deitado de lado na tela ele troca braços e perde articulações.
@@ -211,7 +216,7 @@ let lmkImg = null
 /** Testa o quadro em pé, girado 90° e 270° (modo imagem, sem mexer no rastreamento) e fica com o giro que enxerga melhor o corpo. */
 async function escolheGiro(frames) {
   try {
-    lmkImg ??= await PoseLandmarker_.createFromOptions(lmkFs, { ...lmkOpt(lmkDel, MODEL), runningMode: 'IMAGE', numPoses: 1 })
+    lmkImg ??= await PoseLandmarker_.createFromOptions(lmkFs, { ...lmkOpt(lmkDel), runningMode: 'IMAGE', numPoses: 1 })
   } catch { return 0 }
   // direção do tronco (quadril → ombro) em cada giro; de pé = aponta para cima. Tronco deitado na tela → gira até ficar de pé.
   const KEY = [11, 12, 13, 14, 15, 16, 23, 24, 25, 26]
@@ -412,7 +417,7 @@ async function openFile(f) {
   v._url = URL.createObjectURL(f)
   v.src = v._url
   v.loop = false
-  S.source = 'file'; S.auto = true; S.abort = false; S.mode = 'scan'; S.alvo = null; S.prevLm = null; firmeza.zera()
+  S.source = 'file'; S.auto = true; S.abort = false; S.mode = 'scan'; S.alvo = null; S.prevLm = null; firmeza.zera(); barra.zera()
   S.revisao = null; S.trecho = null
   S.sess = null; S.recBlob = null; S.rec = null; S.recNote = 'Vídeo enviado: use "Gerar vídeo anotado" para criar o vídeo com a análise.'
   S.tsBase = S.lastTs + 1000
@@ -433,9 +438,6 @@ async function openFile(f) {
     if (!(await askTrim(v))) { back(); return }
     uploadStage('Carregando o modelo de pose…', 0)
     await loadModel()
-    if (ehSupino()) uploadStage('Carregando o modelo mais preciso (na primeira vez demora mais)…', 0)
-    await trocaModelo(ehSupino() ? MODEL_PRECISO : MODEL)
-    if (S.abort) return
     await analyzeUpload(v)
   } catch (e) {
     if (S.abort) return
@@ -481,16 +483,15 @@ async function analyzeUpload(v) {
   }
   // 1) procura o corpo inteiro nos primeiros 20 s (passo de 0,1 s: o rastreador perde a pessoa em saltos maiores): define o lado e calibra
   const scanEnd = Math.min(dur, T0 + 20)
-  const sc = [0, 0], oks = [], miss = {}, tempos = []
+  const sc = [0, 0], oks = [], miss = {}
   let side = 0
   for (let t = T0, i = 0; t <= scanEnd && oks.length < 12; t += 0.1, i++) {
     if (S.abort) return
     await seek(v, Math.min(t, dur))
-    const tD = performance.now(), F = detectAt(v, W, H, v.currentTime)
-    tempos.push(performance.now() - tD)
+    const F = detectAt(v, W, H, v.currentTime)
     ctx.drawImage(v, 0, 0, W, H)
-    if (F.lm) {
-      const s = E.sideScore(F, ex.required); sc[0] += s[0]; sc[1] += s[1]
+    if (F.lm && !(ehSupino() && !deitado(F))) { // supino: sentado no banco não serve para calibrar
+      const s = E.sideScore(F, ex.lados ?? ex.required); sc[0] += s[0]; sc[1] += s[1]
       side = sc[1] > sc[0] ? 1 : 0
       const m = E.framingOk(F, ex, side)
       if (!m.length) oks.push(F); else for (const p of new Set(m)) miss[p] = (miss[p] || 0) + 1
@@ -503,11 +504,9 @@ async function analyzeUpload(v) {
     const worst = Object.entries(miss).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([p]) => (p === 'pessoa' ? 'nenhuma pessoa detectada' : partName(p))).join(', ')
     throw new Error(`Não achei o corpo inteiro nos primeiros 20 s (${worst || 'sem detalhes'}). Grave de novo seguindo a dica: ${ex.tip.angle}, a ${ex.tip.dist}, ${ex.tip.height}.`)
   }
-  // modelo mais preciso lento demais neste aparelho: menos quadros por segundo pioram a contagem; volta para o normal
-  if (modelo === MODEL_PRECISO && [...tempos].sort((a, b) => a - b)[Math.floor(tempos.length / 2)] > 200) await trocaModelo(MODEL)
   // 2) análise completa
   // câmera fora do perfil: na diagonal só as medidas que valem nesse ângulo; de frente/de costas (ou sem medida que valha) só repetições e tempos
-  const vista = pedeLado(ex) ? vistaCamera(oks) : 'lado'
+  const vista = pedeLado(ex) && !ehSupino() ? vistaCamera(oks) : 'lado' // supino: conta pela barra em qualquer ângulo; braço mal lido sai das medidas
   S.vista = vista === 'diagonal' && !ex.checks.some((k) => k.diag) ? 'frente' : vista
   S.obliquo = S.vista === 'frente'; S.diag = S.vista === 'diagonal'
   S.sess = new E.Session(ex, { side, heightCm: num('height'), diag: S.diag }); S.cor = S.obliquo ? null : new Corretor(ex, { diag: S.diag })
@@ -620,7 +619,7 @@ function loop() {
     // câmera ao vivo: testa uma vez se a pessoa está deitada na tela (supino de lado) e gira a imagem para o modelo
     S.rotTried = performance.now() // repete a cada 2 s enquanto enquadra (a pessoa pode deitar depois)
     const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(v, 0, 0)
-    escolheGiro([Object.assign(c, { videoWidth: c.width, videoHeight: c.height })]).then((r) => { if (r != null && r !== S.rot) { S.rot = r; S.prevLm = null; S.alvo = null; firmeza.zera() } })
+    escolheGiro([Object.assign(c, { videoWidth: c.width, videoHeight: c.height })]).then((r) => { if (r != null && r !== S.rot) { S.rot = r; S.prevLm = null; S.alvo = null; firmeza.zera(); barra.zera() } })
   }
   let ts = performance.now()
   if (ts <= S.lastTs) ts = S.lastTs + 1
@@ -628,12 +627,12 @@ function loop() {
   let res
   try { res = detectRot(v, ts) } catch { return }
   const t = S.source === 'file' ? v.currentTime : ts / 1000
-  const F = { t, ...firma(escolhePessoa(res, W, H), t, W, H), W, H }
+  const F = segueBarra({ t, ...firma(escolhePessoa(res, W, H), t, W, H), W, H }, v)
 
   if (S.mode === 'framing') framing(F, ts / 1000)
   else if (S.mode === 'countdown') {
     S.calib.push(F); if (S.calib.length > 90) S.calib.shift()
-    if (F.lm) { const sc = E.sideScore(F, S.ex.required); S.sideSc = [S.sideSc[0] * 0.9 + sc[0], S.sideSc[1] * 0.9 + sc[1]] }
+    if (F.lm) { const sc = E.sideScore(F, S.ex.lados ?? S.ex.required); S.sideSc = [S.sideSc[0] * 0.9 + sc[0], S.sideSc[1] * 0.9 + sc[1]] }
     const left = Math.ceil((S.countEnd - performance.now()) / 1000)
     if (left <= 0) beginRun()
     else if (left !== S.lastBeep) { S.lastBeep = left; beep(left <= 2 ? 880 : 660, 90) }
@@ -663,7 +662,7 @@ function framing(F, now) {
   const ex = S.ex
   const ind = $('fInd')
   if (!F.lm) { ind.className = 'ind bad'; ind.textContent = S.facing === 'user' ? 'Toque em Iniciar e se posicione' : 'Nenhuma pessoa detectada'; S.okSince = null; lockStart(true); return }
-  const sc = E.sideScore(F, ex.required)
+  const sc = E.sideScore(F, ex.lados ?? ex.required)
   S.sideSc = [S.sideSc[0] * 0.9 + sc[0], S.sideSc[1] * 0.9 + sc[1]]
   const side = S.sideSc[1] > S.sideSc[0] ? 1 : 0
   S.calib.push(F); if (S.calib.length > 90) S.calib.shift()
@@ -807,7 +806,7 @@ function skeleton(ctx, F, bad, k = 1, good = new Set()) {
   const P = (part, s) => { const p = F.lm[E.IDX[part][s]]; return p && (p.visibility ?? 0) >= (supino ? 0.4 : 0.3) ? { x: p.x * F.W * k, y: p.y * F.H * k } : null }
   // supino: só tronco e braço (cabeça e pernas ficam tapadas ou não entram na análise)
   const segs = supino ? [['shoulder', 'hip']] : [['shoulder', 'hip'], ['hip', 'knee'], ['knee', 'ankle'], ['ankle', 'heel'], ['heel', 'foot'], ['ankle', 'foot'], ['ear', 'shoulder']]
-  if (arm) segs.push(['shoulder', 'elbow'], ['elbow', 'wrist'])
+  if (arm && F.braco !== false) segs.push(['shoulder', 'elbow'], ['elbow', 'wrist'])
   ctx.lineCap = 'round'; ctx.lineJoin = 'round'
   const dots = []
   for (const s of sides) for (const [a, b] of segs) {
@@ -822,6 +821,7 @@ function skeleton(ctx, F, bad, k = 1, good = new Set()) {
     const A = P(part, 0), B = P(part, 1)
     if (A && B) { ctx.strokeStyle = LIME; ctx.lineWidth = 3 * u; ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke() }
   }
+  if (supino && F.an) dots.push({ x: F.an.x * k, y: F.an.y * k }) // centro da anilha: é o que conta a repetição
   for (const p of dots) {
     ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2 * u
     ctx.beginPath(); ctx.arc(p.x, p.y, 5 * u, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
@@ -998,7 +998,7 @@ function updatePanel(F) {
     $('lpNums').innerHTML = [
       ['Fase excêntrica', `${n1(last.ecc)} s`], ['Fase concêntrica', `${n1(last.conT)} s`],
       ['Pico de velocidade', last.peakVel != null ? `${n1(last.peakVel, 2)} m/s` : '—'], [`Pico vs rep ${first?.n ?? 1}`, vsFirst == null ? '—' : `${vsFirst > 0 ? '+' : ''}${vsFirst}%`],
-      ...(sess.ex.romDeg === false ? [] : [['Amplitude', `${n1(last.rom, 0)}°`]]), ['Medidas no padrão', last.score == null ? 'registrando' : `${last.within}/${last.measuredN}`],
+      ...(sess.ex.romDeg === false ? [] : [['Amplitude', last.rom == null ? '—' : `${n1(last.rom, 0)}°`]]), ['Medidas no padrão', last.score == null ? 'registrando' : `${last.within}/${last.measuredN}`],
     ].map(([k, x]) => `<div><small>${esc(k)}</small><b>${esc(x)}</b></div>`).join('')
   } else { $('lpNumsT').textContent = 'Números da repetição'; $('lpNums').innerHTML = '<p class="lpn">Disponíveis ao fechar a 1ª repetição.</p>' }
   // ao vivo
@@ -1059,7 +1059,7 @@ function renderPhoto(rep) {
   dotted(ctx, rep.path, YEL, u, k)
   marker(ctx, rep.kpStart, 1, u, k); marker(ctx, rep.kpExt, 2, u, k); marker(ctx, rep.kpEnd, 3, u, k)
   // ângulos medidos
-  const sides = S.diag ? [] : ex.sig ? [0] : side === 'both' ? [0, 1] : [side] // na diagonal o ângulo da articulação não vale
+  const sides = S.diag || F.braco === false ? [] : ex.sig ? [0] : side === 'both' ? [0, 1] : [side] // na diagonal o ângulo da articulação não vale
   for (const s of sides) {
     const a = ex.sig ? E.signal(F, ex, 'both') : E.jointAngle(F, ex.joint, s), vx = ex.sig ? E.mid(F, 'shoulder', 'both') : E.pt(F, ex.joint[1], s)
     if (a != null && vx) tag(ctx, `${jointName(ex.joint[1])} ${Math.round(a)}°`, vx.x * k + 14 * u, vx.y * k - 8 * u, u, '#fff', 'rgba(15,110,122,.92)', 15)
@@ -1366,6 +1366,7 @@ function renderReport(cmpDays = null) {
   ${S.source === 'file' && !S.recBlob && (reps.length || S.revisao?.length) ? `<h2>Vídeo para o aluno</h2><p class="note">Gera o vídeo só com a correção (segmento vermelho e uma frase), em tempo normal, ${esc(n1(document.getElementById('vid').duration || 0, 0))} s.</p>
   <div class="actions"><button id="exGen" class="primary">Gerar vídeo anotado</button><button id="rImg">Imagem do relatório</button></div>` : ''}
   ${S.recBlob && reps.length ? `<h2>Vídeo da série</h2>${reviewHtml(sum.repRows, !sum.baked)}<div class="actions"><button id="rvSh" class="primary">Compartilhar vídeo</button><button id="rvDl">Baixar vídeo</button><button id="rImg">Imagem do relatório</button></div>${S.vidSaved ? '<p class="note">Vídeo salvo neste aparelho: fica no histórico em "Rever vídeo".</p>' : '<p class="note">Não foi possível guardar o vídeo no aparelho (sem espaço ou armazenamento bloqueado): baixe agora.</p>'}` : ''}
+  ${sum.semBraco ? `<div class="warn" style="margin-bottom:12px"><b>Braço tapado.</b>Contei pela barra, sem medir o cotovelo. Filme na diagonal, do lado da cabeça.</div>` : ''}
   ${sum.diag ? `<div class="warn" style="margin-bottom:12px"><b>Vídeo na diagonal.</b>O app mede o que vale nesse ângulo (${esc(ex.checks.filter((k) => k.diag).map((k) => k.label.toLowerCase()).join(', '))} e os tempos). Ângulos e distâncias de perfil ficam de fora: para medir tudo, grave ${esc(ex.tip.angle.toLowerCase())}.</div>` : ''}
   ${!reps.length ? `<div class="warn"><b>Nenhuma repetição completa contada.</b>Confira o enquadramento (corpo inteiro, ângulo indicado) e se o movimento passou dos limiares do exercício.${S.source === 'camera' && S.recBlob ? '<div class="actions" style="margin-top:10px"><button id="rawDl">Baixar a gravação</button></div>' : ''}</div>` : ''}
   <div class="kpis">
@@ -1374,7 +1375,7 @@ function renderReport(cmpDays = null) {
     <div><span>Métricas no padrão do aluno</span><b>${sum.avgScore != null ? `${sum.avgScore}%` : '—'}</b></div>
     <div><span>Descida média</span><b>${n1(reps.length ? E.MEAN(reps.map(desc)) : null)} s</b></div>
     <div><span>Subida média</span><b>${n1(reps.length ? E.MEAN(reps.map(asc)) : null)} s</b></div>
-    ${sum.diag || ex.romDeg === false ? '' : `<div><span>Amplitude média</span><b>${n1(sum.avgRom, 0)}°</b></div>`}
+    ${sum.diag || ex.romDeg === false ? '' : `<div><span>Amplitude média</span><b>${sum.avgRom == null ? '—' : `${n1(sum.avgRom, 0)}°`}</b></div>`}
     <div><span>Velocidade de pico</span><b style="font-size:17px">${vAvg}</b></div>
   </div>
   ${S.source === 'file' && S.revisao?.some((l) => l.keep) ? `<h2>Imagem para o aluno</h2><p class="note">Uma página com o quadro de cada erro mantido na revisão, o segmento vermelho e a frase de correção.</p><div class="actions"><button id="imgGen" class="primary">Gerar imagem para o aluno</button></div>` : ''}
@@ -1413,7 +1414,7 @@ function renderReport(cmpDays = null) {
 
   ${reps.length ? `<h2>Repetição a repetição</h2><div class="scroll"><table>
     <thead><tr><th>Rep</th><th>Descida</th><th>Subida</th>${sum.diag || ex.romDeg === false ? '' : '<th>Amplitude</th>'}<th>Vel. pico</th>${shownChecks.map((k) => `<th>${esc(k.label)}</th>`).join('')}<th>No padrão</th><th>Foto</th></tr></thead>
-    <tbody>${reps.map((r) => `<tr><td>${r.n}</td><td>${n1(desc(r))} s</td><td>${n1(asc(r))} s</td>${sum.diag || ex.romDeg === false ? '' : `<td>${n1(r.rom, 0)}°</td>`}<td>${r.peakVel != null ? `${n1(r.peakVel, 2)} m/s` : '—'}</td>${shownChecks.map((k) => cell(r.checks.find((c) => c.id === k.id))).join('')}<td><b>${r.score == null ? '—' : `${r.within}/${r.measuredN}`}</b></td><td><button data-photo="${r.n}">Ver</button></td></tr>`).join('')}</tbody>
+    <tbody>${reps.map((r) => `<tr><td>${r.n}</td><td>${n1(desc(r))} s</td><td>${n1(asc(r))} s</td>${sum.diag || ex.romDeg === false ? '' : `<td>${r.rom == null ? '—' : `${n1(r.rom, 0)}°`}</td>`}<td>${r.peakVel != null ? `${n1(r.peakVel, 2)} m/s` : '—'}</td>${shownChecks.map((k) => cell(r.checks.find((c) => c.id === k.id))).join('')}<td><b>${r.score == null ? '—' : `${r.within}/${r.measuredN}`}</b></td><td><button data-photo="${r.n}">Ver</button></td></tr>`).join('')}</tbody>
   </table></div><p class="note">↔ marca o valor que saiu do padrão do próprio aluno.</p>` : ''}
 
   <details class="card"><summary>Referências gerais</summary>
