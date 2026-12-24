@@ -343,8 +343,8 @@ export const EXERCISES = [
     required: ['shoulder', 'hip', 'knee', 'ankle', 'wrist'],
     tip: { angle: 'De lado (perfil), câmera a 90° do aluno', dist: '2,5 a 3,5 m', height: 'Na altura do joelho/quadril (~70 cm), celular na vertical e apoiado' },
     checks: [
-      chk('lockout', 'Quadril estendido no topo', 20, 'quadril ≥ 160°', 'Termina em pé, quadril à frente', 'Terminar em pé com o quadril estendido (160° ou mais na câmera)',
-        (r, c) => { const v = measure(r.samples, (F) => jointAngle(F, HIP, c.side), MAX); return v == null ? null : R(v, Math.round(v) >= 160, deg(v)) }),
+      chk('lockout', 'Quadril estendido no topo', 20, 'quadril ≥ 170°', 'Termina em pé, quadril à frente', 'Terminar em pé com o quadril totalmente estendido (170° ou mais)',
+        (r, c) => { const v = measure(r.samples, (F) => jointAngle(F, HIP, c.side), MAX); return v == null ? null : R(v, Math.round(v) >= 170, deg(v)) }),
       chk('close', 'Barra perto das pernas', 25, 'até 13 cm da canela', 'Barra raspando a perna', 'Manter a barra encostada nas pernas durante a subida',
         (r, c) => {
           const b = barraR(r.samples, 0.32); if (b || r.samples[0]?.F.fx) return b
@@ -375,7 +375,7 @@ export const EXERCISES = [
       chk('knees', 'Joelhos abertos', 25, 'distância joelhos/tornozelos ≥ 0,85', 'Joelhos para fora', 'Empurrar os joelhos para fora, na direção dos pés, na saída',
         (r) => {
           const v = measure(r.con, (F) => { const k0 = pt(F, 'knee', 0), k1 = pt(F, 'knee', 1), a0 = pt(F, 'ankle', 0), a1 = pt(F, 'ankle', 1); if (!k0 || !k1 || !a0 || !a1) return null; const fl = ang(F, KNEE, 'both'); if (fl == null || fl > 150) return null; // só com joelho dobrado: em pé, perna reta, o joelho fecha sem ser erro
- const d = Math.abs(a0.x - a1.x); return d ? Math.abs(k0.x - k1.x) / d : null }, (x) => percentile(x, 0.1))
+ const d = Math.abs(a0.x - a1.x); return d ? Math.abs(k0.x - k1.x) / d : null }, MIN)
           return v == null ? null : R(v, v >= 0.85, v.toFixed(2).replace('.', ','))
         },
         (F) => { const k0 = pt(F, 'knee', 0), k1 = pt(F, 'knee', 1), a0 = pt(F, 'ankle', 0), a1 = pt(F, 'ankle', 1); if (!k0 || !k1 || !a0 || !a1) return null; const fl = ang(F, KNEE, 'both'); if (fl == null || fl > 150) return null; const v = Math.abs(k0.x - k1.x) / Math.max(1, Math.abs(a0.x - a1.x)); return v >= 0.85 ? { ok: true } : { ok: false, bones: [['hip', 'knee'], ['knee', 'ankle']], msg: `Joelhos fechando: ${v.toFixed(2).replace('.', ',')}` } }),
@@ -394,11 +394,10 @@ export const EXERCISES = [
       angLE('kneeflex', 'Flexão do joelho na saída', 20, 'joelho', KNEE, 125, 'Dobra os joelhos na saída', 'Sair do chão com os joelhos dobrados (125° ou menos): no sumô o movimento nasce na perna e no quadril, não em pernas retas'),
       symCheck(KNEE, 10, 15, 'Peso igual nas duas pernas'),
       chk('shift', 'Tronco sem desviar para o lado', 15, '≤ 6° da vertical', 'Tronco no meio', 'Subir com o tronco centralizado, sem pender para um lado',
-        (r, c) => { const v = measure(r.samples, (F) => (c.torso && torsoPx(F, 'both') < 0.6 * c.torso ? null : trunkLean(F, 'both', false)), (x) => percentile(x, 0.9)); // curvado para a câmera o tronco some: não mede
-           return v == null ? null : R(v, Math.round(v) <= 6, deg(v)) },
+        (r) => { const v = measure(r.samples, (F) => trunkLean(F, 'both', false), MAX); return v == null ? null : R(v, Math.round(v) <= 6, deg(v)) },
         (F) => { const v = trunkLean(F, 'both', false); return v == null ? null : v <= 6 ? { ok: true } : { ok: false, bones: [['shoulder', 'hip']], msg: `Tronco pendendo ${deg(v)}` } }),
       chk('level', 'Barra nivelada', 15, 'desnível ≤ 10% do tronco', 'Barra reta', 'Puxar com os dois braços igual, barra nivelada',
-        (r, c) => { const v = measure(r.samples, (F) => { const a = pt(F, 'wrist', 0), b = pt(F, 'wrist', 1); return a && b ? Math.abs(a.y - b.y) : null }, (x) => percentile(x, 0.9)); return v == null || !c.torso ? null : R(v / c.torso, v / c.torso <= 0.1, pct(v / c.torso)) }),
+        (r, c) => { const v = measure(r.samples, (F) => { const a = pt(F, 'wrist', 0), b = pt(F, 'wrist', 1); return a && b ? Math.abs(a.y - b.y) : null }, MAX); return v == null || !c.torso ? null : R(v / c.torso, v / c.torso <= 0.1, pct(v / c.torso)) }),
       chk('hipfirst', 'Quadril sobe junto com o ombro', 25, 'quadril não adianta mais de 30% sobre o ombro', 'Quadril e ombro sobem juntos', 'Subir com quadril e ombro juntos: se o quadril sobe antes e o tronco fica baixo, a subida vira um stiff. Empurrar o chão com os pés',
         (r) => {
           const L = riseLead(r.con)
@@ -588,7 +587,7 @@ export const EXERCISES = [
         (r, c) => { const v = measure(r.samples, (F) => jointAngle(F, KNEE, c.side), RANGE); return v == null ? null : R(v, Math.round(v) <= 25, deg(v)) }),
       chk('close', 'Barra perto das pernas', 15, 'até 8 cm da canela', 'Barra raspando a perna', 'Deslizar a barra rente às coxas e canelas',
         (r, c) => { const b = barraR(r.samples, 0.2); if (b || r.samples[0]?.F.fx) return b; const v = measure(r.samples, (F) => { const w = pt(F, 'wrist', c.side), a = pt(F, 'ankle', c.side); return w && a ? Math.abs(w.x - a.x) : null }, MAX); return v == null || !c.torso ? null : R(v / c.torso, v / c.torso <= 0.3, pct(v / c.torso)) }),
-      angGE('lockout', 'Quadril estendido no topo', 15, 'quadril', HIP, 155, 'Termina em pé', 'Terminar em pé com o quadril estendido (155° ou mais na câmera)', (r) => r.end),
+      angGE('lockout', 'Quadril estendido no topo', 15, 'quadril', HIP, 165, 'Termina em pé', 'Terminar em pé com o quadril estendido (165° ou mais)', (r) => r.end),
       trunkBackMax('arch', 'Sem jogar o tronco para trás', 10, 10, 'Termina reto', 'No topo, parar com o tronco vertical, sem inclinar para trás', (r) => r.end),
       eccCheck(1.5, 15, 'Desce em 3 tempos'),
     ],
@@ -851,7 +850,7 @@ const LINE_NOTE = {
 // Medidas que valem com a câmera na diagonal: alturas, tempos, e inclinações com a horizontal corrigida pelo ângulo da câmera (F.fx).
 const DIAG = { terra: ['together', 'close', 'ecc'], sumo: ['hipfirst', 'ecc'], stiff: ['close', 'ecc'], agachamento: ['depth', 'trunk', 'ecc'], remada: ['hinge', 'sway', 'ecc'] }
 // De frente: as medidas próprias desse ângulo, a profundidade do agachamento (altura) e os tempos.
-const FRENTE = { agachamento: ['depth', 'ecc'], terra: ['ecc'], stiff: ['ecc'], remada: ['ecc'], sumo: ['knees', 'stance', 'shift', 'level', 'ecc'] }
+const FRENTE = { agachamento: ['depth', 'ecc'], terra: ['ecc'], stiff: ['ecc'], remada: ['ecc'] }
 for (const e of EXERCISES) {
   for (const c of e.checks) { c.pat = !!LINE[e.id]?.includes(c.id); c.diag = !!DIAG[e.id]?.includes(c.id); c.frente = !!c.soFrente || !!FRENTE[e.id]?.includes(c.id) }
   if (LINE_NOTE[e.id]) e.lineNote = LINE_NOTE[e.id]

@@ -76,9 +76,6 @@ describe('ângulo da câmera', { timeout: 60000 }, () => {
     }
     expect(video(90, 'agachamento', { agacha: true, joelho: 0.35 }).ids).toEqual(['knees'])
   })
-  it('sumô: conta na diagonal e de frente', () => {
-    for (const a of [30, 90]) { const v = video(a, 'terra', {}), id = 'sumo'; const c = preparaVista(v.Fs, id, 1), S = new Session(getExercise(id), { diag: c.vista === 'diagonal', frente: c.vista === 'frente' }); for (const F of v.Fs) S.push(F); S.flush(); expect([a, S.reps.length]).toEqual([a, 3]) }
-  })
   it('dicas: no máximo 3 e nada quando está tudo certo', () => {
     const ex = getExercise('stiff'), rep = (n: number, ecc: number, ok = true) => ({ n, ecc, conT: 1, rom: 80, complete: true, checks: [{ id: 'close', measured: true, ok }] })
     expect(dicas([rep(1, 2), rep(2, 2), rep(3, 2)], ex)).toEqual([])

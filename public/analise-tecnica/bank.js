@@ -213,7 +213,7 @@ export class Corretor {
     this.def = BANK[ex.id] ?? { erros: [] }
     this.diag = diag // diagonal: medida menos fiel, então exige mais para acusar
     this.frente = frente // de frente: só os erros desse ângulo
-    this.def = { ...this.def, erros: this.def.erros.filter((e) => (frente ? e.vista === 'frontal' : !e.fr)) }
+    this.def = { ...this.def, erros: this.def.erros.filter((e) => !!e.fr === frente) }
     if (diag) this.def = { ...this.def, erros: this.def.erros.filter((e) => e.diag) }
     this.st = {}
     this.log = []
