@@ -12,6 +12,7 @@ import { pt, mid, trunkLean, jointAngle, dist, isLateral, IDX } from './engine.j
 const TR = [['shoulder', 'hip']], PERNA = [['hip', 'knee'], ['knee', 'ankle']], BRACO = [['shoulder', 'elbow'], ['elbow', 'wrist']]
 const E_ = (id, o) => ({ id, ...o })
 
+const BARRA = [['wrist', 'ankle']] // traço da canela até a barra
 export const BANK = {
   agachamento: { nome: 'Agachamento', alias: ['agacho', 'squat', 'agachamento livre'], equip: 'Barra', cam: 'De lado',
     erros: [E_('trunk', { usa: 'trunk', seg: TR, alvo: { p: 'shoulder', d: 'cima' }, msg: 'Peito pro alto' })] },
@@ -24,13 +25,14 @@ export const BANK = {
   terra: { nome: 'Levantamento terra', alias: ['terra', 'deadlift', 'terra convencional'], equip: 'Barra', cam: 'De lado',
     erros: [
       E_('together', { diag: true, regra: { m: 'quadrilAntes', op: '>', v: 0.15 }, seg: [['hip', 'knee'], ['shoulder', 'hip']], alvo: { p: 'hip', d: 'baixo' }, msg: 'Glúteo para baixo, peito pro alto' }),
-      E_('close', { usa: 'close', fase: 'subida', seg: BRACO, alvo: { p: 'wrist', d: 'tras' }, msg: 'Barra rente à perna' }),
+      E_('close', { regra: { m: 'barraLonge', op: '>', v: 0.32 }, seg: BARRA, alvo: { p: 'wrist', d: 'tras' }, msg: 'Barra rente à canela' }),
       E_('arch', { regra: { m: 'troncoTrasTopo', op: '>', v: 15 }, seg: TR, alvo: { p: 'shoulder', d: 'frente' }, msg: 'Fique reto, sem inclinar para trás' }),
     ] },
   sumo: { nome: 'Terra sumô', alias: ['sumô', 'sumo', 'terra sumo', 'deadlift sumo'], equip: 'Barra', cam: 'De lado ou de frente',
     erros: [
       E_('hipfirst', { diag: true, regra: { m: 'quadrilAntes', op: '>', v: 0.1 }, seg: [['hip', 'knee'], ['shoulder', 'hip']], alvo: { p: 'hip', d: 'baixo' }, msg: 'Glúteo para baixo, peito pro alto' }),
       E_('gluteo', { regra: { m: 'troncoFundo', op: '>', v: 60 }, seg: TR, msg: 'Peito mais alto na saída' }),
+      E_('close', { regra: { m: 'barraLonge', op: '>', v: 0.32 }, seg: BARRA, alvo: { p: 'wrist', d: 'tras' }, msg: 'Barra rente à canela' }),
       E_('arch', { regra: { m: 'troncoTrasTopo', op: '>', v: 15 }, seg: TR, msg: 'Fique reto, sem inclinar para trás' }),
       E_('knees', { vista: 'frontal', usa: 'knees', seg: PERNA, alvo: { p: 'knee', d: 'fora' }, msg: 'Joelhos abertos, na linha dos pés' }),
       E_('shift', { vista: 'frontal', usa: 'shift', seg: TR, alvo: { p: 'shoulder', d: 'cima' }, msg: 'Suba com o tronco no centro' }),
@@ -39,6 +41,7 @@ export const BANK = {
   stiff: { nome: 'Stiff / romeno', alias: ['stiff', 'romeno', 'rdl'], equip: 'Barra ou halteres', cam: 'De lado',
     erros: [
       E_('kneefix', { regra: { m: 'joelho', op: '<', v: 125 }, seg: PERNA, alvo: { p: 'knee', d: 'tras' }, msg: 'Menos joelho, quadril para trás' }),
+      E_('close', { regra: { m: 'barraLonge', op: '>', v: 0.2 }, seg: BARRA, alvo: { p: 'wrist', d: 'tras' }, msg: 'Barra rente à perna' }),
       E_('arch', { regra: { m: 'troncoTrasTopo', op: '>', v: 15 }, seg: TR, alvo: { p: 'shoulder', d: 'frente' }, msg: 'Fique reto, sem inclinar para trás' }),
     ] },
   supino: { vistaOk: 'lateral', conf: .8, nome: 'Supino', alias: ['supino reto', 'bench press'], equip: 'Barra e banco', cam: 'De lado', erros: [] },
@@ -142,6 +145,8 @@ function fatorDiagonal(F) {
   return 1 / Math.cos(th)
 }
 export const METRICAS = {
+  /** Barra à frente da canela, em comprimentos de canela (perna.js). */
+  barraLonge: (F) => F.barra?.d ?? null,
   quadrilAntes,
   troncoFundo: (F, s) => troncoFundo(F, lado(F, s)),
   troncoTras: (F, s) => {

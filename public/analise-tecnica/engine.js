@@ -282,6 +282,10 @@ export function signal(F, ex, side) { return ex.sig ? ex.sig(F, side) : ang(F, e
  * phases: [saindo do repouso, extremo, voltando, repouso]. ecc: qual metade é a excêntrica. conDir: +1 = concêntrica sobe, -1 = desce.
  * key: ponto da trajetória/barra; ref: articulação de referência do gráfico de altura.
  */
+/** Barra até a frente da canela (perna.js), em canelas: valor sustentado na repetição (não um quadro só). null sem leitura. */
+const barraLonge = (sm) => { const v = sm.map((x) => x.F.barra?.d).filter((x) => x != null); return v.length >= 4 ? percentile(v, 0.85) : null }
+const barraR = (sm, lim) => { const v = barraLonge(sm); return v == null ? null : R(v, v <= lim, `~${Math.max(0, Math.round(v * 40))} cm`) }
+
 export const EXERCISES = [
   {
     id: 'agachamento', name: 'Agachamento', view: 'lateral', joint: KNEE, sig: thighSignal, sigShow: thighShow, rest: 'high', lo: 140, hi: 160, alpha: 0.4, holdMs: 90, minRepMs: 700,
@@ -320,12 +324,13 @@ export const EXERCISES = [
     checks: [
       chk('lockout', 'Quadril estendido no topo', 20, 'quadril ≥ 170°', 'Termina em pé, quadril à frente', 'Terminar em pé com o quadril totalmente estendido (170° ou mais)',
         (r, c) => { const v = measure(r.samples, (F) => jointAngle(F, HIP, c.side), MAX); return v == null ? null : R(v, Math.round(v) >= 170, deg(v)) }),
-      chk('close', 'Barra perto das pernas', 25, 'afastamento ≤ 25% do tronco', 'Barra raspando a perna', 'Manter a barra encostada nas pernas durante a subida',
+      chk('close', 'Barra perto das pernas', 25, 'até 13 cm da canela', 'Barra raspando a perna', 'Manter a barra encostada nas pernas durante a subida',
         (r, c) => {
+          const b = barraR(r.samples, 0.32); if (b) return b
           const v = measure(r.con, (F) => { const w = pt(F, 'wrist', c.side), a = pt(F, 'ankle', c.side); return w && a ? Math.abs(w.x - a.x) : null }, MAX)
           return v == null || !c.torso ? null : R(v / c.torso, v / c.torso <= 0.25, pct(v / c.torso))
         },
-        (F, c) => { const w = pt(F, 'wrist', c.side), a = pt(F, 'ankle', c.side); if (!w || !a || !c.torso) return null; const v = Math.abs(w.x - a.x) / c.torso; return v <= 0.25 ? { ok: true } : { ok: false, bones: [['elbow', 'wrist']], msg: `Barra longe da perna: ${pct(v)} do tronco` } }),
+        (F, c) => { if (F.barra) return F.barra.d == null ? null : F.barra.d <= 0.32 ? { ok: true } : { ok: false, bones: [['elbow', 'wrist']], msg: 'Barra longe da canela' }; const w = pt(F, 'wrist', c.side), a = pt(F, 'ankle', c.side); if (!w || !a || !c.torso) return null; const v = Math.abs(w.x - a.x) / c.torso; return v <= 0.25 ? { ok: true } : { ok: false, bones: [['elbow', 'wrist']], msg: `Barra longe da perna: ${pct(v)} do tronco` } }),
       chk('together', 'Quadril e ombro sobem juntos', 20, 'quadril sobe ≤ 15% do tronco a mais que o ombro na 1ª metade da subida', 'Peito e quadril sobem juntos', 'Não deixar o quadril subir antes do peito na saída do chão',
         (r) => {
           const L = hipLead([...(r.rise ?? []), ...r.con])
@@ -549,7 +554,7 @@ export const EXERCISES = [
     ],
   },
   {
-    id: 'stiff', name: 'Stiff / romeno', view: 'lateral', joint: HIP, rest: 'high', lo: 125, hi: 160, alpha: 0.4, holdMs: 90, minRepMs: 900,
+    id: 'stiff', name: 'Stiff / romeno', view: 'lateral', joint: HIP, rest: 'high', lo: 125, hi: 150, alpha: 0.4, holdMs: 90, minRepMs: 900,
     phases: ['Descida', 'Alongado', 'Subida', 'Em pé'], ecc: 'leave', conDir: 1,
     key: { part: 'wrist', label: 'barra (punhos)' }, ref: { part: 'hip', label: 'quadril' }, keyFrame: 'fundo',
     required: ['shoulder', 'hip', 'knee', 'ankle', 'wrist'],
@@ -559,8 +564,8 @@ export const EXERCISES = [
       angLE('hinge', 'Quadril para trás', 25, 'quadril', HIP, 115, 'Leva o quadril para trás', 'Descer empurrando o quadril para trás até o ângulo do quadril chegar a 115° ou menos'),
       chk('kneefix', 'Joelho quase fixo', 20, 'joelho varia ≤ 25°', 'Joelho quase fixo', 'Manter o mesmo ângulo de joelho (levemente flexionado) a repetição inteira',
         (r, c) => { const v = measure(r.samples, (F) => jointAngle(F, KNEE, c.side), RANGE); return v == null ? null : R(v, Math.round(v) <= 25, deg(v)) }),
-      chk('close', 'Barra perto das pernas', 15, 'afastamento ≤ 30% do tronco', 'Barra raspando a perna', 'Deslizar a barra rente às coxas e canelas',
-        (r, c) => { const v = measure(r.samples, (F) => { const w = pt(F, 'wrist', c.side), a = pt(F, 'ankle', c.side); return w && a ? Math.abs(w.x - a.x) : null }, MAX); return v == null || !c.torso ? null : R(v / c.torso, v / c.torso <= 0.3, pct(v / c.torso)) }),
+      chk('close', 'Barra perto das pernas', 15, 'até 8 cm da canela', 'Barra raspando a perna', 'Deslizar a barra rente às coxas e canelas',
+        (r, c) => { const b = barraR(r.samples, 0.2); if (b) return b; const v = measure(r.samples, (F) => { const w = pt(F, 'wrist', c.side), a = pt(F, 'ankle', c.side); return w && a ? Math.abs(w.x - a.x) : null }, MAX); return v == null || !c.torso ? null : R(v / c.torso, v / c.torso <= 0.3, pct(v / c.torso)) }),
       angGE('lockout', 'Quadril estendido no topo', 15, 'quadril', HIP, 165, 'Termina em pé', 'Terminar em pé com o quadril estendido (165° ou mais)', (r) => r.end),
       trunkBackMax('arch', 'Sem jogar o tronco para trás', 10, 10, 'Termina reto', 'No topo, parar com o tronco vertical, sem inclinar para trás', (r) => r.end),
       eccCheck(1.5, 15, 'Desce em 3 tempos'),

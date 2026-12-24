@@ -1,5 +1,6 @@
 import * as E from './engine.js'
 import { Corretor, deFrente, vistaCamera, BANK } from './bank.js'
+import { Perna, COM_BARRA } from './perna.js'
 
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0'
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task'
@@ -36,6 +37,25 @@ function loadModel() {
     throw e
   })
   return lmkP
+}
+
+const perna = new Perna()
+let cinzaCv = null
+/** Imagem pequena em cinza (lado maior 320) para seguir a anilha: custa poucos ms por quadro. */
+function cinza(v, W, H) {
+  const k = 320 / Math.max(W, H), w = Math.round(W * k), h = Math.round(H * k)
+  cinzaCv ??= document.createElement('canvas')
+  if (cinzaCv.width !== w || cinzaCv.height !== h) { cinzaCv.width = w; cinzaCv.height = h }
+  const c = cinzaCv.getContext('2d', { willReadFrequently: true })
+  c.drawImage(v, 0, 0, w, h)
+  const d = c.getImageData(0, 0, w, h).data, g = new Uint8Array(w * h)
+  for (let i = 0, j = 0; i < g.length; i++, j += 4) g[i] = (d[j] * 77 + d[j + 1] * 150 + d[j + 2] * 29) >> 8
+  return { g, w, h }
+}
+/** Stiff e terras, de lado: pé firme e distância da barra até a canela. */
+function segueBarra(F, v) {
+  if (!COM_BARRA.includes(S.ex?.id) || !F.lm || deFrente(F)) return F
+  try { const { g, w, h } = cinza(v, F.W, F.H), s = sessSide(); return perna.push(F, g, w, h, s === 'both' ? ladoEstavel(F) : s === 1 ? 1 : 0) } catch { return F }
 }
 
 // ───────────────────────── vídeos salvos no aparelho (IndexedDB; o histórico fica no localStorage)
@@ -117,7 +137,7 @@ function camHelp(e) {
 }
 
 async function startCamera() {
-  stopStream(); S.alvo = null; S.revisao = null; S.trecho = null; S.prevLm = null; S.rot = 0; S.rotTried = 0
+  stopStream(); S.alvo = null; S.revisao = null; S.trecho = null; S.prevLm = null; S.rot = 0; S.rotTried = 0; perna.zera()
   const v = $('vid')
   const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: S.facing }, width: { ideal: 1280 }, height: { ideal: 720 } } })
   S.stream = stream
@@ -157,7 +177,7 @@ function detectAt(v, W, H, t) {
   S.lastTs = Math.max(S.lastTs, ts)
   let res = null
   try { res = detectRot(v, ts) } catch {}
-  return { t, ...escolhePessoa(res, W, H), W, H }
+  return segueBarra({ t, ...escolhePessoa(res, W, H), W, H }, v)
 }
 // ───────────────────────── pessoa deitada (supino): gira a imagem para o modelo ver o corpo em pé
 // O modelo de pose foi treinado com gente em pé: deitado de lado na tela ele troca braços e perde articulações.
@@ -388,7 +408,7 @@ async function openFile(f) {
   v._url = URL.createObjectURL(f)
   v.src = v._url
   v.loop = false
-  S.source = 'file'; S.auto = true; S.abort = false; S.mode = 'scan'; S.alvo = null; S.prevLm = null
+  S.source = 'file'; S.auto = true; S.abort = false; S.mode = 'scan'; S.alvo = null; S.prevLm = null; perna.zera()
   S.revisao = null; S.trecho = null
   S.sess = null; S.recBlob = null; S.rec = null; S.recNote = 'Vídeo enviado: use "Gerar vídeo anotado" para criar o vídeo com a análise.'
   S.tsBase = S.lastTs + 1000
@@ -590,7 +610,7 @@ function loop() {
     // câmera ao vivo: testa uma vez se a pessoa está deitada na tela (supino de lado) e gira a imagem para o modelo
     S.rotTried = performance.now() // repete a cada 2 s enquanto enquadra (a pessoa pode deitar depois)
     const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(v, 0, 0)
-    escolheGiro([Object.assign(c, { videoWidth: c.width, videoHeight: c.height })]).then((r) => { if (r != null && r !== S.rot) { S.rot = r; S.prevLm = null; S.alvo = null } })
+    escolheGiro([Object.assign(c, { videoWidth: c.width, videoHeight: c.height })]).then((r) => { if (r != null && r !== S.rot) { S.rot = r; S.prevLm = null; S.alvo = null; perna.zera() } })
   }
   let ts = performance.now()
   if (ts <= S.lastTs) ts = S.lastTs + 1
@@ -598,7 +618,7 @@ function loop() {
   let res
   try { res = detectRot(v, ts) } catch { return }
   const t = S.source === 'file' ? v.currentTime : ts / 1000
-  const F = { t, ...escolhePessoa(res, W, H), W, H }
+  const F = segueBarra({ t, ...escolhePessoa(res, W, H), W, H }, v)
 
   if (S.mode === 'framing') framing(F, ts / 1000)
   else if (S.mode === 'countdown') {
@@ -790,6 +810,12 @@ function skeleton(ctx, F, bad, k = 1, good = new Set()) {
   if (both) for (const part of ['shoulder', 'hip']) {
     const A = P(part, 0), B = P(part, 1)
     if (A && B) { ctx.strokeStyle = LIME; ctx.lineWidth = 3 * u; ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke() }
+  }
+  // barra longe: traço vermelho da frente da canela até o centro da barra
+  if (F.barra && bad.has('wrist-ankle')) {
+    const y = F.barra.y * k
+    ctx.strokeStyle = BAD; ctx.lineWidth = 10 * u; ctx.beginPath(); ctx.moveTo(F.barra.frente * k, y); ctx.lineTo(F.barra.x * k, y); ctx.stroke()
+    dots.push({ x: F.barra.x * k, y })
   }
   for (const p of dots) {
     ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2 * u
