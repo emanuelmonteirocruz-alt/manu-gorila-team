@@ -1,7 +1,7 @@
 // Supino com halteres filmado torto, do lado dos pés: o halter tapa um braço e o corpo aparece inclinado na imagem.
 // Lê com a imagem girada até o tronco ficar de pé e avalia só o braço que aparece bem. Sem DOM: testável em Node.
 import { percentile } from './engine.js'
-import { limpa, preenche, segueMao } from './anilhaVideo.js'
+import { limpa, preenche, segueMao, eixoAntebraco } from './anilhaVideo.js'
 
 const med = (v) => percentile(v, 0.5)
 /** Quanto girar a imagem (graus) para o tronco ficar de pé, pelas leituras { ang (quadril → ombro, 0 = de pé, + = caído para a direita), v (visibilidade) }. null = não concordam. */
@@ -53,6 +53,11 @@ export function preparaBraco(frames, cz = null, w = 0, h = 0, s = bracoVisto(fra
     P[i] = Object.fromEntries(['x', 'y'].map((e) => [e, m(preenche(limpa(g(i, e), tol * T, k(jan))), Math.max(1, Math.round(sua / Math.max(0.02, dt))))]))
   if (mao) {
     const X = m(preenche(mao.map((q) => q?.x ?? NaN)), 1), Y = m(preenche(mao.map((q) => q?.y ?? NaN)), 1)
+    // cotovelo no meio do braço que aparece na imagem (o modelo costuma pôr para dentro)
+    const kx = w / frames[0].W, ky = h / frames[0].H
+    const eixo = eixoAntebraco(cz, w, h, X.map((x, i) => ({ x: x * kx, y: Y[i] * ky })), P[13].x.map((x, i) => ({ x: x * kx, y: P[13].y[i] * ky })), T * ky)
+    const dif = eixo.map((v, i) => (v == null ? NaN : v / kx - P[13].x[i])).map((v) => (Math.abs(v) < 0.35 * T ? v : NaN))
+    if (dif.filter(Number.isFinite).length > 0.4 * dif.length) { const c = m(preenche(limpa(dif, 0.15 * T, k(0.5))), Math.max(1, Math.round(0.1 / Math.max(0.02, dt)))); P[13].x = P[13].x.map((x, i) => x + c[i]) }
     // dedos na mão que segura o halter; punho logo abaixo, na direção do cotovelo
     X.forEach((x, i) => {
       const ex = P[13].x[i] - x, ey = P[13].y[i] - Y[i], q = Math.min(0.4, (0.13 * T) / (Math.hypot(ex, ey) || 1))

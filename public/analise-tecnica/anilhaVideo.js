@@ -210,8 +210,34 @@ export function segueMao(cz, w, h, frames, pts, T) {
   if (!fica || fica.A.length < Math.max(4, 0.35 * ks.length)) return null
   const sem = fica.A.map((a) => ({ ...a, q: recorte(cz[a.j], w, h, a.x, a.y, L, p) })).filter((a) => a.q).sort((a, b) => a.j - b.j)
   const o = segue(sem, cz, w, h, frames, L, p, T)
-  const fim = o.map((q) => (q && q.v >= 0.45 ? { x: q.x, y: q.y } : null)), e = ateMao(cz, w, h, fim, T)
-  return fim.map((q) => q && { x: q.x + e.x, y: q.y + e.y })
+  // alinha pela imagem inteira, acha o meio da mão nela e confere outra vez já na mão
+  let q = afina(cz, w, h, o.map((q) => (q && q.v >= 0.45 ? { x: q.x, y: q.y } : null)), T)
+  for (let k = 0; k < 2; k++) {
+    const e = ateMao(cz, w, h, q, T)
+    q = afina(cz, w, h, q.map((q) => q && { x: q.x + e.x, y: q.y + e.y }), T)
+  }
+  return q
+}
+/** Segunda passada: a imagem do halter inteiro (mediana dos quadros alinhados) é procurada de novo em volta de cada ponto.
+ *  Corrige quando o ponto escorregou ao longo do antebraço, que é parecido consigo mesmo. */
+function afina(cz, w, h, pts, T) {
+  const L = Math.round(0.46 * T), p = L > 14 ? 3 : 2, B = pts.map((q, i) => (q ? { i, x: Math.round(q.x), y: Math.round(q.y) } : null)).filter(Boolean)
+  if (B.length < 8) return pts
+  const passo = Math.max(1, Math.floor(B.length / 50)), A = B.filter((_, k) => k % passo === 0).map((a) => recorte(cz[a.i], w, h, a.x, a.y, L, p)).filter(Boolean)
+  if (A.length < 8) return pts
+  const M = Float32Array.from(A[0], (_, k) => { const v = A.map((a) => a[k]).sort((x, y) => x - y); return v[v.length >> 1] })
+  const nm = Math.hypot(...M) || 1, nota = (i, x, y) => { const z = recorte(cz[i], w, h, x, y, L, p); if (!z) return -1; let u = 0; for (let k = 0; k < z.length; k++) u += z[k] * M[k]; return u / nm }
+  const G = Math.round(0.42 * T)
+  const cheio = preenche(pts.map((q) => q?.x ?? NaN)), cheioY = preenche(pts.map((q) => q?.y ?? NaN))
+  return pts.map((q, i) => {
+    if (!cz[i]) return q
+    const X0 = Math.round(cheio[i]), Y0 = Math.round(cheioY[i])
+    let b = -1, bx = X0, by = Y0
+    for (let y = Y0 - G; y <= Y0 + G; y += 2) for (let x = X0 - G; x <= X0 + G; x += 2) { const v = nota(i, x, y); if (v > b) { b = v; bx = x; by = y } }
+    const cx = bx, cy = by
+    for (let y = cy - 1; y <= cy + 1; y++) for (let x = cx - 1; x <= cx + 1; x++) { const v = nota(i, x, y); if (v > b) { b = v; bx = x; by = y } }
+    return b >= 0.5 ? { x: bx, y: by } : null
+  })
 }
 /** Quanto falta do ponto seguido até o meio da mão. Com todos os quadros alinhados no ponto, a mediana mostra o braço parado e o fundo borrado:
  *  sobe pelo antebraço enquanto o tom é o mesmo; onde acaba é o alto da mão. Sem um fim claro, não mexe. */
@@ -230,4 +256,30 @@ function ateMao(cz, w, h, pts, T) {
     if (n >= 0.08 * T) { topo = y; fora = 0; cx = 0.7 * cx + (0.3 * s) / n; xs.push(cx) } else if (++fora > 0.07 * T) return -topo < 0.5 * T ? { x: xs.at(-1) ?? 0, y: Math.min(0, topo + 0.09 * T) } : { x: 0, y: 0 }
   }
   return { x: 0, y: 0 }
+}
+
+/** Linha do meio do antebraço em cada quadro: desce da mão até a altura do cotovelo pelo tom da pele do próprio aluno.
+ *  Devolve o x do meio do braço na altura do cotovelo (px do cinza), ou null quando não há braço claro para seguir. */
+export function eixoAntebraco(cz, w, h, mao, cot, T) {
+  const lx = Math.max(3, Math.round(0.17 * T)), y0 = Math.round(0.14 * T)
+  const tons = []
+  mao.forEach((q, i) => { if (!q || !cz[i]) return; for (let d = y0; d < y0 + 0.12 * T; d++) for (let x = -1; x <= 1; x++) { const X = Math.round(q.x) + x, Y = Math.round(q.y) + d; if (X >= 0 && Y >= 0 && X < w && Y < h) tons.push(cz[i][Y * w + X]) } })
+  if (!tons.length) return mao.map(() => null)
+  const pele = tons.sort((a, b) => a - b)[tons.length >> 1]
+  return mao.map((q, i) => {
+    const e = cot[i]
+    if (!q || !e || !cz[i] || e.y - q.y < 0.25 * T) return null
+    let cx = q.x
+    const P = [], fim = Math.min(h - 1, Math.round(e.y - 0.04 * T))
+    for (let y = Math.round(q.y) + y0; y <= fim; y++) {
+      let s = 0, n = 0
+      for (let x = Math.round(cx) - lx; x <= Math.round(cx) + lx; x++) if (x >= 0 && x < w && Math.abs(cz[i][y * w + x] - pele) < 38) { s += x; n++ }
+      if (n < 0.07 * T || n > 1.9 * lx) continue // some, ou o fundo tem o mesmo tom
+      cx = 0.6 * cx + (0.4 * s) / n; P.push([y, s / n])
+    }
+    if (P.length < 0.45 * (fim - q.y - y0)) return null
+    const my = P.reduce((t, p) => t + p[0], 0) / P.length, mx = P.reduce((t, p) => t + p[1], 0) / P.length
+    const b = P.reduce((t, p) => t + (p[0] - my) * (p[1] - mx), 0) / (P.reduce((t, p) => t + (p[0] - my) ** 2, 0) || 1)
+    return mx + b * (e.y - my)
+  })
 }
