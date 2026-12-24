@@ -1,7 +1,7 @@
 // Segue a anilha (a parte da barra que a câmera sempre vê) para contar repetições no supino, mesmo com o braço tapado.
 // Sem DOM: recebe a imagem pequena em cinza. Acha círculos perto do ombro, segue cada um e fica com o que sobe e desce como repetição.
 
-const RMIN = 0.26, RMAX = 0.75 // raio aceito, em troncos
+const RMIN = 0.26, RMAX = 0.62 // raio aceito, em troncos
 const MOVE = 0.25 // a barra só é reconhecida depois de se mover isso na vertical (em troncos)
 const K = 5
 
@@ -11,8 +11,8 @@ export function circulos(g, w, h, omb, qua, n = K) {
   if (T < 12) return []
   const ux = (qua.x - omb.x) / T, uy = (qua.y - omb.y) / T
   const r0 = Math.max(5, Math.round(RMIN * T)), r1 = Math.round(RMAX * T), nr = r1 - r0 + 1
-  const vale = (x, y) => { const dx = x - omb.x, dy = y - omb.y; return Math.hypot(dx, dy) <= 1.5 * T && dx * ux + dy * uy <= 0.5 * T }
-  const ac = new Float32Array(w * h), porR = new Float32Array(nr), bordas = []
+  const vale = (x, y) => { const dx = x - omb.x, dy = y - omb.y; const d = Math.hypot(dx, dy); return d <= 1.5 * T && d >= 0.45 * T && dx * ux + dy * uy <= 0.5 * T }
+  const ac = new Float32Array(w * h), bordas = []
   for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
     const i = y * w + x
     const gx = g[i + 1] - g[i - 1], gy = g[i + w] - g[i - w], m = Math.hypot(gx, gy)
@@ -28,18 +28,30 @@ export function circulos(g, w, h, omb, qua, n = K) {
   const cand = []
   for (let y = 2; y < h - 2; y++) for (let x = 2; x < w - 2; x++) if (ac[y * w + x] > 0 && vale(x, y)) { const v = soma(x, y); if (v > 1.5) cand.push({ x, y, v }) }
   cand.sort((a, b) => b.v - a.v)
-  const out = []
+  // dos mais votados, fica quem tem borda na volta toda: anilha é um círculo inteiro; braço, rosto e banco, só pedaços
+  const SET = 24, volta = new Uint8Array(SET * nr), ini = []
   for (const c of cand) {
-    if (out.length >= n) break
-    if (out.some((o) => Math.hypot(o.x - c.x, o.y - c.y) < 0.3 * T)) continue
-    porR.fill(0)
+    if (ini.length >= 24) break
+    if (!ini.some((o) => Math.hypot(o.x - c.x, o.y - c.y) < 0.1 * T)) ini.push(c)
+  }
+  for (const c of ini) {
+    volta.fill(0)
     for (let k = 0; k < bordas.length; k += 4) {
       const dx = bordas[k] - c.x, dy = bordas[k + 1] - c.y, d = Math.hypot(dx, dy)
-      if (d >= r0 && d <= r1 && Math.abs(dx * bordas[k + 2] + dy * bordas[k + 3]) > 0.93 * d) porR[Math.round(d) - r0] += 1 / d
+      if (d >= r0 && d < r1 + 0.5 && Math.abs(dx * bordas[k + 2] + dy * bordas[k + 3]) > 0.9 * d) volta[(Math.round(d) - r0) * SET + (Math.floor(((Math.atan2(dy, dx) + Math.PI) / (2 * Math.PI)) * SET) % SET)] = 1
     }
-    let br = 0
-    for (let r = 0; r < nr; r++) if (porR[r] > porR[br]) br = r
-    out.push({ ...c, r: br + r0 })
+    c.v = 0; c.r = r0
+    for (let q = 0; q < nr; q++) {
+      let n = 0
+      for (let j = 0; j < SET; j++) { let tem = 0; for (let e = -1; e <= 1; e++) if (q + e >= 0 && q + e < nr && volta[(q + e) * SET + j]) tem = 1; n += tem }
+      const cob = n / SET, v = cob * Math.sqrt((q + r0) / T)
+      if (cob >= 0.6 && v > c.v) { c.v = v; c.r = q + r0 }
+    }
+  }
+  const out = []
+  for (const c of ini.filter((q) => q.v > 0).sort((p, q) => q.v - p.v)) {
+    if (out.length >= n) break
+    if (!out.some((o) => Math.hypot(o.x - c.x, o.y - c.y) < 0.3 * T)) out.push(c)
   }
   return out
 }
@@ -89,12 +101,12 @@ class Trilha {
     while (this.h[0].t < t - 12) this.h.shift()
   }
   /** Quanto se moveu na vertical (sem os extremos de um quadro só). */
-  curso(e = 'y') { const y = this.h.map((p) => p[e]).sort((a, b) => a - b), k = Math.min(2, Math.floor(y.length / 8)); return y[y.length - 1 - k] - y[k] }
+  curso(e = 'y', dur = 12) { const t0 = this.h.at(-1).t - dur, y = this.h.filter((p) => p.t >= t0).map((p) => p[e]).sort((a, b) => a - b), k = Math.min(2, Math.floor(y.length / 8)); return y[y.length - 1 - k] - y[k] }
 }
 
 export class Anilha {
   constructor() { this.zera() }
-  zera() { this.tr = null; this.T = 0; this.t = null; this.sel = null; this.busca = -1 }
+  zera() { this.tr = null; this.T = 0; this.t = null; this.sel = null; this.busca = -1; this.certa = false }
   /** g: cinza w×h; omb/qua: ombro e quadril nessa imagem (null se não vistos). Devolve { x, y, r } da anilha que se move, ou null. */
   push(g, w, h, t, omb, qua) {
     if (this.t != null && (t < this.t || t - this.t > 1)) this.zera()
@@ -104,22 +116,22 @@ export class Anilha {
     if (this.tr) this.tr = this.tr.filter((k) => k.molde && k.ruim < 0.6)
     if (this.sel && !this.tr.includes(this.sel)) this.sel = null
     // procura (de novo a cada 1 s) enquanto nenhuma se moveu como repetição
-    if (!this.sel && omb && qua && t - this.busca >= 1) {
+    if (!this.certa && omb && qua && t - this.busca >= 1) {
       this.busca = t
       for (const c of circulos(g, w, h, omb, qua)) {
         if ((this.tr ??= []).some((k) => Math.hypot(k.x - c.x, k.y - c.y) < 0.3 * this.T)) continue
         if (this.tr.length < 8) this.tr.push(new Trilha(g, w, c, t))
-        else { const i = this.tr.findIndex((k) => k.curso() < 0.1 * this.T && k.v < c.v); if (i >= 0) this.tr[i] = new Trilha(g, w, c, t) }
+        else { const f = this.tr.filter((k) => k !== this.sel).sort((p, q) => p.v - q.v)[0]; if (f && f.v < c.v) this.tr[this.tr.indexOf(f)] = new Trilha(g, w, c, t) }
       }
     }
-    if (!this.sel) {
-      // só círculo bem nítido (a anilha costuma ser o mais nítido) e que anda na vertical, não de lado
-      const forte = 0.7 * Math.max(0, ...(this.tr ?? []).map((k) => k.v))
-      const m = (this.tr ?? []).filter((k) => k.v >= forte && k.curso() >= MOVE * this.T && k.curso('x') <= 0.8 * k.curso() && k.nota > 0.6).sort((a, b) => b.curso() - a.curso())[0]
-      if (m) this.sel = m
+    // até a primeira repetição, fica com a que mais anda na vertical (não de lado) nos últimos 4 s
+    if (!this.certa) {
+      const forte = 0.7 * Math.max(0, ...(this.tr ?? []).map((k) => k.v)), anda = (k) => k.curso('y', 4)
+      const m = (this.tr ?? []).filter((k) => k.v >= forte && k.nota > 0.6 && anda(k) >= MOVE * this.T && k.curso('x', 4) <= 0.8 * anda(k)).sort((a, b) => anda(b) - anda(a))[0]
+      if (m && m !== this.sel && (!this.sel || anda(m) > 1.4 * anda(this.sel))) this.sel = m
     }
     const s = this.sel
-    return s ? { x: s.x, y: s.y, r: s.r, ruim: s.ruim > 0, h: s.h } : null
+    return s ? { x: s.x, y: s.y, r: s.r, h: s.h, id: s } : null
   }
 }
 
@@ -178,8 +190,9 @@ export class Barra {
     const vivo = punho && faixa(pt.map((p) => p.v)) >= 0.35 * T, presa = vivo && faixa(pt.filter((p) => p.an != null).map((p) => p.an)) < 0.15 * T
     // troca de fonte só antes de contar por ela
     const quer = vivo && (this.fonte !== 'anilha' || presa) ? 'punho' : an ? 'anilha' : punho ? 'punho' : null
-    if (quer && quer !== this.fonte && !(this.rit?.reps > 0 && !presa)) {
-      this.fonte = quer; this.rit = new Ritmo(T)
+    if (this.rit?.reps > 0 && this.fonte === 'anilha') this.a.certa = true
+    if (quer && (quer !== this.fonte || (quer === 'anilha' && an.id !== this.qual)) && !(this.rit?.reps > 0 && !presa)) {
+      this.fonte = quer; this.qual = an?.id; this.rit = new Ritmo(T)
       const hist = quer === 'anilha' ? an.h.slice(0, -1).map((p) => ({ ...p, v: -p.y })) : this.ph.slice(0, -1).filter((p) => p.t >= this.ph.find((q) => q.v >= ALTO * T).t)
       // o movimento já tinha começado quando a barra foi reconhecida: refaz o sinal desses quadros
       F.retro = hist.map((p) => ({ t: p.t, a: this.rit.push(p.t, p.v), ...(quer === 'anilha' ? { an: { x: p.x * k, y: p.y * k } } : {}) })).slice(-60)
