@@ -1,6 +1,7 @@
 import * as E from './engine.js'
 import { Corretor, deFrente, vistaCamera, BANK } from './bank.js'
-import { Perna, COM_BARRA } from './perna.js'
+import { Perna, COM_BARRA, COM_PESO } from './perna.js'
+import { TRES, anguloCamera, preparaVista, dicas } from './vista.js'
 
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0'
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task'
@@ -42,8 +43,8 @@ function loadModel() {
 const perna = new Perna()
 let cinzaCv = null
 /** Imagem pequena em cinza (lado maior 320) para seguir a anilha: custa poucos ms por quadro. */
-function cinza(v, W, H) {
-  const k = 320 / Math.max(W, H), w = Math.round(W * k), h = Math.round(H * k)
+function cinza(v, W, H, fx = 1) {
+  const k = 320 / Math.max(W, H), w = Math.round(W * k * fx), h = Math.round(H * k)
   cinzaCv ??= document.createElement('canvas')
   if (cinzaCv.width !== w || cinzaCv.height !== h) { cinzaCv.width = w; cinzaCv.height = h }
   const c = cinzaCv.getContext('2d', { willReadFrequently: true })
@@ -52,10 +53,10 @@ function cinza(v, W, H) {
   for (let i = 0, j = 0; i < g.length; i++, j += 4) g[i] = (d[j] * 77 + d[j + 1] * 150 + d[j + 2] * 29) >> 8
   return { g, w, h }
 }
-/** Stiff e terras, de lado: pé firme e distância da barra até a canela. */
+/** Segue o peso (centro da anilha ou mão) e, no stiff e nas terras, firma o pé e mede a distância da barra até a canela. */
 function segueBarra(F, v) {
-  if (!COM_BARRA.includes(S.ex?.id) || !F.lm || deFrente(F)) return F
-  try { const { g, w, h } = cinza(v, F.W, F.H), s = sessSide(); return perna.push(F, g, w, h, s === 'both' ? ladoEstavel(F) : s === 1 ? 1 : 0) } catch { return F }
+  if (!COM_PESO.includes(S.ex?.id) || !F.lm || (perna.vista === 'lado' && deFrente(F))) return F
+  try { const { g, w, h } = perna.vista === 'frente' ? {} : cinza(v, F.W, F.H, perna.fx), s = sessSide(); return perna.push(F, g, w, h, s === 'both' ? ladoEstavel(F) : s === 1 ? 1 : 0, S.ex.id) } catch { return F }
 }
 
 // ───────────────────────── vídeos salvos no aparelho (IndexedDB; o histórico fica no localStorage)
@@ -455,6 +456,28 @@ function guardarRevisao() {
 }
 const mmss = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`
 
+/** Com o vídeo inteiro lido, acerta o ângulo da câmera e refaz a contagem e a correção para ele (sem rodar o modelo de novo). */
+async function ajustaVista(v, oks, side) {
+  const ex = S.ex
+  if (!TRES.includes(ex.id)) return
+  const lado = S.sess.side === 'both' ? (S.sess.ladoDes ?? side) : side
+  const c = preparaVista(S.frames, ex.id, lado)
+  S.vista = c.vista; S.diag = c.vista === 'diagonal'; S.frente = c.vista === 'frente' && ex.id !== 'sumo'
+  if (c.vista === 'lado') return
+  S.sess = new E.Session(ex, { side, heightCm: num('height'), diag: S.diag, frente: S.frente }); S.cor = new Corretor(ex, { diag: S.diag, frente: S.frente })
+  for (const F of oks) S.sess.calibrate(F)
+  for (const F of S.frames) { S.sess.push(F); S.cor.push(F, S.sess) }
+  S.sess.flush()
+  // foto de cada repetição no ponto extremo
+  for (const r of S.sess.reps) {
+    const F = S.frames.reduce((a, b) => (Math.abs(b.t - r.tx) < Math.abs(a.t - r.tx) ? b : a))
+    await seek(v, F.t)
+    const k = Math.min(1, 1280 / Math.max(F.W, F.H)), cv = document.createElement('canvas'); cv.width = Math.round(F.W * k); cv.height = Math.round(F.H * k)
+    cv.getContext('2d').drawImage(v, 0, 0, cv.width, cv.height)
+    r.key = { canvas: cv, F, scale: k }
+  }
+}
+
 async function analyzeUpload(v) {
   keepAwake(true)
   const ex = S.ex, W = v.videoWidth, H = v.videoHeight, T0 = S.trim?.a ?? 0, dur = S.trim?.b ?? v.duration
@@ -497,9 +520,11 @@ async function analyzeUpload(v) {
   }
   // 2) análise completa
   // câmera fora do perfil: na diagonal só as medidas que valem nesse ângulo; de frente/de costas (ou sem medida que valha) só repetições e tempos
-  const vista = pedeLado(ex) ? vistaCamera(oks) : 'lado'
+  const tres = TRES.includes(ex.id), cam0 = tres ? anguloCamera(oks) : null
+  if (tres) perna.zera(cam0.vista, cam0.fx)
+  const vista = !tres && pedeLado(ex) ? vistaCamera(oks) : 'lado'
   S.vista = vista === 'diagonal' && !ex.checks.some((k) => k.diag) ? 'frente' : vista
-  S.obliquo = S.vista === 'frente'; S.diag = S.vista === 'diagonal'
+  S.obliquo = S.vista === 'frente'; S.diag = S.vista === 'diagonal'; S.frente = false
   S.sess = new E.Session(ex, { side, heightCm: num('height'), diag: S.diag }); S.cor = S.obliquo ? null : new Corretor(ex, { diag: S.diag })
   for (const F of oks) S.sess.calibrate(F)
   S.tsBase = S.lastTs + 1000
@@ -539,6 +564,7 @@ async function analyzeUpload(v) {
     })
     if (S.abort) return
     S.auto = false
+    await ajustaVista(v, oks, side)
     S.sess.flush() // fecha a última repetição antes de montar a revisão
     guardarRevisao()
     await finish()
@@ -557,6 +583,7 @@ async function analyzeUpload(v) {
   }
   if (S.abort) return
   S.auto = false
+  await ajustaVista(v, oks, side)
   S.sess.flush() // fecha a última repetição antes de montar a revisão
   guardarRevisao()
   await finish()
@@ -720,7 +747,7 @@ function start() {
 
 function beginRun() {
   const side = S.sideSc[1] > S.sideSc[0] ? 1 : 0
-  S.obliquo = false; S.diag = false; S.vista = 'lado'
+  S.obliquo = false; S.diag = false; S.frente = false; S.vista = 'lado'; S.rastro = []; perna.zera()
   S.sess = new E.Session(S.ex, { side, heightCm: num('height') }); S.cor = new Corretor(S.ex)
   for (const F of S.calib) S.sess.calibrate(F)
   S.mode = 'running'
@@ -765,7 +792,7 @@ function onRep() {
 // ───────────────────────── desenho
 const U = (W, H) => Math.max(W, H) / 640
 
-const LIME = '#c6f432'
+const BRANCO = 'rgba(255,255,255,.9)', COR = [OK, YEL, BAD], AZUL = '#38c6ff'
 /** Lado do corpo mais visível (para vídeos de lado). */
 const nearSide = (F, side) => {
   if (side !== 'both') return side
@@ -785,12 +812,13 @@ function ladoEstavel(F) {
   if (vis(1 - dono.ladoDes) - vis(dono.ladoDes) > 0.6) dono.ladoDes = 1 - dono.ladoDes
   return dono.ladoDes
 }
-function skeleton(ctx, F, bad, k = 1, good = new Set()) {
+/** bad: segmentos com erro (vermelho). cores: segmentos medidos agora (0 verde, 1 amarelo, 2 vermelho); o resto fica branco. */
+function skeleton(ctx, F, bad, k = 1, cores = {}) {
   if (!F.lm) return
   const u = U(F.W, F.H) * k
   const ex = S.ex
   const sd0 = sessSide()
-  const both = (sd0 === 'both' || ex.view === 'frontal') && deFrente(F)
+  const both = S.frente || ((sd0 === 'both' || ex.view === 'frontal') && deFrente(F))
   const sd = sd0 === 'both' ? ladoEstavel(F) : sd0
   const sides = both ? [0, 1] : [sd]
   const arm = ['elbow', 'wrist'].some((p) => ex.joint.includes(p)) || ex.key.part === 'wrist'
@@ -802,25 +830,45 @@ function skeleton(ctx, F, bad, k = 1, good = new Set()) {
   for (const s of sides) for (const [a, b] of segs) {
     const A = P(a, s), B = P(b, s)
     if (!A || !B) continue
-    const isBad = bad.has(`${a}-${b}`) || bad.has(`${b}-${a}`), isGood = !isBad && (good.has(`${a}-${b}`) || good.has(`${b}-${a}`))
-    ctx.strokeStyle = isBad ? BAD : isGood ? '#00e676' : LIME; ctx.lineWidth = (isBad ? 10 : isGood ? 7 : 3) * u
+    const isBad = bad.has(`${a}-${b}`) || bad.has(`${b}-${a}`), c = isBad ? 2 : cores[`${a}-${b}`] ?? cores[`${b}-${a}`]
+    ctx.strokeStyle = c == null ? BRANCO : COR[c]; ctx.lineWidth = (c == null ? 3 : [4.5, 6.5, 10][c]) * u
     ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke()
     dots.push(A, B)
   }
   if (both) for (const part of ['shoulder', 'hip']) {
     const A = P(part, 0), B = P(part, 1)
-    if (A && B) { ctx.strokeStyle = LIME; ctx.lineWidth = 3 * u; ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke() }
+    if (A && B) { ctx.strokeStyle = BRANCO; ctx.lineWidth = 3 * u; ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke() }
   }
   // barra longe: traço vermelho da frente da canela até o centro da barra
   if (F.barra && bad.has('wrist-ankle')) {
     const y = F.barra.y * k
     ctx.strokeStyle = BAD; ctx.lineWidth = 10 * u; ctx.beginPath(); ctx.moveTo(F.barra.frente * k, y); ctx.lineTo(F.barra.x * k, y); ctx.stroke()
-    dots.push({ x: F.barra.x * k, y })
+  }
+  // de frente: a barra é a linha entre as mãos
+  if (S.frente && ex.id !== 'agachamento') {
+    const A = P('wrist', 0), B = P('wrist', 1), c = bad.has('wrist-wrist') ? 2 : cores['wrist-wrist']
+    if (A && B) { ctx.strokeStyle = c == null ? AZUL : COR[c]; ctx.lineWidth = (c === 2 ? 10 : 5) * u; ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke() }
   }
   for (const p of dots) {
     ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2 * u
     ctx.beginPath(); ctx.arc(p.x, p.y, 5 * u, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
   }
+  peso(ctx, F, k, u, bad.has('wrist-ankle') ? 2 : cores['wrist-ankle'])
+}
+/** Centro da anilha (ou da mão) com o rastro dos últimos segundos. */
+function peso(ctx, F, k, u, c) {
+  if (!F.peso) return
+  const L = (S.source === 'file' ? S.frames ?? [] : S.rastro ?? []).filter((x) => x.peso && x.t <= F.t && x.t > F.t - 2.5)
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round'
+  for (let i = 1; i < L.length; i++) {
+    if (L[i].t - L[i - 1].t > 0.4) continue
+    ctx.globalAlpha = 0.15 + 0.85 * (1 - (F.t - L[i].t) / 2.5); ctx.strokeStyle = AZUL; ctx.lineWidth = 4 * u
+    ctx.beginPath(); ctx.moveTo(L[i - 1].peso.x * k, L[i - 1].peso.y * k); ctx.lineTo(L[i].peso.x * k, L[i].peso.y * k); ctx.stroke()
+  }
+  ctx.globalAlpha = 1
+  const x = F.peso.x * k, y = F.peso.y * k
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 3 * u; ctx.fillStyle = c ? COR[c] : AZUL
+  ctx.beginPath(); ctx.arc(x, y, 9 * u, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
 }
 
 function dotted(ctx, path, color, u, k = 1) {
@@ -896,7 +944,8 @@ function draw(ctx, F) {
   const sess = S.sess
   const est = sess && S.cor ? S.cor.push(F, sess) : { ativos: [] }
   const seg = (l) => new Set(l.flatMap((e) => e.seg.map(([a, b]) => `${a}-${b}`)))
-  if (F.lm) skeleton(ctx, F, seg(est.ativos))
+  if (S.source !== 'file' && F.peso) { (S.rastro ??= []).push(F); if (S.rastro.length > 90) S.rastro.shift() }
+  if (F.lm) skeleton(ctx, F, seg(est.ativos), 1, est.cores)
   if (!sess || S.mode === 'framing') return
   // topo: só exercício e fase
   const nome = S.ex.name.toUpperCase(), fase = est.exec ? 'Executando' : 'Preparando'
@@ -919,7 +968,7 @@ function flashBanner(ctx, W, H, u, est, sess) {
     ctx.fillStyle = el > MAX_S - 10 ? '#ffd60a' : '#fff'; ctx.fillText(txt, W - wdt - 8 * u + 8 * u, 8 * u + 20 * u)
   }
   const erro = est.msg ?? est.ativos[0]
-  const f = est.aviso ? { cor: 'rgba(190,130,0,.97)', text: `⚠ ${est.aviso}` } : erro ? { cor: 'rgba(200,20,20,.97)', text: `× ${erro.msg.replace(/\.$/, '')}` }
+  const f = erro ? { cor: 'rgba(200,20,20,.97)', text: `× ${erro.msg.replace(/\.$/, '')}` }
     : est.ver ? { cor: 'rgba(20,140,60,.96)', text: est.ver.tipo === 'corrigido' ? '✓ Corrigido' : '✓ Certo' } : null
   if (!f) return
   const h = 56 * u, x = 8 * u, w = W - 16 * u, y = H - h - 10 * u
@@ -1011,9 +1060,8 @@ function updatePanel(F) {
   // checagens da última repetição: linha do exercício primeiro
   if (last) {
     const ck = last.checks.filter((c) => c.measured).sort((x, y) => (y.pat ? 1 : 0) - (x.pat ? 1 : 0))
-    const nm = last.checks.length - ck.length
     $('lpChT').textContent = `Checagens da rep ${last.n}`
-    $('lpCh').innerHTML = ck.map((c) => `<li class="${c.pat && !c.ok ? 'r' : !c.pat && c.inside === false ? 'a' : ''}"><span>${c.pat ? (c.ok ? '✓' : '✗') : c.inside === false ? '↔' : '•'}</span>${esc(c.label)}<b>${esc(c.txt)}</b></li>`).join('') + (nm ? `<li class="g"><span>–</span>+${nm} no relatório</li>` : '')
+    $('lpCh').innerHTML = ck.map((c) => `<li class="${c.pat && !c.ok ? 'r' : !c.pat && c.inside === false ? 'a' : ''}"><span>${c.pat ? (c.ok ? '✓' : '✗') : c.inside === false ? '↔' : '•'}</span>${esc(c.label)}<b>${esc(c.txt)}</b></li>`).join('') 
   } else { $('lpChT').textContent = 'Checagens'; $('lpCh').innerHTML = '<li class="g"><span>–</span>aguardando a 1ª repetição</li>' }
 }
 
@@ -1185,6 +1233,7 @@ async function finish() {
   sum.id = `${Date.now()}`
   if (S.obliquo) sum.obliquo = true
   if (S.diag) sum.diag = true
+  if (S.frente) sum.frente = true
   sum.vista = S.vista
   const off = S.source === 'camera' ? S.recT0 : null
   S.camOff = off
@@ -1216,8 +1265,8 @@ async function renderExport(opts) {
   // o vídeo anotado cobre só a execução (sem andar até a barra nem soltar), dentro do corte feito
   const T0 = Math.max(S.trim?.a ?? 0, S.trecho?.a ?? 0), dur = Math.min(S.trim?.b ?? v.duration, S.trecho?.b ?? v.duration)
   const rows = report.reps.map((r) => packRep(r, 0))
-  const fresh = new E.Session(S.ex, { side: S.sideUsed, heightCm: num('height'), diag: S.diag })
-  S.cor = S.obliquo ? null : new Corretor(S.ex, { diag: S.diag, ignorar: (S.revisao || []).filter((x) => !x.keep) })
+  const fresh = new E.Session(S.ex, { side: S.sideUsed, heightCm: num('height'), diag: S.diag, frente: S.frente })
+  S.cor = S.obliquo ? null : new Corretor(S.ex, { diag: S.diag, frente: S.frente, ignorar: (S.revisao || []).filter((x) => !x.keep) })
   if (S.cor) { S.cor.janelas = report.reps.map((r) => [r.t0, r.t1]); S.cor.forcar = trechosDaTabela(report.reps) }
   for (const F of S.calibFrames || []) fresh.calibrate(F)
   S.abort = false; S.auto = true; S.source = 'file'; S.mode = 'running'; S.flash = null; S.live = null; S.plumbBuf = []; S.sess = fresh; S.showPath = false
@@ -1336,7 +1385,7 @@ async function reviewSaved(x) {
 function renderReport(cmpDays = null) {
   const sum = S.entry, sess = S.sess, ex = sess.ex, reps = sess.reps
   if (sum.obliquo) return renderObliquo(sum, sess, ex, reps)
-  const hist = history().filter((h) => !h.obliquo)
+  const hist = history().filter((h) => !h.obliquo && (h.vista ?? 'lado') === (sum.vista ?? 'lado')) // compara só com o mesmo ângulo de câmera
   // só erros dentro das repetições contadas (a tabela só mede essas)
   const fz = trechosDaTabela(reps), msgOf = (id) => BANK[ex.id]?.erros.find((e) => e.id === id)?.msg ?? id
   const corLog = [
@@ -1348,20 +1397,21 @@ function renderReport(cmpDays = null) {
   const cmp = prev ? E.compare(prev, sum) : null
   S.cmp = cmp
   const desc = (r) => (ex.conDir > 0 ? r.ecc : r.conT), asc = (r) => (ex.conDir > 0 ? r.conT : r.ecc)
-  const cell = (c) => `<td class="${!c.measured ? 'nm' : c.pat && !c.ok ? 'bad' : !c.pat && c.inside === false ? 'var' : ''}">${!c.measured ? 'não medido' : `${c.pat && !c.ok ? '✗ ' : !c.pat && c.inside === false ? '↔ ' : ''}${esc(c.txt)}`}</td>`
+  const cell = (c) => `<td class="${!c.measured ? 'nm' : c.pat && !c.ok ? 'bad' : !c.pat && c.inside === false ? 'var' : ''}">${!c.measured ? '' : `${c.pat && !c.ok ? '✗ ' : !c.pat && c.inside === false ? '↔ ' : ''}${esc(c.txt)}`}</td>`
   const flLine = E.fatigueLine(sum.repRows)
   const typical = sum.stats.filter((p) => p.median != null)
   const headline = [sum.student, new Date(sum.date).toLocaleDateString('pt-BR'), sum.load ? `${n1(sum.load)} kg` : null].filter(Boolean).map(esc).join(' · ')
-  // na diagonal, só as medidas que valem nesse ângulo
-  const fora = (id) => { const k = ex.checks.find((x) => x.id === id); return (sum.lateral && k?.frontalOnly) || (sum.diag && !k?.diag) }
+  // só entra na tela o que foi medido
+  const fora = (id) => !reps.some((r) => r.checks.find((c) => c.id === id)?.measured)
+  const tips = dicas(reps, sum.frente || sum.diag ? { ...ex, romDeg: false } : ex, descartado, (BANK[ex.id]?.erros ?? []).map((e) => e.id))
   const shownChecks = ex.checks.filter((k) => !fora(k.id))
   const vAvg = sum.avgPeakVel != null ? `${n1(sum.avgPeakVel, 2)} m/s` : sum.calibrated ? '—' : 'sem calibração'
   $('report').innerHTML = `
   <h1>${esc(ex.name)}</h1><p class="note">${headline}</p>
+  ${tips.length ? `<h2>Dicas para você</h2><ul>${tips.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
   ${S.source === 'file' && !S.recBlob && (reps.length || S.revisao?.length) ? `<h2>Vídeo para o aluno</h2><p class="note">Gera o vídeo só com a correção (segmento vermelho e uma frase), em tempo normal, ${esc(n1(document.getElementById('vid').duration || 0, 0))} s.</p>
   <div class="actions"><button id="exGen" class="primary">Gerar vídeo anotado</button><button id="rImg">Imagem do relatório</button></div>` : ''}
   ${S.recBlob && reps.length ? `<h2>Vídeo da série</h2>${reviewHtml(sum.repRows, !sum.baked)}<div class="actions"><button id="rvSh" class="primary">Compartilhar vídeo</button><button id="rvDl">Baixar vídeo</button><button id="rImg">Imagem do relatório</button></div>${S.vidSaved ? '<p class="note">Vídeo salvo neste aparelho: fica no histórico em "Rever vídeo".</p>' : '<p class="note">Não foi possível guardar o vídeo no aparelho (sem espaço ou armazenamento bloqueado): baixe agora.</p>'}` : ''}
-  ${sum.diag ? `<div class="warn" style="margin-bottom:12px"><b>Vídeo na diagonal.</b>O app mede o que vale nesse ângulo (${esc(ex.checks.filter((k) => k.diag).map((k) => k.label.toLowerCase()).join(', '))} e os tempos). Ângulos e distâncias de perfil ficam de fora: para medir tudo, grave ${esc(ex.tip.angle.toLowerCase())}.</div>` : ''}
   ${!reps.length ? `<div class="warn"><b>Nenhuma repetição completa contada.</b>Confira o enquadramento (corpo inteiro, ângulo indicado) e se o movimento passou dos limiares do exercício.${S.source === 'camera' && S.recBlob ? '<div class="actions" style="margin-top:10px"><button id="rawDl">Baixar a gravação</button></div>' : ''}</div>` : ''}
   <div class="kpis">
     <div><span>Repetições</span><b>${sum.reps}</b></div>
@@ -1369,7 +1419,7 @@ function renderReport(cmpDays = null) {
     <div><span>Métricas no padrão do aluno</span><b>${sum.avgScore != null ? `${sum.avgScore}%` : '—'}</b></div>
     <div><span>Descida média</span><b>${n1(reps.length ? E.MEAN(reps.map(desc)) : null)} s</b></div>
     <div><span>Subida média</span><b>${n1(reps.length ? E.MEAN(reps.map(asc)) : null)} s</b></div>
-    ${sum.diag || ex.romDeg === false ? '' : `<div><span>Amplitude média</span><b>${n1(sum.avgRom, 0)}°</b></div>`}
+    ${sum.diag || sum.frente || ex.romDeg === false ? '' : `<div><span>Amplitude média</span><b>${n1(sum.avgRom, 0)}°</b></div>`}
     <div><span>Velocidade de pico</span><b style="font-size:17px">${vAvg}</b></div>
   </div>
   ${S.source === 'file' && S.revisao?.some((l) => l.keep) ? `<h2>Imagem para o aluno</h2><p class="note">Uma página com o quadro de cada erro mantido na revisão, o segmento vermelho e a frase de correção.</p><div class="actions"><button id="imgGen" class="primary">Gerar imagem para o aluno</button></div>` : ''}
@@ -1389,7 +1439,7 @@ function renderReport(cmpDays = null) {
 
   ${reps.length && sum.line?.length ? `<h2>Padrão do exercício (movimento)</h2>
   <div class="scroll"><table><thead><tr><th>Medida</th><th>Linha do exercício</th><th>Reps fora</th></tr></thead>
-  <tbody>${sum.line.filter((l) => !fora(l.id)).map((l) => `<tr><td>${esc(l.label)}</td><td>${esc(l.crit)}</td><td class="${l.fail ? 'bad' : ''}">${l.measured ? (l.fail ? `reps ${l.failReps.join(', ')}: ${esc(l.worst)}` : 'nenhuma') : 'não medido'}</td></tr>`).join('')}</tbody></table></div>
+  <tbody>${sum.line.filter((l) => !fora(l.id)).map((l) => `<tr><td>${esc(l.label)}</td><td>${esc(l.crit)}</td><td class="${l.fail ? 'bad' : ''}">${l.fail ? `reps ${l.failReps.join(', ')}: ${esc(l.worst)}` : 'nenhuma'}</td></tr>`).join('')}</tbody></table></div>
   <p class="note">${esc(ex.lineNote || '')} Fora da linha = outro movimento, não estilo do aluno. A contagem continua incluindo essas repetições.</p>` : reps.length ? '<p class="note">Este exercício ainda não tem linha de padrão definida: o app só compara com o padrão do próprio aluno.</p>' : ''}
 
   ${reps.length < E.MIN_PATTERN ? `<div class="warn"><b>Poucas repetições para definir o padrão.</b>O app compara cada repetição com o valor típico do próprio aluno e precisa de pelo menos ${E.MIN_PATTERN}. Abaixo estão só os valores medidos.</div>` : `
@@ -1404,16 +1454,15 @@ function renderReport(cmpDays = null) {
   ${reps.length >= 6 ? `<h2>Do começo ao fim da série</h2>${sum.trend.length ? `<ul>${sum.trend.map((t) => `<li><b>${esc(t.label)}</b>: ${esc(t.from)} → ${esc(t.to)}</li>`).join('')}</ul><p class="note">Mudanças maiores que a variação natural, comparando o primeiro e o último terço da série. Compatível com fadiga ou perda de controle; a câmera não mede força.</p>` : '<p class="note">Nenhuma métrica mudou além da variação natural do começo ao fim da série.</p>'}` : ''}
 
   ${reps.some((r) => r.metrics?.some((m) => !m.inside)) ? `<h2>Onde variou, repetição a repetição</h2><ul>${reps.filter((r) => r.metrics?.some((m) => !m.inside)).map((r) => `<li><b>Rep ${r.n}</b>: ${r.metrics.filter((m) => !m.inside).map((m) => esc(E.varyText(m))).join('; ')}</li>`).join('')}</ul>` : ''}`}
-  ${reps.length && sum.notMeasured.filter((k) => !fora(k.id)).length ? `<h2>Não medido</h2><p class="note">${sum.notMeasured.filter((k) => !fora(k.id)).map((k) => esc(k.label)).join(', ')}: ponto fora do quadro ou escondido. Ajuste o enquadramento para medir.</p>` : ''}
 
   ${reps.length ? `<h2>Repetição a repetição</h2><div class="scroll"><table>
-    <thead><tr><th>Rep</th><th>Descida</th><th>Subida</th>${sum.diag || ex.romDeg === false ? '' : '<th>Amplitude</th>'}<th>Vel. pico</th>${shownChecks.map((k) => `<th>${esc(k.label)}</th>`).join('')}<th>No padrão</th><th>Foto</th></tr></thead>
-    <tbody>${reps.map((r) => `<tr><td>${r.n}</td><td>${n1(desc(r))} s</td><td>${n1(asc(r))} s</td>${sum.diag || ex.romDeg === false ? '' : `<td>${n1(r.rom, 0)}°</td>`}<td>${r.peakVel != null ? `${n1(r.peakVel, 2)} m/s` : '—'}</td>${shownChecks.map((k) => cell(r.checks.find((c) => c.id === k.id))).join('')}<td><b>${r.score == null ? '—' : `${r.within}/${r.measuredN}`}</b></td><td><button data-photo="${r.n}">Ver</button></td></tr>`).join('')}</tbody>
+    <thead><tr><th>Rep</th><th>Descida</th><th>Subida</th>${sum.diag || sum.frente || ex.romDeg === false ? '' : '<th>Amplitude</th>'}<th>Vel. pico</th>${shownChecks.map((k) => `<th>${esc(k.label)}</th>`).join('')}<th>No padrão</th><th>Foto</th></tr></thead>
+    <tbody>${reps.map((r) => `<tr><td>${r.n}</td><td>${n1(desc(r))} s</td><td>${n1(asc(r))} s</td>${sum.diag || sum.frente || ex.romDeg === false ? '' : `<td>${n1(r.rom, 0)}°</td>`}<td>${r.peakVel != null ? `${n1(r.peakVel, 2)} m/s` : '—'}</td>${shownChecks.map((k) => cell(r.checks.find((c) => c.id === k.id))).join('')}<td><b>${r.score == null ? '—' : `${r.within}/${r.measuredN}`}</b></td><td><button data-photo="${r.n}">Ver</button></td></tr>`).join('')}</tbody>
   </table></div><p class="note">↔ marca o valor que saiu do padrão do próprio aluno.</p>` : ''}
 
   <details class="card"><summary>Referências gerais</summary>
     <div class="scroll"><table><thead><tr><th>Medida</th><th>Referência</th></tr></thead>
-    <tbody>${ex.checks.map((k) => `<tr><td>${esc(k.label)}</td><td>${esc(k.crit)}</td></tr>`).join('')}</tbody></table></div>
+    <tbody>${ex.checks.filter((k) => !k.soFrente || sum.frente).map((k) => `<tr><td>${esc(k.label)}</td><td>${esc(k.crit)}</td></tr>`).join('')}</tbody></table></div>
     ${ex.note ? `<p class="note">${esc(ex.note)}</p>` : ''}
     <p class="note">Valores da literatura ou de convenção de treino, só como referência. Proporções (fêmur, tronco) e mobilidade (principalmente de tornozelo) mudam a inclinação do tronco, a posição do quadril e a profundidade: no agachamento, a mobilidade de dorsiflexão explicou 45% da variação na inclinação do tronco, e as proporções dos segmentos acrescentaram cerca de 15% (Fuglsang et al., 2017). Por isso o app compara cada repetição com o padrão do próprio aluno.</p>
   </details>
@@ -1617,7 +1666,7 @@ async function renderReportImage() {
       box(bx, y + rowH / 2 - bh - 3, Math.max(bh, (bw * Math.max(0, k.hr)) / top), bh, bh / 2, IMG.red)
       box(bx, y + rowH / 2 + 3, Math.max(bh, (bw * Math.max(0, k.sr)) / top), bh, bh / 2, IMG.teal)
     } else {
-      if (!k || !k.measured) txt('não medido', bx, y + rowH / 2 + 6, '600 22px system-ui,sans-serif', IMG.mute) // sem medição, sem "certo"
+      if (!k || !k.measured) txt('–', bx, y + rowH / 2 + 6, '600 22px system-ui,sans-serif', IMG.mute) // sem medição, sem "certo"
       else { const ok = k.ok || descartado(k.id); txt(ok ? '✓ certo' : `✗ ${k.label.toLowerCase()}`, bx, y + rowH / 2 + 6, '700 22px system-ui,sans-serif', ok ? IMG.teal : IMG.red) }
     }
     y += rowH
