@@ -762,6 +762,21 @@ export const EXERCISES = [
     ],
   },
   {
+    // braço que trabalha: descoberto no vídeo (o que mais anda); vale de lado ou na diagonal da frente
+    id: 'remadauni', name: 'Remada unilateral (cabo)', view: 'lateral', joint: ELBOW, rest: 'high', lo: 115, hi: 138, alpha: 0.4, holdMs: 90, minRepMs: 700,
+    umLado: true, phases: ['Puxada', 'Contração', 'Volta', 'Braço estendido'], ecc: 'return', conDir: 1,
+    key: { part: 'wrist', label: 'punho' }, ref: { part: 'shoulder', label: 'ombro' }, keyFrame: 'topo',
+    required: ['shoulder', 'elbow', 'wrist', 'hip'],
+    tip: { angle: 'De lado ou na diagonal, do lado do braço que puxa', dist: '2 a 3 m', height: 'Na altura do peito do aluno', },
+    note: 'O app descobre sozinho qual braço está puxando. Limites por convenção de treino.',
+    checks: [
+      angLE('depth', 'Puxada completa', 30, 'cotovelo', ELBOW, 100, 'Puxa até o fim', 'Puxar até o cotovelo fechar a 100° ou menos'),
+      angGE('extend', 'Braço estendido na volta', 20, 'cotovelo', ELBOW, 145, 'Estica na volta', 'Voltar até o braço quase estendido', (r) => r.samples.slice(0, 4).concat(r.end)),
+      trunkRange('sway', 'Tronco parado', 35, 30, 'Tronco mexendo', 'Puxar com o braço e as costas, sem levantar o tronco'),
+      eccCheck(1, 15, 'Volta em 2 tempos'),
+    ],
+  },
+  {
     id: 'extensora', name: 'Cadeira extensora', view: 'lateral', joint: KNEE, rest: 'low', lo: 110, hi: 145, alpha: 0.4, holdMs: 90, minRepMs: 700,
     phases: ['Subida', 'Topo', 'Descida', 'Embaixo'], ecc: 'return', conDir: 1,
     key: { part: 'ankle', label: 'tornozelo' }, ref: { part: 'hip', label: 'quadril' }, keyFrame: 'topo',
@@ -803,7 +818,7 @@ export const EXERCISES = [
   },
 ]
 
-const GROUP = { agachamento: 'Pernas', supinohalter: 'Peito', legpress: 'Pernas', hack: 'Pernas', bulgaro: 'Pernas', stiff: 'Pernas', terra: 'Pernas', sumo: 'Pernas', pelvica: 'Pernas', supino: 'Peito', inclinado: 'Peito', paralelas: 'Peito', voador: 'Peito', puxada: 'Costas', barrafixa: 'Costas', remada: 'Costas', elevacao: 'Ombros', frontal: 'Ombros', desenvolvimento: 'Ombros', pushpress: 'Ombros', rosca: 'Braços', remadamaq: 'Costas', extensora: 'Pernas', flexora: 'Pernas', tricepspolia: 'Braços' }
+const GROUP = { agachamento: 'Pernas', supinohalter: 'Peito', legpress: 'Pernas', hack: 'Pernas', bulgaro: 'Pernas', stiff: 'Pernas', terra: 'Pernas', sumo: 'Pernas', pelvica: 'Pernas', supino: 'Peito', inclinado: 'Peito', paralelas: 'Peito', voador: 'Peito', puxada: 'Costas', barrafixa: 'Costas', remada: 'Costas', elevacao: 'Ombros', frontal: 'Ombros', desenvolvimento: 'Ombros', pushpress: 'Ombros', rosca: 'Braços', remadamaq: 'Costas', remadauni: 'Costas', extensora: 'Pernas', flexora: 'Pernas', tricepspolia: 'Braços' }
 for (const e of EXERCISES) e.group = GROUP[e.id] ?? 'Outros'
 
 /**
@@ -847,6 +862,7 @@ const LINE = {
   remada: ['depth', 'hinge', 'sway', 'level'],
   terra: ['together', 'lockout', 'knees', 'level', 'centro'],
   remadamaq: ['depth', 'sway'],
+  remadauni: ['depth', 'sway'],
   extensora: ['lockout', 'sway'],
   flexora: ['depth'],
   tricepspolia: ['lockout', 'sway'],
@@ -922,8 +938,9 @@ export function framingOk(F, ex, side) {
 
 // ───────────────────────── sessão ao vivo
 export class Session {
-  constructor(ex, { side = 0, heightCm = null, diag = false, frente = false, braco = null } = {}) {
+  constructor(ex, { side = 0, heightCm = null, diag = false, frente = false, braco = null, ajuda = false } = {}) {
     this.ex = ex
+    this.ajuda = ajuda // alguém ajudando colado: quadril tapado, só extensão e tempo
     this.braco = braco // supino com halteres torto: só o braço que aparece (0 ou 1)
     this.frente = frente // câmera de frente: só as checagens marcadas com frente
     this.diag = diag // câmera na diagonal: só as checagens marcadas com diag
@@ -1190,7 +1207,7 @@ export class Session {
     const c = this.ctx()
     r.checks = ex.checks.map((k) => {
       let res = null
-      const off = this.braco != null ? !k.braco : k.soBraco ? true : this.frente ? !k.frente : k.soFrente || (this.diag && !k.diag)
+      const off = this.ajuda ? !['lockout', 'ecc'].includes(k.id) : this.braco != null ? !k.braco : k.soBraco ? true : this.frente ? !k.frente : k.soFrente || (this.diag && !k.diag)
       if (!off) try { res = k.eval(r, c) } catch { res = null }
       return { id: k.id, label: k.label, cue: k.cue, weight: k.weight, crit: k.crit, pat: !!k.pat, frontalOnly: !!k.frontalOnly, diagOff: off, measured: !!res, ...(res ?? { v: null, ok: null, txt: 'não medido' }) }
     })

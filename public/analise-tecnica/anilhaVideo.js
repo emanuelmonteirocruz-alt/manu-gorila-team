@@ -51,7 +51,7 @@ export function camera(cz, w, h, frames) {
   const dx = preenche(xs), dy = preenche(ys)
   return { dx, dy, anda: Math.max(...dx) - Math.min(...dx) > 6 || Math.max(...dy) - Math.min(...dy) > 6 }
 }
-const recorte = (g, w, h, cx, cy, L, p) => {
+export const recorte = (g, w, h, cx, cy, L, p) => {
   if (cx - L < 0 || cy - L < 0 || cx + L >= w || cy + L >= h) return null
   const o = []; let m = 0
   for (let y = -L; y <= L; y += p) for (let x = -L; x <= L; x += p) { const v = g[(cy + y) * w + cx + x]; o.push(v); m += v }
@@ -282,4 +282,57 @@ export function eixoAntebraco(cz, w, h, mao, cot, T) {
     const b = P.reduce((t, p) => t + (p[0] - my) * (p[1] - mx), 0) / (P.reduce((t, p) => t + (p[0] - my) ** 2, 0) || 1)
     return mx + b * (e.y - my)
   })
+}
+
+/** Agachamento: a barra está presa ao aluno, então a anilha fica sempre à mesma distância do ponto seguido nele (P: px do cinza, por quadro; T: tronco).
+ *  Junta os círculos que aparecem nessa mesma distância em quadros espalhados, acerta o centro e confere a imagem em cada quadro. null = sem anilha. */
+export function anilhaPresa(cz, w, h, P, T) {
+  const util = P.map((_, i) => i).filter((i) => P[i] && cz[i]), N = Math.min(24, util.length), C = []
+  if (N < 8) return null
+  const ks = Array.from({ length: N }, (_, i) => util[Math.floor(((i + 0.5) * util.length) / N)])
+  for (const j of ks) {
+    const p = P[j]
+    for (const c of circulos(cz[j], w, h, { x: p.x, y: p.y - T / 2 }, { x: p.x, y: p.y + T / 2 }, 12, { x: p.x, y: p.y }, { rx: 2.2 * T, ry: 0.8 * T })) if (c.cob >= 0.6 && Math.abs(c.x - p.x) > 0.35 * T) C.push({ ...c, j, X: c.x - p.x, Y: c.y - p.y })
+  }
+  let best = null
+  for (const a of C) {
+    const por = {}
+    for (const c of C) if (Math.hypot(c.X - a.X, c.Y - a.Y) < 0.22 * T && Math.abs(c.r - a.r) < 0.2 * a.r && !(por[c.j]?.v >= c.v)) por[c.j] = c
+    const L = Object.values(por), s = L.reduce((t, c) => t + c.v, 0)
+    if (!best || s > best.s) best = { s, L, a }
+  }
+  if (!best || best.L.length < 0.4 * N) return null
+  const r = med(best.L.map((c) => c.r)), L = Math.max(5, Math.round(0.85 * r)), p = L > 9 ? 2 : 1, ox = med(best.L.map((c) => c.X)), oy = med(best.L.map((c) => c.Y))
+  // molde: o quadro da junta que mais se parece com os outros; depois, a média dos alinhados
+  const acha = (j, q, x0, y0, G) => {
+    let b = -1, bx = x0, by = y0
+    const t = (x, y) => { const z = recorte(cz[j], w, h, x, y, L, p); if (!z) return; let u = 0; for (let i = 0; i < z.length; i++) u += z[i] * q[i]; if (u > b) { b = u; bx = x; by = y } }
+    for (let y = y0 - G; y <= y0 + G; y += 2) for (let x = x0 - G; x <= x0 + G; x += 2) t(x, y)
+    const cx = bx, cy = by
+    for (let y = cy - 1; y <= cy + 1; y++) for (let x = cx - 1; x <= cx + 1; x++) t(x, y)
+    return { j, x: bx, y: by, n: b }
+  }
+  const G = Math.round(0.22 * T)
+  let fica = null
+  for (const c of best.L.slice().sort((a, b) => b.v - a.v).slice(0, 5)) {
+    const q = recorte(cz[c.j], w, h, Math.round(c.x), Math.round(c.y), L, p)
+    if (!q) continue
+    const A = best.L.map((d) => acha(d.j, q, Math.round(d.x), Math.round(d.y), G)).filter((d) => d.n > 0.5), s = A.reduce((t, d) => t + d.n, 0)
+    if (!fica || s > fica.s) fica = { s, A }
+  }
+  if (!fica || fica.A.length < 4) return null
+  const o = centro(cz, w, h, fica.A, r), soma = []
+  for (const a of fica.A) { const z = recorte(cz[a.j], w, h, a.x, a.y, L, p); if (z) z.forEach((v, i) => { soma[i] = (soma[i] ?? 0) + v }) }
+  const nm = Math.hypot(...soma) || 1, Q = soma.map((v) => v / nm)
+  let dx = ox, dy = oy
+  const D = P.map((q, i) => {
+    if (!q || !cz[i]) return null
+    const m = acha(i, Q, Math.round(q.x + dx), Math.round(q.y + dy), G)
+    if (m.n < 0.5 || Math.hypot(m.x - q.x - ox, m.y - q.y - oy) > 0.4 * T) return null
+    dx = 0.6 * dx + 0.4 * (m.x - q.x); dy = 0.6 * dy + 0.4 * (m.y - q.y)
+    return m
+  })
+  // onde a imagem não mostra (anilha cortada na beirada), a distância vem dos quadros vizinhos
+  const X = preenche(D.map((m, i) => (m ? m.x - P[i].x : NaN))), Y = preenche(D.map((m, i) => (m ? m.y - P[i].y : NaN)))
+  return D.filter(Boolean).length < 0.3 * util.length ? null : P.map((q, i) => q && { x: q.x + X[i] + o.x, y: q.y + Y[i] + o.y })
 }

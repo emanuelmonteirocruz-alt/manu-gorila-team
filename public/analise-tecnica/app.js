@@ -1,7 +1,8 @@
 import * as E from './engine.js'
 import { Corretor, deFrente, vistaCamera, BANK } from './bank.js'
 import { Perna, COM_BARRA, COM_PESO } from './perna.js'
-import { giroDoTronco, preparaBraco } from './deitado.js'
+import { giroDoTronco, preparaBraco, bracoQueTrabalha, firmaPernas, sinalAltura } from './deitado.js'
+import { recorte, anilhaPresa } from './anilhaVideo.js'
 import { TRES, anguloCamera, preparaVista, aplicaSaida, ladoVisto, dicas } from './vista.js'
 
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0'
@@ -16,7 +17,7 @@ const num = (id) => { const v = parseFloat($(id).value.replace(',', '.')); retur
 const toast = (msg) => { const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 2600) }
 
 /** Exercício medido de perfil (sem a opção "de frente/de costas"): de trás ou na diagonal os ângulos não valem. */
-const pedeLado = (ex) => ex.view === 'lateral' && !/frente|costas/i.test(BANK[ex.id]?.cam ?? 'De lado')
+const pedeLado = (ex) => !ex.umLado && ex.view === 'lateral' && !/frente|costas/i.test(BANK[ex.id]?.cam ?? 'De lado')
 
 // ───────────────────────── modelo
 let PoseLandmarker_ = null
@@ -242,11 +243,93 @@ function detectInclinado(v, W, H, I) {
   }
   return { lm: null, wl: null }
 }
+/** Agachamento com alguém ajudando colado atrás: o modelo mistura as duas pessoas. Procura um momento em que elas aparecem separadas;
+ *  o aluno é quem está com as mãos na barra (na altura do ombro). Daí em diante o lado de quem ajuda fica tapado. null = ninguém ajudando. */
+async function achaAjudante(v, W, H, T0, dur) {
+  if (S.ex.id !== 'agachamento' || S.rot || !lmkImg) return null
+  let L3 = null
+  try { L3 = await PoseLandmarker_.createFromOptions(lmkFs, { ...lmkOpt(lmkDel), runningMode: 'IMAGE', numPoses: 3, minPoseDetectionConfidence: 0.2, minPosePresenceConfidence: 0.2 }) } catch { return null }
+  const c = document.createElement('canvas'); c.width = W; c.height = H
+  let acha = null, perto = 0
+  // quem ajuda costuma chegar no começo: olha de perto; depois, mais espaçado. Para assim que tem certeza
+  const ts = []
+  for (let t = T0 + 0.3; t < Math.min(dur, T0 + 5); t += 0.3) ts.push(t)
+  for (let i = 1; i < 8; i++) ts.push(T0 + 5 + ((dur - T0 - 5) * i) / 8)
+  for (const t of ts.filter((t) => t < dur)) {
+    if (acha && perto >= 2) break
+    await seek(v, t); c.getContext('2d').drawImage(v, 0, 0, W, H)
+    let r = null
+    try { r = L3.detect(c) } catch {}
+    const G = (r?.landmarks ?? []).map((lm) => ({ lm, ...troncoDe(lm, W, H), barra: [0, 1].some((s) => (lm[15 + s].visibility ?? 0) > 0.3 && Math.abs(lm[15 + s].y - lm[11 + s].y) * H < 0.45 * troncoDe(lm, W, H).T && lm[13 + s].y > lm[11 + s].y) }))
+    const g = Math.max(0, ...G.map((p) => p.T)), P = G.filter((p) => p.T > 0.5 * g)
+    for (const a of P) for (const b of P) {
+      if (a === b || !a.barra) continue
+      const d = Math.abs(a.q.x - b.q.x) / g
+      if (d < 0.4 || d > 3) continue
+      perto++
+      if (!b.barra && d > 0.7 && !acha) acha = { t, lm: a.lm, T: a.T, lado: Math.sign(b.q.x - a.q.x) }
+    }
+  }
+  L3.close?.()
+  if (!acha || perto < 2) return null
+  await seek(v, acha.t)
+  const lm = acha.lm, s = (lm[12].x - lm[11].x) * -acha.lado > 0 ? 1 : 0, o = troncoDe(lm, W, H).o // lado longe de quem ajuda
+  const m0 = { x: (lm[11 + s].x + lm[15 + s].x) / 2 * W, y: (lm[11 + s].y + lm[15 + s].y) / 2 * H }, q = cinza(v, W, H), cz = { ...q, g: q.g.slice() }
+  let Lt = lmkImg // leitura menos exigente: quem confere é segueAluno
+  try { Lt = lmkTorto ??= await PoseLandmarker_.createFromOptions(lmkFs, { ...lmkOpt(lmkDel), runningMode: 'IMAGE', numPoses: 1, minPoseDetectionConfidence: 0.1, minPosePresenceConfidence: 0.1 }) } catch {}
+  return { S: Math.max(...canelas(lm, W, H)), L: Lt, lado: acha.lado, T: acha.T, t: acha.t, lm, m0, cz, q0: null, novo: true, x: 0, dx: lm[11 + s].x * W - m0.x, dy: lm[11 + s].y * H - m0.y, ox: o.x - m0.x, oy: o.y - m0.y }
+}
+/** Acompanha pela imagem o ombro e a mão na barra do aluno (parados um em relação ao outro no agachamento) e põe a borda logo atrás dele. */
+function andaAluno(A, v, W, H) {
+  const { g, w, h } = cinza(v, W, H), k = w / W, L = Math.round(0.3 * A.T * k), p = L > 14 ? 2 : 1
+  if (!A.q0) { // primeiro quadro: o molde sai do momento em que os dois apareciam separados
+    A.q0 = recorte(A.cz.g, w, h, Math.round(A.m0.x * k), Math.round(A.m0.y * k), L, p); A.q = A.q0; A.m = { ...A.m0 }; A.vx = A.vy = 0
+  }
+  if (!A.q0) return
+  const G = Math.round((A.novo ? 0.8 : 0.22) * A.T * k), X0 = Math.round(A.m.x * k), Y0 = Math.round(A.m.y * k)
+  let b = -1, bx = X0, by = Y0
+  const nota = (x, y) => { const z = recorte(g, w, h, x, y, L, p); if (!z) return -1; let u = 0, o = 0; for (let i = 0; i < z.length; i++) { u += z[i] * A.q[i]; o += z[i] * A.q0[i] } return 0.7 * u + 0.3 * o }
+  for (let y = Y0 - G; y <= Y0 + G; y += 2) for (let x = X0 - G; x <= X0 + G; x += 2) { const n = nota(x, y); if (n > b) { b = n; bx = x; by = y } }
+  const cx = bx, cy = by
+  for (let y = cy - 1; y <= cy + 1; y++) for (let x = cx - 1; x <= cx + 1; x++) { const n = nota(x, y); if (n > b) { b = n; bx = x; by = y } }
+  A.n = b
+  if (b < 0.45) return // tapado neste quadro: fica onde estava
+  A.novo = false; A.m = { x: bx / k, y: by / k }
+  if (b > 0.6) { const z = recorte(g, w, h, bx, by, L, p); if (z) { let n = 0; const q = A.q.map((u, i) => { const m = 0.9 * u + 0.1 * z[i]; n += m * m; return m }); n = Math.sqrt(n) || 1; A.q = q.map((u) => u / n) } }
+}
+const canelas = (lm, W, H) => [0, 1].map((s) => Math.hypot((lm[25 + s].x - lm[27 + s].x) * W, (lm[25 + s].y - lm[27 + s].y) * H))
+/** Lê só o aluno: o lado de quem ajuda fica fora do recorte. Tenta a borda em três distâncias das costas e fica com a leitura que confere:
+ *  ombros onde a imagem mostra, tronco e canela do tamanho dele. Nenhuma confere = quadro sem leitura (os vizinhos completam). */
+function detectAluno(v, W, H, A) {
+  andaAluno(A, v, W, H)
+  const l = 4.2 * A.T, n = 448, k = n / l, y = A.m.y + A.oy + 0.9 * A.T - l / 2
+  pertoCv ??= Object.assign(document.createElement('canvas'), { width: n, height: n })
+  const c = pertoCv.getContext('2d')
+  for (const f of [0.4, 0.55, 0.25, 0.7]) {
+    const borda = A.m.x + A.dx + A.lado * f * A.T, fim = Math.max(0, Math.min(W, borda - A.lado * 2.6 * A.T)), x0 = Math.max(0, Math.min(borda, fim)), x1 = Math.min(W, Math.max(borda, fim)), x = (x0 + x1) / 2 - l / 2
+    const b = Math.max(0, y), e = Math.min(H, y + l)
+    c.fillStyle = '#000'; c.fillRect(0, 0, n, n)
+    c.drawImage(v, x0, b, x1 - x0, e - b, (x0 - x) * k, (b - y) * k, (x1 - x0) * k, (e - b) * k)
+    let q = null
+    try { q = A.L.detect(pertoCv) } catch {}
+    const L = q?.landmarks?.[0]
+    if (!L) continue
+    const lm = L.map((p) => ({ ...p, x: (x + p.x * l) / W, y: (y + p.y * l) / H })), t = troncoDe(lm, W, H), K = canelas(lm, W, H), s = Math.max(...K)
+    if (t.T < 0.55 * A.T || t.T > 1.5 * A.T || Math.hypot(t.o.x - A.m.x - A.ox, t.o.y - A.m.y - A.oy) > 0.45 * A.T || s < 0.75 * A.S || s > 1.35 * A.S || Math.min(...K) < 0.7 * A.S) continue
+    // o ponto seguido escorregou ao longo do braço (pele parecida consigo mesma): a leitura do ombro, em média, traz de volta
+    const ex = t.o.x - A.m.x - A.ox, ey = t.o.y - A.m.y - A.oy
+    A.ex = 0.85 * (A.ex ?? ex) + 0.15 * ex; A.ey = 0.85 * (A.ey ?? ey) + 0.15 * ey
+    if (Math.abs(A.ey) > 0.13 * A.T) { A.m = { x: A.m.x, y: A.m.y + A.ey }; A.ey = 0; A.q = A.q0 }
+    return { ...mesmoLado(lm, q.worldLandmarks?.[0] ?? null, W, H), pega: { x: A.m.x + A.dx, y: A.m.y + A.dy, n: A.n } }
+  }
+  return { lm: null, wl: null, pega: { x: A.m.x + A.dx, y: A.m.y + A.dy, n: A.n } }
+}
 let pertoCv = null
 /** Vídeo enviado (agachamento, terras, stiff, remada): lê só o recorte em volta do aluno, um quadro de cada vez. Com o corpo maior na imagem o modelo não perde
  *  ombro e quadril na saída do chão. Sem aluno no recorte (ou outra pessoa), volta a procurar no quadro inteiro. */
 function detectPerto(v, W, H) {
   const C = S.caixa
+  if (S.ajuda) return detectAluno(v, W, H, S.ajuda)
   if (S.source !== 'file' || S.rot || !C || !lmkImg || !TRES.includes(S.ex.id)) return null
   const l = Math.min(C.l, Math.max(W, H)), x = Math.max(-l * 0.1, Math.min(W - l * 0.9, C.cx - l / 2)), y = Math.max(-l * 0.1, Math.min(H - l * 0.9, C.cy - l / 2)), n = 448
   pertoCv ??= Object.assign(document.createElement('canvas'), { width: n, height: n })
@@ -496,7 +579,7 @@ async function openFile(f) {
   v.src = v._url
   v.loop = false
   S.source = 'file'; S.auto = 'lendo'; S.abort = false; S.mode = 'scan'; S.alvo = null; S.prevLm = null; perna.zera()
-  S.revisao = null; S.trecho = null; S.ladoCam = null; S.inclina = null; S.umBraco = null; S.caixa = null; S.alturaMax = 0
+  S.revisao = null; S.trecho = null; S.ladoCam = null; S.inclina = null; S.umBraco = null; S.ajuda = null; S.caixa = null; S.alturaMax = 0
   S.sess = null; S.recBlob = null; S.rec = null; S.recNote = 'Vídeo enviado: use "Gerar vídeo anotado" para criar o vídeo com a análise.'
   S.tsBase = S.lastTs + 1000
   $('fTitle').textContent = `${S.ex.name} — analisando o vídeo`
@@ -556,13 +639,34 @@ async function ajustaVista(v, oks, side) {
     await refazSessao(v, [])
     return
   }
+  if (ex.umLado) {
+    S.sideUsed = S.ladoCam = bracoQueTrabalha(S.frames)
+    // ponto azul na mão que puxa
+    const s = S.ladoCam
+    for (const F of S.frames) if (F.lm) F.peso = { x: (F.lm[17 + s].x + F.lm[19 + s].x) / 2 * F.W, y: (F.lm[17 + s].y + F.lm[19 + s].y) / 2 * F.H, anilha: false }
+    S.sess = new E.Session(ex, { side: s, heightCm: num('height') }); S.cor = new Corretor(ex, {})
+    await refazSessao(v, oks)
+    return
+  }
   if (!TRES.includes(ex.id)) return
+  if (S.ajuda) firmaPernas(S.frames, S.ajuda.T)
   const lado = ladoVisto(S.frames, side)
   S.ladoCam = lado
   uploadStage('Procurando a anilha…', 0.97); await idle()
   const cz = S.frames.map((F) => F.cz ?? null), g0 = cz.find(Boolean)
   const c = preparaVista(S.frames, ex.id, lado, g0 ? cz.map((q) => q?.g ?? null) : null, g0?.w, g0?.h, S.sess.reps)
   for (const F of S.frames) delete F.cz
+  if (S.ajuda) { // com ajudante: o peso é a anilha, presa ao aluno (sem anilha, o ombro onde a barra apoia); quadril tapado, então só extensão e tempos
+    const P = S.frames.map((F) => F.pega), m = (i, e) => { const v = P.slice(Math.max(0, i - 2), i + 3).filter(Boolean).map((p) => p[e]); return v.reduce((a, b) => a + b, 0) / (v.length || 1) }
+    const L = P.map((q, i) => q && { x: m(i, 'x'), y: m(i, 'y') }), kx = g0 ? g0.w / S.frames[0].W : 1, ky = g0 ? g0.h / S.frames[0].H : 1
+    const D = g0 && anilhaPresa(cz.map((q) => q?.g ?? null), g0.w, g0.h, L.map((q) => q && { x: q.x * kx, y: q.y * ky }), S.ajuda.T * ky)
+    S.frames.forEach((F, i) => { delete F.barra; const q = D ? D[i] && { x: D[i].x / kx, y: D[i].y / ky } : L[i]; if (q) F.peso = { ...q, anilha: !!D }; else delete F.peso })
+    sinalAltura(S.frames)
+    S.vista = 'lado'; S.diag = S.frente = false
+    S.sess = new E.Session(ex, { side, heightCm: num('height'), ajuda: true }); S.cor = new Corretor(ex, { ajuda: true })
+    await refazSessao(v, oks)
+    return
+  }
   S.vista = c.vista; S.diag = c.vista === 'diagonal'; S.frente = c.vista === 'frente'
   if (c.vista === 'lado') { S.sess.flush(); if (['terra', 'sumo'].includes(ex.id)) aplicaSaida(S.sess.reps, S.frames, ex.id, lado); return }
   S.sess = new E.Session(ex, { side, heightCm: num('height'), diag: S.diag, frente: S.frente }); S.cor = new Corretor(ex, { diag: S.diag, frente: S.frente })
@@ -601,6 +705,9 @@ async function analyzeUpload(v) {
     const fake = (c) => Object.assign(c, { videoWidth: W, videoHeight: H })
     S.rot = (await escolheGiro(probe.map(fake))) ?? 0
   }
+  S.ajuda = await achaAjudante(v, W, H, T0, dur)
+  const volta = () => { if (S.ajuda) { S.caixa = caixaDe(S.ajuda.lm, W, H); Object.assign(S.ajuda, { q0: null, novo: true, ex: null, ey: null }); S.prevLm = null } }
+  volta()
   // 1) procura o corpo inteiro nos primeiros 20 s (passo de 0,1 s: o rastreador perde a pessoa em saltos maiores): define o lado e calibra
   const scanEnd = Math.min(dur, T0 + 20)
   const sc = [0, 0], oks = [], miss = {}
@@ -637,6 +744,7 @@ async function analyzeUpload(v) {
   S.tsBase = S.lastTs + 1000
   S.mode = 'running'; S.keyCv = null
   $('framing').hidden = false
+  volta()
   S.frames = []; S.calibFrames = oks; S.sideUsed = side
   if ('requestVideoFrameCallback' in v) {
     // reproduz e analisa cada quadro que o aparelho consegue processar; o vídeo desacelera sozinho se o aparelho for lento
@@ -1153,7 +1261,7 @@ function updatePanel(F) {
     $('lpNums').innerHTML = [
       ['Fase excêntrica', `${n1(last.ecc)} s`], ['Fase concêntrica', `${n1(last.conT)} s`],
       ['Pico de velocidade', last.peakVel != null ? `${n1(last.peakVel, 2)} m/s` : '—'], [`Pico vs rep ${first?.n ?? 1}`, vsFirst == null ? '—' : `${vsFirst > 0 ? '+' : ''}${vsFirst}%`],
-      ...(sess.ex.romDeg === false ? [] : [['Amplitude', `${n1(last.rom, 0)}°`]]), ['Medidas no padrão', last.score == null ? 'registrando' : `${last.within}/${last.measuredN}`],
+      ...(sess.ex.romDeg === false || S.ajuda ? [] : [['Amplitude', `${n1(last.rom, 0)}°`]]), ['Medidas no padrão', last.score == null ? 'registrando' : `${last.within}/${last.measuredN}`],
     ].map(([k, x]) => `<div><small>${esc(k)}</small><b>${esc(x)}</b></div>`).join('')
   } else { $('lpNumsT').textContent = 'Números da repetição'; $('lpNums').innerHTML = '<p class="lpn">Disponíveis ao fechar a 1ª repetição.</p>' }
   // ao vivo
@@ -1382,8 +1490,8 @@ async function renderExport(opts) {
   // o vídeo anotado cobre só a execução (sem andar até a barra nem soltar), dentro do corte feito
   const T0 = Math.max(S.trim?.a ?? 0, S.trecho?.a ?? 0), dur = Math.min(S.trim?.b ?? v.duration, S.trecho?.b ?? v.duration)
   const rows = report.reps.map((r) => packRep(r, 0))
-  const fresh = new E.Session(S.ex, { side: S.sideUsed, heightCm: num('height'), diag: S.diag, frente: S.frente, braco: S.umBraco })
-  S.cor = S.obliquo ? null : new Corretor(S.ex, { diag: S.diag, frente: S.frente, braco: S.umBraco, ignorar: (S.revisao || []).filter((x) => !x.keep) })
+  const fresh = new E.Session(S.ex, { side: S.sideUsed, heightCm: num('height'), diag: S.diag, frente: S.frente, braco: S.umBraco, ajuda: !!S.ajuda })
+  S.cor = S.obliquo ? null : new Corretor(S.ex, { diag: S.diag, frente: S.frente, braco: S.umBraco, ajuda: !!S.ajuda, ignorar: (S.revisao || []).filter((x) => !x.keep) })
   if (S.cor) { S.cor.janelas = report.reps.map((r) => [r.t0, r.t1]); S.cor.forcar = trechosDaTabela(report.reps); S.cor.erradas = report.reps.filter((r) => r.lineFails?.length || (S.revisao ?? []).some((l) => l.keep && l.t0 <= r.t1 && l.t1 >= r.t0)).map((r) => [r.t0 - 1.5, r.t1]) }
   for (const F of S.calibFrames || []) fresh.calibrate(F)
   S.abort = false; S.auto = true; S.source = 'file'; S.mode = 'running'; S.flash = null; S.live = null; S.plumbBuf = []; S.sess = fresh; S.showPath = false
@@ -1536,7 +1644,7 @@ function renderReport(cmpDays = null) {
     <div><span>Métricas no padrão do aluno</span><b>${sum.avgScore != null ? `${sum.avgScore}%` : '—'}</b></div>
     <div><span>Descida média</span><b>${n1(reps.length ? E.MEAN(reps.map(desc)) : null)} s</b></div>
     <div><span>Subida média</span><b>${n1(reps.length ? E.MEAN(reps.map(asc)) : null)} s</b></div>
-    ${sum.diag || sum.frente || ex.romDeg === false ? '' : `<div><span>Amplitude média</span><b>${n1(sum.avgRom, 0)}°</b></div>`}
+    ${sum.diag || sum.frente || ex.romDeg === false || S.ajuda ? '' : `<div><span>Amplitude média</span><b>${n1(sum.avgRom, 0)}°</b></div>`}
     <div><span>Velocidade de pico</span><b style="font-size:17px">${vAvg}</b></div>
   </div>
   ${S.source === 'file' && S.revisao?.some((l) => l.keep) ? `<h2>Imagem para o aluno</h2><p class="note">Uma página com o quadro de cada erro mantido na revisão, o segmento vermelho e a frase de correção.</p><div class="actions"><button id="imgGen" class="primary">Gerar imagem para o aluno</button></div>` : ''}
@@ -1573,8 +1681,8 @@ function renderReport(cmpDays = null) {
   ${reps.some((r) => r.metrics?.some((m) => !m.inside)) ? `<h2>Onde variou, repetição a repetição</h2><ul>${reps.filter((r) => r.metrics?.some((m) => !m.inside)).map((r) => `<li><b>Rep ${r.n}</b>: ${r.metrics.filter((m) => !m.inside).map((m) => esc(E.varyText(m))).join('; ')}</li>`).join('')}</ul>` : ''}`}
 
   ${reps.length ? `<h2>Repetição a repetição</h2><div class="scroll"><table>
-    <thead><tr><th>Rep</th><th>Descida</th><th>Subida</th>${sum.diag || sum.frente || ex.romDeg === false ? '' : '<th>Amplitude</th>'}<th>Vel. pico</th>${shownChecks.map((k) => `<th>${esc(k.label)}</th>`).join('')}<th>No padrão</th><th>Foto</th></tr></thead>
-    <tbody>${reps.map((r) => `<tr><td>${r.n}</td><td>${n1(desc(r))} s</td><td>${n1(asc(r))} s</td>${sum.diag || sum.frente || ex.romDeg === false ? '' : `<td>${n1(r.rom, 0)}°</td>`}<td>${r.peakVel != null ? `${n1(r.peakVel, 2)} m/s` : '—'}</td>${shownChecks.map((k) => cell(r.checks.find((c) => c.id === k.id))).join('')}<td><b>${r.score == null ? '—' : `${r.within}/${r.measuredN}`}</b></td><td><button data-photo="${r.n}">Ver</button></td></tr>`).join('')}</tbody>
+    <thead><tr><th>Rep</th><th>Descida</th><th>Subida</th>${sum.diag || sum.frente || ex.romDeg === false || S.ajuda ? '' : '<th>Amplitude</th>'}<th>Vel. pico</th>${shownChecks.map((k) => `<th>${esc(k.label)}</th>`).join('')}<th>No padrão</th><th>Foto</th></tr></thead>
+    <tbody>${reps.map((r) => `<tr><td>${r.n}</td><td>${n1(desc(r))} s</td><td>${n1(asc(r))} s</td>${sum.diag || sum.frente || ex.romDeg === false || S.ajuda ? '' : `<td>${n1(r.rom, 0)}°</td>`}<td>${r.peakVel != null ? `${n1(r.peakVel, 2)} m/s` : '—'}</td>${shownChecks.map((k) => cell(r.checks.find((c) => c.id === k.id))).join('')}<td><b>${r.score == null ? '—' : `${r.within}/${r.measuredN}`}</b></td><td><button data-photo="${r.n}">Ver</button></td></tr>`).join('')}</tbody>
   </table></div><p class="note">↔ marca o valor que saiu do padrão do próprio aluno.</p>` : ''}
 
   <details class="card"><summary>Referências gerais</summary>

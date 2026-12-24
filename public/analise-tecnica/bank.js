@@ -78,6 +78,8 @@ export const BANK = {
     ] },
   remadamaq: { vistaOk: 'lateral', conf: .8, nome: 'Remada sentada (máquina / baixa)', alias: ['remada sentada', 'remada baixa', 'remada máquina', 'seated row'], equip: 'Máquina ou polia baixa', cam: 'De lado',
     erros: [E_('sway', { usa: 'sway', seg: TR, alvo: { p: 'shoulder', d: 'cima' }, msg: 'Tronco parado, puxe com as costas' })] },
+  remadauni: { conf: .8, nome: 'Remada unilateral (cabo)', alias: ['remada unilateral', 'remada serrote', 'one arm row'], equip: 'Polia ou halter', cam: 'De lado ou na diagonal',
+    erros: [E_('sway', { usa: 'sway', seg: TR, alvo: { p: 'shoulder', d: 'cima' }, msg: 'Tronco parado, puxe com as costas' })] },
   rosca: { nome: 'Rosca direta', alias: ['rosca', 'rosca direta', 'biceps curl'], equip: 'Barra ou halteres', cam: 'De lado',
     erros: [
       E_('arm', { usa: 'arm', seg: [['shoulder', 'elbow']], alvo: { p: 'elbow', d: 'tras' }, msg: 'Cotovelo colado ao corpo' }),
@@ -207,7 +209,7 @@ function razaoOmbro(F) {
 export class Corretor {
   /** ignorar: erros que o treinador descartou na revisão ({id, t0, t1}). diag: vídeo na diagonal (só vale o que é marcado diag). */
   constructor(ex, opts = {}) {
-    const { diag = false, frente = false, braco = null, ignorar = [] } = Array.isArray(opts) ? { ignorar: opts } : opts
+    const { diag = false, frente = false, braco = null, ajuda = false, ignorar = [] } = Array.isArray(opts) ? { ignorar: opts } : opts
     this.ex = ex
     this.ignorar = ignorar
     this.avisoDesde = null
@@ -216,6 +218,7 @@ export class Corretor {
     this.frente = frente // de frente: só os erros desse ângulo
     this.braco = braco // um braço só: os erros desse caso, e só eles
     this.def = { ...this.def, erros: this.def.erros.filter((e) => (braco != null ? e.um : e.um ? false : frente ? e.vista === 'frontal' : !e.fr)) }
+    if (ajuda) this.def = { ...this.def, erros: [] }
     if (diag) this.def = { ...this.def, erros: this.def.erros.filter((e) => e.diag) }
     this.st = {}
     this.log = []

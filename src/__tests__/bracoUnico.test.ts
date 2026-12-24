@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { describe, expect, it } from 'vitest'
-import { bracoVisto, preparaBraco } from '../../public/analise-tecnica/deitado.js'
+import { bracoQueTrabalha, bracoVisto, firmaPernas, sinalAltura, preparaBraco } from '../../public/analise-tecnica/deitado.js'
 import { segueMao } from '../../public/analise-tecnica/anilhaVideo.js'
 
 const W = 720, H = 1280, FPS = 10, T = 220
@@ -38,5 +38,22 @@ describe('supino com um braço à vista', () => {
     expect(q).not.toBeNull()
     const erro = q.map((p, i) => (p ? Math.hypot(p.x - certo(i).x, p.y - certo(i).y) : 99))
     expect(erro.filter((e) => e < 6).length).toBeGreaterThan(N * 0.9)
+  })
+})
+
+describe('remada unilateral e agachamento com ajudante', () => {
+  it('acha o braço que puxa', () => {
+    const F = quadros().map((f, i) => { const u = Math.sin(i / 6); f.lm[15] = { ...f.lm[15], x: 0.4 + 0.12 * u }; f.lm[16] = { ...f.lm[16], x: 0.35, y: 0.6 }; return f })
+    expect(bracoQueTrabalha(F)).toBe(0)
+  })
+  it('perna parada no meio da canela volta para o pé', () => {
+    const F = quadros().map((f, i) => { for (const s of [0, 1]) { f.lm[25 + s] = { x: 0.5, y: 0.75, visibility: 0.9 }; for (const j of [27, 29, 31]) f.lm[j + s] = { x: 0.5, y: i % 4 ? 0.9 : 0.8, visibility: 0.9 } } return f })
+    firmaPernas(F, 230)
+    expect(Math.min(...F.map((f) => f.lm[27].y))).toBeCloseTo(0.9, 5)
+  })
+  it('conta pela altura do ombro, sem o quadril', () => {
+    const F = Array.from({ length: 80 }, (_, i) => { const y = 400 + (i > 20 && i < 45 ? 150 * Math.sin(((i - 20) / 25) * Math.PI) : 0), lm = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.8, visibility: 1 })); return { t: i / 10, W, H, lm, pega: { x: 300, y } } })
+    sinalAltura(F)
+    expect(F[5].sigF).toBeGreaterThan(160); expect(F[32].sigF).toBeLessThan(140); expect(F[70].sigF).toBeGreaterThan(160)
   })
 })

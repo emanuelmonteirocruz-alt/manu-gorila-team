@@ -79,3 +79,39 @@ export function preparaBraco(frames, cz = null, w = 0, h = 0, s = bracoVisto(fra
   })
   return { s, T }
 }
+
+/** Exercício de um braço só: qual braço trabalha (0 ou 1)? O que mais abre e fecha o cotovelo levando a mão junto; o outro fica apoiado. */
+export function bracoQueTrabalha(frames) {
+  const V = frames.filter((F) => F.lm)
+  const anda = [0, 1].map((s) => {
+    const P = (F, i) => ({ x: F.lm[i + s].x * F.W, y: F.lm[i + s].y * F.H })
+    const T = med(V.map((F) => D(P(F, 11), P(F, 23)))) || 1, xs = V.map((F) => P(F, 15).x), ys = V.map((F) => P(F, 15).y)
+    return D({ x: percentile(xs, 0.9), y: percentile(ys, 0.9) }, { x: percentile(xs, 0.1), y: percentile(ys, 0.1) }) / T
+  })
+  return anda[1] > anda[0] ? 1 : 0
+}
+
+/** Agachamento com ajudante: em pé, o modelo às vezes para a perna no meio da canela. O pé não sai do chão, então a leitura com o tornozelo
+ *  bem acima do lugar dele (nos 2 s em volta) não vale: joelho e pé vêm dos quadros bons vizinhos. */
+export function firmaPernas(frames, T) {
+  for (const s of [0, 1]) {
+    const y = frames.map((F) => (F.lm ? F.lm[27 + s].y * F.H : NaN)), ruim = frames.map((F, i) => {
+      if (!F.lm) return true
+      const v = y.filter((q, j) => Number.isFinite(q) && Math.abs(frames[j].t - F.t) <= 2)
+      return y[i] < percentile(v, 0.8) - 0.12 * T || (F.lm[25 + s].visibility ?? 0) < 0.3
+    })
+    if (ruim.filter((r) => !r).length < 8) continue
+    for (const j of [25, 27, 29, 31]) for (const e of ['x', 'y']) {
+      const v = preenche(frames.map((F, i) => (ruim[i] ? NaN : F.lm[j + s][e])))
+      frames.forEach((F, i) => { if (F.lm && ruim[i]) F.lm[j + s] = { ...F.lm[j + s], [e]: v[i], visibility: 0.9 } })
+    }
+  }
+}
+/** Agachamento com ajudante: conta pelo quanto o ombro desce (o quadril está tapado). Em pé = o mais alto dos 4 s em volta, então andar até o
+ *  suporte e a câmera subindo aos poucos não contam. O sinal sai na escala do exercício: 140 e 160 = 50% e 20% da descida típica do aluno. */
+export function sinalAltura(frames) {
+  const y = preenche(frames.map((F) => (F.pega ? F.pega.y : NaN))).map((_, i, x) => med(x.slice(Math.max(0, i - 2), i + 3)))
+  const d = y.map((v, i) => v - percentile(y.filter((_, j) => Math.abs(frames[j].t - frames[i].t) <= 4), 0.15)), D = percentile(d, 0.95)
+  if (!(D > 0)) return
+  frames.forEach((F, i) => { if (F.lm) F.sigF = 140 + (20 * (0.5 - d[i] / D)) / 0.3 })
+}
