@@ -409,7 +409,7 @@ async function openFile(f) {
   v._url = URL.createObjectURL(f)
   v.src = v._url
   v.loop = false
-  S.source = 'file'; S.auto = true; S.abort = false; S.mode = 'scan'; S.alvo = null; S.prevLm = null; perna.zera()
+  S.source = 'file'; S.auto = 'lendo'; S.abort = false; S.mode = 'scan'; S.alvo = null; S.prevLm = null; perna.zera()
   S.revisao = null; S.trecho = null; S.ladoCam = null
   S.sess = null; S.recBlob = null; S.rec = null; S.recNote = 'Vídeo enviado: use "Gerar vídeo anotado" para criar o vídeo com a análise.'
   S.tsBase = S.lastTs + 1000
@@ -862,7 +862,7 @@ function skeleton(ctx, F, bad, k = 1, cores = {}) {
 }
 /** Centro da anilha (ou da mão) com o rastro dos últimos segundos. */
 function peso(ctx, F, k, u, c) {
-  if (!F.peso) return
+  if (!F.peso || S.auto === 'lendo') return // durante a leitura a anilha ainda não foi achada: não marca nada
   const L = (S.source === 'file' ? S.frames ?? [] : S.rastro ?? []).filter((x) => x.peso && x.t <= F.t && x.t > F.t - 2.5)
   ctx.lineCap = 'round'; ctx.lineJoin = 'round'
   for (let i = 1; i < L.length; i++) {

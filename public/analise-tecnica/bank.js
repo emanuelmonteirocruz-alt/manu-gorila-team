@@ -327,7 +327,9 @@ export class Corretor {
       if (v != null) this.ep?.meas.add(e.id)
       if (v != null) { st.win.push({ t, v, p: v || perto }); if (st.win.length > N_JANELA) st.win.shift() } // ponto oculto não entra na janela
       const n = st.win.filter((x) => x.v).length
-      if (!st.on && n >= (this.diag ? M_ERRO + 1 : M_ERRO) && st.win.length >= (this.diag ? N_JANELA : 0)) { // 4 dos últimos 6 quadros com o erro: confirma
+      if (!st.on && n >= (this.diag ? M_ERRO + 1 : M_ERRO) && st.win.length >= (this.diag ? N_JANELA : 0) || (!st.on && fz && v)) { // trecho já medido na tabela: vermelho desde o primeiro quadro
+        if (!st.win.some((x) => x.v)) st.win.push({ t, v: true, p: true })
+        // 4 dos últimos 6 quadros com o erro: confirma
         st.on = true; st.at = t; this.msgHold = { e, ate: t + MSG_S }
         this.log.push({ id: e.id, msg: e.msg, t0: st.win.find((x) => x.v).t, t1: null })
       } else if (st.on && n <= 1 && t - st.at >= MIN_ERRO) {
