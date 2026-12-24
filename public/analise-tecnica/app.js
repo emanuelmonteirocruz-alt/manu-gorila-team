@@ -1,6 +1,7 @@
 import * as E from './engine.js'
 import { Corretor, deFrente, vistaCamera, BANK } from './bank.js'
 import { Perna, COM_BARRA, COM_PESO } from './perna.js'
+import { giroDoTronco, preparaBraco } from './deitado.js'
 import { TRES, anguloCamera, preparaVista, aplicaSaida, ladoVisto, dicas } from './vista.js'
 
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0'
@@ -177,6 +178,7 @@ function detectAt(v, W, H, t) {
   const ts = S.tsBase + t * 1000
   S.lastTs = Math.max(S.lastTs, ts)
   let res = null
+  if (S.inclina) return { t, ...detectInclinado(v, W, H, S.inclina), W, H, cz: cinza(v, W, H) }
   const perto = detectPerto(v, W, H)
   if (perto) return segueBarra({ t, ...perto, W, H }, v)
   try { res = detectRot(v, ts) } catch {}
@@ -191,6 +193,54 @@ function caixaDe(lm, W, H) {
   const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys)
   S.alturaMax = Math.max(S.alturaMax ?? 0, y1 - y0)
   return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, l: Math.max((y1 - y0) * 1.35, (x1 - x0) * 1.35, S.alturaMax * 0.95), T: E.dist({ x: (lm[11].x + lm[12].x) / 2 * W, y: (lm[11].y + lm[12].y) / 2 * H }, { x: (lm[23].x + lm[24].x) / 2 * W, y: (lm[23].y + lm[24].y) / 2 * H }), qx: (lm[23].x + lm[24].x) / 2 * W, qy: (lm[23].y + lm[24].y) / 2 * H }
+}
+let lmkTorto = null // aceita leitura menos certa (rosto e um braço tapados); quem filtra é a conferência do tronco
+/** Lê o recorte girado `g` graus em volta de (cx, cy), lado l, e devolve os pontos no lugar da imagem original. */
+function detectGirado(v, W, H, { cx, cy, l }, g) {
+  const n = 448, th = (g * Math.PI) / 180, co = Math.cos(th), se = Math.sin(th)
+  pertoCv ??= Object.assign(document.createElement('canvas'), { width: n, height: n })
+  const c = pertoCv.getContext('2d')
+  c.setTransform(1, 0, 0, 1, 0, 0); c.fillStyle = '#000'; c.fillRect(0, 0, n, n)
+  c.translate(n / 2, n / 2); c.rotate(th); c.scale(n / l, n / l); c.drawImage(v, -cx, -cy, W, H); c.setTransform(1, 0, 0, 1, 0, 0)
+  let r = null
+  try { r = lmkTorto.detect(pertoCv) } catch {}
+  const L = r?.landmarks?.[0]
+  return L ? L.map((p) => { const x = (p.x - 0.5) * l, y = (p.y - 0.5) * l; return { ...p, x: (cx + x * co + y * se) / W, y: (cy - x * se + y * co) / H } }) : null
+}
+const troncoDe = (lm, W, H) => { const o = { x: (lm[11].x + lm[12].x) / 2 * W, y: (lm[11].y + lm[12].y) / 2 * H }, q = { x: (lm[23].x + lm[24].x) / 2 * W, y: (lm[23].y + lm[24].y) / 2 * H }; return { o, q, T: E.dist(o, q), ang: (Math.atan2(o.x - q.x, q.y - o.y) * 180) / Math.PI, v: Math.min(...[11, 12, 23, 24].map((i) => lm[i].visibility ?? 0)) } }
+/** Supino com halteres: descobre se o corpo aparece inclinado na imagem (câmera torta, do lado dos pés). null = de frente de verdade. */
+async function achaInclinacao(v, W, H, T0, dur, oks) {
+  if (S.ex.id !== 'supinohalter' || S.rot || !lmkImg) return null
+  try { lmkTorto ??= await PoseLandmarker_.createFromOptions(lmkFs, { ...lmkOpt(lmkDel), runningMode: 'IMAGE', numPoses: 1, minPoseDetectionConfidence: 0.1, minPosePresenceConfidence: 0.1 }) } catch { return null }
+  const O = oks.filter((F) => F.lm).map((F) => troncoDe(F.lm, W, H)), m = (a) => E.percentile(a, 0.5)
+  if (!O.length) return null
+  let caixa = { cx: m(O.map((o) => (o.o.x + o.q.x) / 2)), cy: m(O.map((o) => (o.o.y + o.q.y) / 2)), l: 3.4 * m(O.map((o) => o.T)) }
+  caixa.l = Math.max(0.5 * W, Math.min(1.1 * W, caixa.l))
+  let giro = null
+  for (let volta = 0; volta < 2; volta++) {
+    const L = []
+    for (const f of [0.12, 0.25, 0.38, 0.5, 0.62, 0.75]) {
+      await seek(v, T0 + (dur - T0) * f)
+      for (const g of volta ? [giro, giro - 15, giro + 15] : [0, -30, 30, -60, 60]) { const lm = detectGirado(v, W, H, caixa, g); if (lm) L.push(troncoDe(lm, W, H)) }
+    }
+    const g = giroDoTronco(L)
+    if (g == null) return null
+    giro = g
+    const B = L.filter((x) => x.v >= 0.6 && Math.abs(x.ang + g) <= 20)
+    caixa = { cx: m(B.map((x) => x.o.x + 0.15 * (x.q.x - x.o.x))), cy: m(B.map((x) => x.o.y + 0.15 * (x.q.y - x.o.y))), l: Math.max(0.5 * W, Math.min(1.1 * W, 3.4 * m(B.map((x) => x.T)))) }
+  }
+  return Math.abs(giro) >= 25 ? { giro, caixa, o: { x: caixa.cx, y: caixa.cy }, T: caixa.l / 3.4 } : null
+}
+function detectInclinado(v, W, H, I) {
+  for (const g of [I.giro, I.giro + 15, I.giro - 15]) {
+    const lm = detectGirado(v, W, H, I.caixa, g)
+    if (!lm) continue
+    const t = troncoDe(lm, W, H)
+    if (Math.abs(t.ang + I.giro) > 35 || E.dist(t.o, I.o) > 0.8 * I.T) continue // leitura perdida: tenta outro giro
+    I.caixa.cx = 0.95 * I.caixa.cx + 0.05 * (t.o.x + 0.15 * (t.q.x - t.o.x)); I.caixa.cy = 0.95 * I.caixa.cy + 0.05 * (t.o.y + 0.15 * (t.q.y - t.o.y)); I.o = { x: I.caixa.cx, y: I.caixa.cy }
+    return { lm, wl: null }
+  }
+  return { lm: null, wl: null }
 }
 let pertoCv = null
 /** Vídeo enviado (agachamento, terras, stiff, remada): lê só o recorte em volta do aluno, um quadro de cada vez. Com o corpo maior na imagem o modelo não perde
@@ -446,7 +496,7 @@ async function openFile(f) {
   v.src = v._url
   v.loop = false
   S.source = 'file'; S.auto = 'lendo'; S.abort = false; S.mode = 'scan'; S.alvo = null; S.prevLm = null; perna.zera()
-  S.revisao = null; S.trecho = null; S.ladoCam = null; S.caixa = null; S.alturaMax = 0
+  S.revisao = null; S.trecho = null; S.ladoCam = null; S.inclina = null; S.umBraco = null; S.caixa = null; S.alturaMax = 0
   S.sess = null; S.recBlob = null; S.rec = null; S.recNote = 'Vídeo enviado: use "Gerar vídeo anotado" para criar o vídeo com a análise.'
   S.tsBase = S.lastTs + 1000
   $('fTitle').textContent = `${S.ex.name} — analisando o vídeo`
@@ -495,6 +545,17 @@ const mmss = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart
 /** Com o vídeo inteiro lido, acerta o ângulo da câmera e refaz a contagem e a correção para ele (sem rodar o modelo de novo). */
 async function ajustaVista(v, oks, side) {
   const ex = S.ex
+  if (S.inclina) {
+    uploadStage('Seguindo o halter…', 0.97); await idle()
+    const cz = S.frames.map((F) => F.cz ?? null), g0 = cz.find(Boolean)
+    for (const F of S.frames) delete F.cz
+    const b = preparaBraco(S.frames, g0 ? cz.map((q) => q?.g ?? null) : null, g0?.w, g0?.h)
+    if (!b) return
+    S.umBraco = S.ladoCam = b.s
+    S.sess = new E.Session(ex, { heightCm: num('height'), braco: b.s }); S.cor = new Corretor(ex, { braco: b.s })
+    await refazSessao(v, [])
+    return
+  }
   if (!TRES.includes(ex.id)) return
   const lado = ladoVisto(S.frames, side)
   S.ladoCam = lado
@@ -505,10 +566,14 @@ async function ajustaVista(v, oks, side) {
   S.vista = c.vista; S.diag = c.vista === 'diagonal'; S.frente = c.vista === 'frente'
   if (c.vista === 'lado') { S.sess.flush(); if (['terra', 'sumo'].includes(ex.id)) aplicaSaida(S.sess.reps, S.frames, ex.id, lado); return }
   S.sess = new E.Session(ex, { side, heightCm: num('height'), diag: S.diag, frente: S.frente }); S.cor = new Corretor(ex, { diag: S.diag, frente: S.frente })
+  await refazSessao(v, oks)
+  if (S.diag && ['terra', 'sumo'].includes(ex.id)) aplicaSaida(S.sess.reps, S.frames, ex.id, lado)
+}
+/** Conta e corrige de novo com os quadros já preparados, e tira a foto de cada repetição. */
+async function refazSessao(v, oks) {
   for (const F of oks) S.sess.calibrate(F)
   for (const F of S.frames) { S.sess.push(F); S.cor.push(F, S.sess) }
   S.sess.flush()
-  if (S.diag && ['terra', 'sumo'].includes(ex.id)) aplicaSaida(S.sess.reps, S.frames, ex.id, lado)
   // foto de cada repetição no ponto extremo
   for (const r of S.sess.reps) {
     const F = S.frames.reduce((a, b) => (Math.abs(b.t - r.tx) < Math.abs(a.t - r.tx) ? b : a))
@@ -561,6 +626,7 @@ async function analyzeUpload(v) {
   }
   // 2) análise completa
   // câmera fora do perfil: na diagonal só as medidas que valem nesse ângulo; de frente/de costas (ou sem medida que valha) só repetições e tempos
+  S.inclina = await achaInclinacao(v, W, H, T0, dur, oks)
   const tres = TRES.includes(ex.id), cam0 = tres ? anguloCamera(oks) : null
   if (tres) perna.zera(cam0.vista)
   const vista = !tres && pedeLado(ex) ? vistaCamera(oks) : 'lado'
@@ -859,13 +925,14 @@ function skeleton(ctx, F, bad, k = 1, cores = {}) {
   const u = U(F.W, F.H) * k
   const ex = S.ex
   const sd0 = sessSide()
-  const both = S.frente || (!(S.source === 'file' && S.vista && TRES.includes(ex.id)) && (sd0 === 'both' || ex.view === 'frontal') && deFrente(F))
+  const both = S.umBraco != null ? false : S.frente || (!(S.source === 'file' && S.vista && TRES.includes(ex.id)) && (sd0 === 'both' || ex.view === 'frontal') && deFrente(F))
   const sd = S.source === 'file' && S.ladoCam != null ? S.ladoCam : sd0 === 'both' ? ladoEstavel(F) : sd0
   const sides = both ? [0, 1] : [sd]
   const arm = ['elbow', 'wrist'].some((p) => ex.joint.includes(p)) || ex.key.part === 'wrist'
   const P = (part, s) => { const p = F.lm[E.IDX[part][s]]; return p && (p.visibility ?? 0) >= 0.3 ? { x: p.x * F.W * k, y: p.y * F.H * k } : null }
   const segs = [['shoulder', 'hip'], ['hip', 'knee'], ['knee', 'ankle'], ['ankle', 'heel'], ['heel', 'foot'], ['ankle', 'foot'], ['ear', 'shoulder']]
   if (arm) segs.push(['shoulder', 'elbow'], ['elbow', 'wrist'])
+  if (S.umBraco != null) segs.splice(0, segs.length - 2) // só o braço que aparece
   ctx.lineCap = 'round'; ctx.lineJoin = 'round'
   const dots = []
   for (const s of sides) for (const [a, b] of segs) {
@@ -1315,8 +1382,8 @@ async function renderExport(opts) {
   // o vídeo anotado cobre só a execução (sem andar até a barra nem soltar), dentro do corte feito
   const T0 = Math.max(S.trim?.a ?? 0, S.trecho?.a ?? 0), dur = Math.min(S.trim?.b ?? v.duration, S.trecho?.b ?? v.duration)
   const rows = report.reps.map((r) => packRep(r, 0))
-  const fresh = new E.Session(S.ex, { side: S.sideUsed, heightCm: num('height'), diag: S.diag, frente: S.frente })
-  S.cor = S.obliquo ? null : new Corretor(S.ex, { diag: S.diag, frente: S.frente, ignorar: (S.revisao || []).filter((x) => !x.keep) })
+  const fresh = new E.Session(S.ex, { side: S.sideUsed, heightCm: num('height'), diag: S.diag, frente: S.frente, braco: S.umBraco })
+  S.cor = S.obliquo ? null : new Corretor(S.ex, { diag: S.diag, frente: S.frente, braco: S.umBraco, ignorar: (S.revisao || []).filter((x) => !x.keep) })
   if (S.cor) { S.cor.janelas = report.reps.map((r) => [r.t0, r.t1]); S.cor.forcar = trechosDaTabela(report.reps); S.cor.erradas = report.reps.filter((r) => r.lineFails?.length || (S.revisao ?? []).some((l) => l.keep && l.t0 <= r.t1 && l.t1 >= r.t0)).map((r) => [r.t0 - 1.5, r.t1]) }
   for (const F of S.calibFrames || []) fresh.calibrate(F)
   S.abort = false; S.auto = true; S.source = 'file'; S.mode = 'running'; S.flash = null; S.live = null; S.plumbBuf = []; S.sess = fresh; S.showPath = false

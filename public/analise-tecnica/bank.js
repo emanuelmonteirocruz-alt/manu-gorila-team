@@ -54,7 +54,8 @@ export const BANK = {
   supino: { vistaOk: 'lateral', conf: .8, nome: 'Supino', alias: ['supino reto', 'bench press'], equip: 'Barra e banco', cam: 'De lado', erros: [] },
   inclinado: { vistaOk: 'lateral', conf: .8, nome: 'Supino inclinado', alias: ['inclinado', 'supino inclinado'], equip: 'Barra ou halteres e banco', cam: 'De lado', erros: [] },
   supinohalter: { vistaOk: 'frontal', conf: .8, nome: 'Supino com halteres (de frente)', alias: ['supino halteres', 'supino com halter'], equip: 'Halteres e banco', cam: 'De frente',
-    erros: [E_('sym', { usa: 'sym', seg: BRACO, alvo: { p: 'wrist', d: 'cima' }, msg: 'Suba os dois braços igual' })] },
+    erros: [E_('sym', { usa: 'sym', seg: BRACO, alvo: { p: 'wrist', d: 'cima' }, msg: 'Suba os dois braços igual' }),
+      E_('antebraco', { um: true, usa: 'antebraco', seg: [['elbow', 'wrist']], msg: 'Punho em cima do cotovelo' })] },
   desenvolvimento: { nome: 'Desenvolvimento (ombros)', alias: ['desenvolvimento', 'militar', 'shoulder press'], equip: 'Halteres ou barra', cam: 'De lado',
     erros: [E_('arch', { regra: { m: 'troncoTras', op: '>', v: 15 }, seg: TR, alvo: { p: 'shoulder', d: 'frente' }, msg: 'Costelas para baixo, sem arquear' })] },
   pushpress: { nome: 'Push press', alias: ['push press'], equip: 'Barra', cam: 'De lado',
@@ -206,14 +207,15 @@ function razaoOmbro(F) {
 export class Corretor {
   /** ignorar: erros que o treinador descartou na revisão ({id, t0, t1}). diag: vídeo na diagonal (só vale o que é marcado diag). */
   constructor(ex, opts = {}) {
-    const { diag = false, frente = false, ignorar = [] } = Array.isArray(opts) ? { ignorar: opts } : opts
+    const { diag = false, frente = false, braco = null, ignorar = [] } = Array.isArray(opts) ? { ignorar: opts } : opts
     this.ex = ex
     this.ignorar = ignorar
     this.avisoDesde = null
     this.def = BANK[ex.id] ?? { erros: [] }
     this.diag = diag // diagonal: medida menos fiel, então exige mais para acusar
     this.frente = frente // de frente: só os erros desse ângulo
-    this.def = { ...this.def, erros: this.def.erros.filter((e) => (frente ? e.vista === 'frontal' : !e.fr)) }
+    this.braco = braco // um braço só: os erros desse caso, e só eles
+    this.def = { ...this.def, erros: this.def.erros.filter((e) => (braco != null ? e.um : e.um ? false : frente ? e.vista === 'frontal' : !e.fr)) }
     if (diag) this.def = { ...this.def, erros: this.def.erros.filter((e) => e.diag) }
     this.st = {}
     this.log = []
@@ -314,7 +316,7 @@ export class Corretor {
     // vista errada (ex.: supino filmado de frente): em vez de corrigir, pede para filmar de outro jeito
     const rz = F.lm ? razaoOmbro(F) : null
     const vo = this.def.vistaOk
-    const errada = !this.frente && rz != null && ((vo === 'lateral' && rz > 0.8) || (vo === 'frontal' && rz < 0.25))
+    const errada = !this.frente && this.braco == null && rz != null && ((vo === 'lateral' && rz > 0.8) || (vo === 'frontal' && rz < 0.25))
     if (errada) this.avisoDesde ??= t; else this.avisoDesde = null
     const aviso = errada && t - this.avisoDesde >= AVISO_S ? (vo === 'lateral' ? 'Filme de lado' : 'Filme de frente') : null
     for (const e of this.def.erros) {
@@ -347,7 +349,7 @@ export class Corretor {
     const verdes = this.ver?.segs ? this.def.erros.filter((e) => this.ver.segs.includes(e.id)) : []
     const msg = ativos[0] ?? (this.msgHold && t < this.msgHold.ate ? this.msgHold.e : null) // a frase fica lida na tela mesmo que o erro seja rápido
     if (msg && !ativos.includes(msg)) for (const [a, b] of msg.seg) if (cores[`${a}-${b}`] === 0) delete cores[`${a}-${b}`] // frase de erro na tela: a mesma parte não fica verde
-    this.out = { ativos, cores, verdes, msg, ver: msg || aviso ? null : this.ver, exec: !!this.ep, aviso }
+    this.out = { ativos, cores, verdes, msg, ver: msg || aviso ? null : this.ver, exec: !!this.ep || (this.braco != null && !!sess.cur), aviso }
     return this.out
   }
 }

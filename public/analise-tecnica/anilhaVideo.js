@@ -154,8 +154,17 @@ export function achaAnilha(cz, w, h, frames, parte = 'shoulder', cam = null, rep
   const { L, p } = fica, o = centro(cz, w, h, fica.A, fica.r)
   const sem = fica.A.map((c) => ({ j: c.j, x: Math.round(c.x + o.x), y: Math.round(c.y + o.y) })).map((c) => ({ ...c, q: recorte(cz[c.j], w, h, c.x, c.y, L, p) })).filter((c) => c.q).sort((a, b) => a.j - b.j)
   if (sem.length < 3 || fica.A.length < 0.52 * ks.length) return null // anilha de verdade aparece na maior parte do vídeo; parede e móvel que casam por acaso, não
+  const n = cz.length, out = segue(sem, cz, w, h, frames, L, p, T)
+  const xs = preenche(limpa(out.map((o) => o?.x ?? NaN), 0.15 * T, 3)), ys = preenche(limpa(out.map((o) => o?.y ?? NaN), 0.3 * T, 3))
+  // antes da primeira e depois da última vez em que ela foi vista, não marca
+  const i0 = out.findIndex(Boolean), i1 = n - 1 - [...out].reverse().findIndex(Boolean)
+  const m3 = (v, i) => (v[Math.max(0, i - 1)] + v[i] + v[Math.min(n - 1, i + 1)]) / 3
+  return { r: o.r, k: o.k, T, sementes: sem.length, lidos: out.filter(Boolean).length / n, pos: xs.map((_, i) => (i < i0 || i > i1 ? null : { x: m3(xs, i), y: m3(ys, i) })) }
+}
+
+/** Segue a imagem a partir de cada quadro certo (sem: { j, x, y, q }), para frente e para trás; fica a melhor nota. */
+function segue(sem, cz, w, h, frames, L, p, T) {
   const n = cz.length, out = Array(n).fill(null)
-  // segue a imagem da anilha a partir de cada quadro certo, para frente e para trás; fica a melhor nota
   for (const c of sem) for (const dir of [1, -1]) {
     let x = Math.round(c.x), y = Math.round(c.y), q = c.q, ruim = 0
     if (dir > 0) out[c.j] = { x: c.x, y: c.y, v: 2 }
@@ -174,9 +183,51 @@ export function achaAnilha(cz, w, h, frames, parte = 'shoulder', cam = null, rep
       if (!out[j] || b > out[j].v) out[j] = { x, y, v: b }
     }
   }
-  const xs = preenche(limpa(out.map((o) => o?.x ?? NaN), 0.15 * T, 3)), ys = preenche(limpa(out.map((o) => o?.y ?? NaN), 0.3 * T, 3))
-  // antes da primeira e depois da última vez em que ela foi vista, não marca
-  const i0 = out.findIndex(Boolean), i1 = n - 1 - [...out].reverse().findIndex(Boolean)
-  const m3 = (v, i) => (v[Math.max(0, i - 1)] + v[i] + v[Math.min(n - 1, i + 1)]) / 3
-  return { r: o.r, k: o.k, T, sementes: sem.length, lidos: out.filter(Boolean).length / n, pos: xs.map((_, i) => (i < i0 || i > i1 ? null : { x: m3(xs, i), y: m3(ys, i) })) }
+  return out
+}
+/** Segue o que a mão segura (halter) pela imagem. pts: onde o modelo viu a mão em cada quadro (px do cinza, ou null); vários podem estar errados:
+ *  valem os que mostram a mesma imagem entre si. Devolve a posição em cada quadro, ou null se não concordam. */
+export function segueMao(cz, w, h, frames, pts, T) {
+  const L = Math.max(6, Math.round(0.24 * T)), p = L > 9 ? 2 : 1, ks = []
+  const util = pts.map((_, i) => i).filter((i) => pts[i] && cz[i]), N = Math.min(24, util.length)
+  if (N < 6) return null
+  for (let i = 0; i < N; i++) ks.push(util[Math.floor(((i + 0.5) * util.length) / N)])
+  const folga = Math.round(0.14 * T)
+  let fica = null
+  for (const r of ks) {
+    const q0 = recorte(cz[r], w, h, Math.round(pts[r].x), Math.round(pts[r].y), L, p)
+    if (!q0) continue
+    const A = []
+    for (const j of ks) {
+      const X0 = Math.round(pts[j].x), Y0 = Math.round(pts[j].y)
+      let b = 0.5, bx = null, by = 0
+      for (let Y = Y0 - folga; Y <= Y0 + folga; Y += 1) for (let X = X0 - folga; X <= X0 + folga; X += 1) { const z = recorte(cz[j], w, h, X, Y, L, p); if (!z) continue; let u = 0; for (let k = 0; k < z.length; k++) u += z[k] * q0[k]; if (u > b) { b = u; bx = X; by = Y } }
+      if (bx != null) A.push({ j, x: bx, y: by, n: b })
+    }
+    const s = A.reduce((t, a) => t + a.n, 0)
+    if (!fica || s > fica.s) fica = { s, A }
+  }
+  if (!fica || fica.A.length < Math.max(4, 0.35 * ks.length)) return null
+  const sem = fica.A.map((a) => ({ ...a, q: recorte(cz[a.j], w, h, a.x, a.y, L, p) })).filter((a) => a.q).sort((a, b) => a.j - b.j)
+  const o = segue(sem, cz, w, h, frames, L, p, T)
+  const fim = o.map((q) => (q && q.v >= 0.45 ? { x: q.x, y: q.y } : null)), e = ateMao(cz, w, h, fim, T)
+  return fim.map((q) => q && { x: q.x + e.x, y: q.y + e.y })
+}
+/** Quanto falta do ponto seguido até o meio da mão. Com todos os quadros alinhados no ponto, a mediana mostra o braço parado e o fundo borrado:
+ *  sobe pelo antebraço enquanto o tom é o mesmo; onde acaba é o alto da mão. Sem um fim claro, não mexe. */
+function ateMao(cz, w, h, pts, T) {
+  const R = Math.round(0.6 * T), lx = Math.round(0.2 * T), A = pts.map((q, i) => (q ? { i, x: Math.round(q.x), y: Math.round(q.y) } : null)).filter(Boolean)
+  const passo = Math.max(1, Math.floor(A.length / 60)), B = A.filter((_, k) => k % passo === 0)
+  const tom = (x, y) => { const v = []; for (const a of B) { const X = a.x + x, Y = a.y + y; if (X >= 0 && Y >= 0 && X < w && Y < h) v.push(cz[a.i][Y * w + X]) } return v.length < B.length / 2 ? null : v.sort((p, q) => p - q)[v.length >> 1] }
+  const meio = []
+  for (let y = 0; y <= Math.round(0.08 * T); y++) for (let x = -2; x <= 2; x++) { const t = tom(x, y); if (t != null) meio.push(t) }
+  if (!meio.length) return { x: 0, y: 0 }
+  const pele = meio.sort((p, q) => p - q)[meio.length >> 1]
+  let cx = 0, topo = 0, fora = 0, xs = []
+  for (let y = 0; y >= -R; y--) {
+    let s = 0, n = 0
+    for (let x = Math.round(cx) - lx; x <= Math.round(cx) + lx; x++) { const t = tom(x, y); if (t != null && Math.abs(t - pele) < 38) { s += x; n++ } }
+    if (n >= 0.08 * T) { topo = y; fora = 0; cx = 0.7 * cx + (0.3 * s) / n; xs.push(cx) } else if (++fora > 0.07 * T) return -topo < 0.5 * T ? { x: xs.at(-1) ?? 0, y: Math.min(0, topo + 0.09 * T) } : { x: 0, y: 0 }
+  }
+  return { x: 0, y: 0 }
 }

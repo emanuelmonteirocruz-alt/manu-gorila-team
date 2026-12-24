@@ -813,6 +813,18 @@ for (const e of EXERCISES) e.group = GROUP[e.id] ?? 'Outros'
  * Os limites vêm de literatura quando existe e, senão, de convenção de treino (dito em `lineNote`); ficam largos de propósito.
  */
 /** Medidas que só valem com a câmera de frente (largura entre joelhos, base, barra, simetria): de lado ficam "não medido". */
+/** Um braço só (supino com halteres torto): descida, antebraço e subida, medidos no braço que aparece. */
+const umBraco = (id, label, w, crit, cue, fix, ev, live) => Object.assign(chk(id, label, w, crit, cue, fix, ev, live), { soBraco: true, braco: true })
+const ANTE = 20
+EXERCISES.find((e) => e.id === 'supinohalter').checks.push(
+  umBraco('descida1', 'Descida do cotovelo', 25, 'cotovelo passa da linha do ombro', 'Desce até o peito', 'Descer até o cotovelo passar da linha do ombro',
+    (r) => { const v = measure(r.samples, (F) => F.braco?.desce, (x) => percentile(x, 0.9)); return v == null ? null : R(v, v >= 0.05, v >= 0.05 ? 'passou do ombro' : 'parou antes do ombro') }),
+  umBraco('antebraco', 'Punho em cima do cotovelo', 20, `antebraço ≤ ${ANTE}° da vertical embaixo`, 'Punho em cima do cotovelo', 'Embaixo, deixar o antebraço em pé: punho na linha do cotovelo',
+    (r) => { const b = r.samples.filter((x) => x.F.braco?.u < 0.35), v = b.length >= 3 ? Math.abs(MEDIAN(b.map((x) => x.F.braco.ante))) : null; return v == null ? null : { ...R(v, Math.round(v) <= ANTE, deg(v)), win: [b[0].t, Math.max(b[b.length - 1].t, b[0].t + 0.7)] } },
+    (F) => { const b = F.braco; if (!b || b.u >= 0.35) return null; const v = Math.abs(b.ante); return v <= ANTE ? { ok: true, quase: v > 0.75 * ANTE } : { ok: false, bones: [['elbow', 'wrist']], msg: 'Punho fora da linha do cotovelo' } }),
+  umBraco('subida1', 'Subida completa', 15, '≥ 80% da melhor subida da série', 'Sobe até o fim', 'Subir todas as repetições até a mesma altura',
+    (r) => { const v = measure(r.end.concat(r.samples.slice(-4)), (F) => F.braco?.u, MAX); return v == null ? null : R(v, v >= 0.8, pct(Math.min(1, v))) }))
+EXERCISES.find((e) => e.id === 'supinohalter').checks.find((c) => c.id === 'ecc').braco = true
 const FRONTAL_ONLY = { sumo: ['knees', 'stance', 'level', 'shift', 'sym'] }
 for (const ex of EXERCISES) {
   for (const k of ex.checks) {
@@ -830,7 +842,7 @@ const LINE = {
   sumo: ['knees', 'lockout', 'stance', 'kneeflex', 'level', 'hipfirst', 'hipline', 'heel'],
   stiff: ['hinge', 'kneefix', 'close', 'lockout', 'arch', 'level', 'centro'],
   supino: ['depth', 'lockout'],
-  supinohalter: ['depth', 'lockout'],
+  supinohalter: ['depth', 'lockout', 'descida1', 'antebraco', 'subida1'],
   elevacao: ['height', 'cap', 'sway'],
   remada: ['depth', 'hinge', 'sway', 'level'],
   terra: ['together', 'lockout', 'knees', 'level', 'centro'],
@@ -910,11 +922,12 @@ export function framingOk(F, ex, side) {
 
 // ───────────────────────── sessão ao vivo
 export class Session {
-  constructor(ex, { side = 0, heightCm = null, diag = false, frente = false } = {}) {
+  constructor(ex, { side = 0, heightCm = null, diag = false, frente = false, braco = null } = {}) {
     this.ex = ex
+    this.braco = braco // supino com halteres torto: só o braço que aparece (0 ou 1)
     this.frente = frente // câmera de frente: só as checagens marcadas com frente
     this.diag = diag // câmera na diagonal: só as checagens marcadas com diag
-    this.side = ex.view === 'frontal' ? 'both' : side
+    this.side = braco ?? (ex.view === 'frontal' ? 'both' : side)
     this.heightCm = heightCm > 0 ? heightCm : null
     this.state = 'wait'
     this.ema = null
@@ -1177,7 +1190,7 @@ export class Session {
     const c = this.ctx()
     r.checks = ex.checks.map((k) => {
       let res = null
-      const off = this.frente ? !k.frente : k.soFrente || (this.diag && !k.diag)
+      const off = this.braco != null ? !k.braco : k.soBraco ? true : this.frente ? !k.frente : k.soFrente || (this.diag && !k.diag)
       if (!off) try { res = k.eval(r, c) } catch { res = null }
       return { id: k.id, label: k.label, cue: k.cue, weight: k.weight, crit: k.crit, pat: !!k.pat, frontalOnly: !!k.frontalOnly, diagOff: off, measured: !!res, ...(res ?? { v: null, ok: null, txt: 'não medido' }) }
     })
