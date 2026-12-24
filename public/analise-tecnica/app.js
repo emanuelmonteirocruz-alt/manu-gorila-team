@@ -117,7 +117,7 @@ function camHelp(e) {
 }
 
 async function startCamera() {
-  stopStream(); S.alvo = null; S.revisao = null; S.trecho = null
+  stopStream(); S.alvo = null; S.revisao = null; S.trecho = null; S.prevLm = null; S.rot = 0; S.rotTried = 0
   const v = $('vid')
   const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: S.facing }, width: { ideal: 1280 }, height: { ideal: 720 } } })
   S.stream = stream
@@ -156,8 +156,59 @@ function detectAt(v, W, H, t) {
   const ts = S.tsBase + t * 1000
   S.lastTs = Math.max(S.lastTs, ts)
   let res = null
-  try { res = lmk.detectForVideo(v, ts) } catch {}
+  try { res = detectRot(v, ts) } catch {}
   return { t, ...escolhePessoa(res, W, H), W, H }
+}
+// ───────────────────────── pessoa deitada (supino): gira a imagem para o modelo ver o corpo em pé
+// O modelo de pose foi treinado com gente em pé: deitado de lado na tela ele troca braços e perde articulações.
+let rotCv = null
+function rotSource(v, rot) {
+  const W = v.videoWidth, H = v.videoHeight
+  rotCv ??= document.createElement('canvas')
+  if (rotCv.width !== H || rotCv.height !== W) { rotCv.width = H; rotCv.height = W }
+  const c = rotCv.getContext('2d')
+  c.setTransform(1, 0, 0, 1, 0, 0)
+  if (rot === 90) { c.translate(H, 0); c.rotate(Math.PI / 2) } else { c.translate(0, W); c.rotate(-Math.PI / 2) }
+  c.drawImage(v, 0, 0, W, H)
+  return rotCv
+}
+/** Desfaz a rotação: pontos de volta para o quadro original (2D e 3D). */
+function unrotate(res, rot) {
+  if (!res || !rot) return res
+  const m2 = rot === 90 ? (p) => ({ ...p, x: p.y, y: 1 - p.x }) : (p) => ({ ...p, x: 1 - p.y, y: p.x })
+  const m3 = rot === 90 ? (p) => ({ ...p, x: p.y, y: -p.x }) : (p) => ({ ...p, x: -p.y, y: p.x })
+  return { landmarks: (res.landmarks ?? []).map((L) => L.map(m2)), worldLandmarks: (res.worldLandmarks ?? []).map((L) => L.map(m3)) }
+}
+function detectRot(v, ts) {
+  if (!S.rot) return lmk.detectForVideo(v, ts)
+  return unrotate(lmk.detectForVideo(rotSource(v, S.rot), ts), S.rot)
+}
+let lmkImg = null
+/** Testa o quadro em pé, girado 90° e 270° (modo imagem, sem mexer no rastreamento) e fica com o giro que enxerga melhor o corpo. */
+async function escolheGiro(frames) {
+  try {
+    lmkImg ??= await PoseLandmarker_.createFromOptions(lmkFs, { ...lmkOpt(lmkDel), runningMode: 'IMAGE', numPoses: 1 })
+  } catch { return 0 }
+  // direção do tronco (quadril → ombro) em cada giro; de pé = aponta para cima. Tronco deitado na tela → gira até ficar de pé.
+  const KEY = [11, 12, 13, 14, 15, 16, 23, 24, 25, 26]
+  const acc = { 0: { x: 0, y: 0, vis: 0, n: 0 }, 90: { x: 0, y: 0, vis: 0, n: 0 }, 270: { x: 0, y: 0, vis: 0, n: 0 } }
+  for (const src of frames) {
+    for (const rot of [0, 90, 270]) {
+      let r = null
+      try { r = lmkImg.detect(rot ? rotSource(src, rot) : src) } catch {}
+      const L = r?.landmarks?.[0]
+      if (!L) continue
+      const a = acc[rot]
+      a.x += (L[11].x + L[12].x - L[23].x - L[24].x) / 2; a.y += (L[11].y + L[12].y - L[23].y - L[24].y) / 2
+      a.vis += KEY.reduce((t, k) => t + (L[k]?.visibility ?? 0), 0) / KEY.length; a.n++
+    }
+  }
+  if (!acc[0].n && !acc[90].n && !acc[270].n) return null // ninguém no quadro: não decide
+  const up = (rot) => { const a = acc[rot]; return a.n ? -a.y / (Math.hypot(a.x, a.y) || 1) : -2 } // 1 = tronco de pé
+  // em pé (ou quase) no quadro original: não gira
+  if (acc[0].n && up(0) > 0.55) return 0
+  const best = [90, 270].reduce((a, b) => (up(b) > up(a) || (up(b) === up(a) && acc[b].vis > acc[a].vis) ? b : a))
+  return up(best) > 0.55 && up(best) > up(0) + 0.3 ? best : 0
 }
 /** Até 3 pessoas por quadro: segue sempre o aluno (a mais perto da última posição dele; no começo, a maior e mais central).
  *  Quem passa atrás não rouba o esqueleto. */
@@ -183,7 +234,27 @@ function escolhePessoa(res, W, H) {
     S.alvoMiss = 0
   } else pick = info.reduce((a, b) => (b.size - Math.abs(b.cx - W / 2) * 0.5 > a.size - Math.abs(a.cx - W / 2) * 0.5 ? b : a))
   S.alvo = S.alvo ? { cx: 0.7 * S.alvo.cx + 0.3 * pick.cx, cy: 0.7 * S.alvo.cy + 0.3 * pick.cy, size: 0.9 * S.alvo.size + 0.1 * pick.size } : { cx: pick.cx, cy: pick.cy, size: pick.size }
-  return { lm: L[pick.i], wl: WL[pick.i] ?? null }
+  return mesmoLado(L[pick.i], WL[pick.i] ?? null, W, H)
+}
+// pares esquerda/direita do modelo (33 pontos)
+const PARES = [[1, 4], [2, 5], [3, 6], [7, 8], [9, 10], [11, 12], [13, 14], [15, 16], [17, 18], [19, 20], [21, 22], [23, 24], [25, 26], [27, 28], [29, 30], [31, 32]]
+/** De perfil o modelo às vezes troca o braço de perto pelo de longe (e a perna) de um quadro para o outro:
+ *  mantém cada membro onde ele estava no quadro anterior, trocando esquerda e direita quando isso encaixa muito melhor. */
+function mesmoLado(lm, wl, W, H) {
+  const prev = S.prevLm
+  if (lm && prev) {
+    const d = (a, b) => (a && b ? Math.hypot((a.x - b.x) * W, (a.y - b.y) * H) : 0)
+    let same = 0, swap = 0
+    for (const [i, j] of [[13, 14], [15, 16], [25, 26], [27, 28]]) { same += d(lm[i], prev[i]) + d(lm[j], prev[j]); swap += d(lm[i], prev[j]) + d(lm[j], prev[i]) }
+    const sw = d(lm[11], lm[12]) + d(lm[23], lm[24]) || 1
+    if (swap < 0.5 * same && same - swap > 0.3 * sw) {
+      const sl = lm.slice(), sw3 = wl ? wl.slice() : null
+      for (const [i, j] of PARES) { sl[i] = lm[j]; sl[j] = lm[i]; if (sw3) { sw3[i] = wl[j]; sw3[j] = wl[i] } }
+      lm = sl; wl = sw3
+    }
+  }
+  if (lm) S.prevLm = lm
+  return { lm, wl }
 }
 
 const bench = { ms: 0, n: 0, tried: false, gpuAvg: 0 }
@@ -317,7 +388,7 @@ async function openFile(f) {
   v._url = URL.createObjectURL(f)
   v.src = v._url
   v.loop = false
-  S.source = 'file'; S.auto = true; S.abort = false; S.mode = 'scan'; S.alvo = null
+  S.source = 'file'; S.auto = true; S.abort = false; S.mode = 'scan'; S.alvo = null; S.prevLm = null
   S.revisao = null; S.trecho = null
   S.sess = null; S.recBlob = null; S.rec = null; S.recNote = 'Vídeo enviado: use "Gerar vídeo anotado" para criar o vídeo com a análise.'
   S.tsBase = S.lastTs + 1000
@@ -369,6 +440,18 @@ async function analyzeUpload(v) {
   const ex = S.ex, W = v.videoWidth, H = v.videoHeight, T0 = S.trim?.a ?? 0, dur = S.trim?.b ?? v.duration
   const cv = $('cv'), ctx = cv.getContext('2d')
   cv.width = W; cv.height = H
+  // 0) pessoa deitada na tela (supino de lado): escolhe o giro que o modelo enxerga melhor
+  S.rot = 0
+  {
+    const probe = []
+    for (const f of [0.15, 0.35, 0.55]) {
+      await seek(v, T0 + (Math.min(dur, T0 + 20) - T0) * f)
+      const c = document.createElement('canvas'); c.width = W; c.height = H; c.getContext('2d').drawImage(v, 0, 0, W, H)
+      probe.push(c)
+    }
+    const fake = (c) => Object.assign(c, { videoWidth: W, videoHeight: H })
+    S.rot = (await escolheGiro(probe.map(fake))) ?? 0
+  }
   // 1) procura o corpo inteiro nos primeiros 20 s (passo de 0,1 s: o rastreador perde a pessoa em saltos maiores): define o lado e calibra
   const scanEnd = Math.min(dur, T0 + 20)
   const sc = [0, 0], oks = [], miss = {}
@@ -501,11 +584,17 @@ function loop() {
   cv.onclick = () => { S.expanded = !S.expanded }
   ctx.drawImage(v, 0, 0, W, H)
   if (!lmk) { hudText(ctx, W, H, 'Carregando o modelo de pose…'); return }
+  if (S.mode === 'framing' && S.source !== 'file' && v.videoWidth && performance.now() - (S.rotTried || 0) > 2000) {
+    // câmera ao vivo: testa uma vez se a pessoa está deitada na tela (supino de lado) e gira a imagem para o modelo
+    S.rotTried = performance.now() // repete a cada 2 s enquanto enquadra (a pessoa pode deitar depois)
+    const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(v, 0, 0)
+    escolheGiro([Object.assign(c, { videoWidth: c.width, videoHeight: c.height })]).then((r) => { if (r != null && r !== S.rot) { S.rot = r; S.prevLm = null; S.alvo = null } })
+  }
   let ts = performance.now()
   if (ts <= S.lastTs) ts = S.lastTs + 1
   S.lastTs = ts
   let res
-  try { res = lmk.detectForVideo(v, ts) } catch { return }
+  try { res = detectRot(v, ts) } catch { return }
   const t = S.source === 'file' ? v.currentTime : ts / 1000
   const F = { t, ...escolhePessoa(res, W, H), W, H }
 
@@ -1245,7 +1334,7 @@ function renderReport(cmpDays = null) {
   <div class="actions"><button id="exGen" class="primary">Gerar vídeo anotado</button><button id="rImg">Imagem do relatório</button></div>` : ''}
   ${S.recBlob && reps.length ? `<h2>Vídeo da série</h2>${reviewHtml(sum.repRows, !sum.baked)}<div class="actions"><button id="rvSh" class="primary">Compartilhar vídeo</button><button id="rvDl">Baixar vídeo</button><button id="rImg">Imagem do relatório</button></div>${S.vidSaved ? '<p class="note">Vídeo salvo neste aparelho: fica no histórico em "Rever vídeo".</p>' : '<p class="note">Não foi possível guardar o vídeo no aparelho (sem espaço ou armazenamento bloqueado): baixe agora.</p>'}` : ''}
   ${sum.diag ? `<div class="warn" style="margin-bottom:12px"><b>Vídeo na diagonal.</b>O app mede o que vale nesse ângulo (${esc(ex.checks.filter((k) => k.diag).map((k) => k.label.toLowerCase()).join(', '))} e os tempos). Ângulos e distâncias de perfil ficam de fora: para medir tudo, grave ${esc(ex.tip.angle.toLowerCase())}.</div>` : ''}
-  ${!reps.length ? '<div class="warn"><b>Nenhuma repetição completa contada.</b>Confira o enquadramento (corpo inteiro, ângulo indicado) e se o movimento passou dos limiares do exercício.</div>' : ''}
+  ${!reps.length ? `<div class="warn"><b>Nenhuma repetição completa contada.</b>Confira o enquadramento (corpo inteiro, ângulo indicado) e se o movimento passou dos limiares do exercício.${S.source === 'camera' && S.recBlob ? '<div class="actions" style="margin-top:10px"><button id="rawDl">Baixar a gravação</button></div>' : ''}</div>` : ''}
   <div class="kpis">
     <div><span>Repetições</span><b>${sum.reps}</b></div>
     ${sum.line?.length ? `<div><span>Movimento no padrão do exercício</span><b>${sum.reps - (sum.lineRepsOut?.length || 0)} de ${sum.reps}</b></div>` : ''}
@@ -1339,6 +1428,8 @@ function renderReport(cmpDays = null) {
   if ($('pgGen')) $('pgGen').onclick = () => paginaAluno()
   if ($('exGen')) $('exGen').onclick = () => renderExport({ path: false, target: false })
   if ($('rImg')) $('rImg').onclick = () => showReportImage()
+  // sem repetição contada a gravação não vai para o histórico: dá para baixar e analisar depois em "Enviar vídeo"
+  if ($('rawDl')) $('rawDl').onclick = () => download(S.recBlob, `gravacao-${S.ex.id}.${(S.recBlob.type || '').includes('mp4') ? 'mp4' : 'webm'}`)
   $('rNew').onclick = () => { renderHistory(); show('setup') }
   if ($('cmp30')) $('cmp30').onclick = () => renderReport(30)
   if ($('cmpLast')) $('cmpLast').onclick = () => renderReport(null)
@@ -1363,7 +1454,7 @@ function renderObliquo(sum, sess, ex, reps) {
   $('report').innerHTML = `
   <h1>${esc(ex.name)}</h1><p class="note">${headline}</p>
   <div class="warn" style="margin-bottom:12px"><b>Vídeo ${sum.vista === 'diagonal' ? 'na diagonal' : 'de frente ou de costas'}: só repetições e tempos.</b>Nesse ângulo os ângulos do corpo saem distorcidos, então o app não corrige a técnica deste exercício. Para corrigir a técnica, grave assim: ${esc(ex.tip.angle)}, a ${esc(ex.tip.dist)}.</div>
-  ${!reps.length ? '<div class="warn"><b>Nenhuma repetição completa contada.</b>Confira o enquadramento (corpo inteiro) e o ângulo indicado.</div>' : ''}
+  ${!reps.length ? `<div class="warn"><b>Nenhuma repetição completa contada.</b>Confira o enquadramento (corpo inteiro) e o ângulo indicado.${S.source === 'camera' && S.recBlob ? '<div class="actions" style="margin-top:10px"><button id="rawDl">Baixar a gravação</button></div>' : ''}</div>` : ''}
   <div class="kpis">
     <div><span>Repetições</span><b>${sum.reps}</b></div>
     <div><span>Descida média</span><b>${n1(reps.length ? E.MEAN(reps.map(desc)) : null)} s</b></div>
@@ -1375,6 +1466,7 @@ function renderObliquo(sum, sess, ex, reps) {
   <p class="note">${S.saved ? 'Análise salva neste aparelho (fica fora das comparações de técnica).' : ''}</p>
   <div class="actions"><button id="rNew" class="primary">Nova série</button></div>`
   $('rNew').onclick = () => { renderHistory(); show('setup') }
+  if ($('rawDl')) $('rawDl').onclick = () => download(S.recBlob, `gravacao-${S.ex.id}.${(S.recBlob.type || '').includes('mp4') ? 'mp4' : 'webm'}`)
 }
 
 // ───────────────────────── imagem do relatório (para o aluno, sem PDF)
