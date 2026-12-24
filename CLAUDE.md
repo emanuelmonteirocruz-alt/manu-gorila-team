@@ -56,7 +56,7 @@ O usuário escreve em português: responda em português, de forma curta.
 - Mesma ficha por várias semanas = análise mais concreta: comparar treino a treino da mesma letra/ficha, exercício por exercício.
 
 ## Análise de técnica (`public/analise-tecnica/`)
-- **Versão de referência: tag `analise-melhor-2026-12-24`** (decisão do Emanuel: a melhor até hoje). Referências novas (Instagram, outros apps) só **acrescentam**: não trocar nem afrouxar o que já funciona. Antes de subir qualquer mudança, comparar com essa tag nos mesmos vídeos; se piorar, não sobe.
+- **Versão de referência: branch `analise-melhor-versao` (commit e588b6e, não alterar)** (decisão do Emanuel: a melhor até hoje). Referências novas (Instagram, outros apps) só **acrescentam**: não trocar nem afrouxar o que já funciona. Antes de subir qualquer mudança, comparar com essa versão nos mesmos vídeos; se piorar, não sobe.
 - Não mostrar "não deu para ver"/"não medido". Dicas para o treinador ficam só no relatório, nunca no vídeo do aluno. Nada de linha na lombar.
 - Cores: verde certo, amarelo perto do limite, vermelho erro, branco sem medida no momento. Repetição reprovada nunca termina em verde nem em "Certo".
 - Peso: ponto azul no **centro da anilha** com rastro (`anilhaVideo.js`: vídeo inteiro; vale a anilha que sobe e desce com o aluno). A mão só vale quando não há anilha no vídeo.
