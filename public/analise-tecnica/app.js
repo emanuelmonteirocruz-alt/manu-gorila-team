@@ -462,7 +462,7 @@ async function ajustaVista(v, oks, side) {
   if (!TRES.includes(ex.id)) return
   const lado = S.sess.side === 'both' ? (S.sess.ladoDes ?? side) : side
   const c = preparaVista(S.frames, ex.id, lado)
-  S.vista = c.vista; S.diag = c.vista === 'diagonal'; S.frente = c.vista === 'frente' && ex.id !== 'sumo'
+  S.vista = c.vista; S.diag = c.vista === 'diagonal'; S.frente = c.vista === 'frente'
   if (c.vista === 'lado') return
   S.sess = new E.Session(ex, { side, heightCm: num('height'), diag: S.diag, frente: S.frente }); S.cor = new Corretor(ex, { diag: S.diag, frente: S.frente })
   for (const F of oks) S.sess.calibrate(F)

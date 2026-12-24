@@ -66,7 +66,7 @@ export function barraDiagonal(frames, fx, s) {
 }
 
 /** De frente: conta pela altura (ombro, quadril ou mão), porque os ângulos do corpo apontam para a câmera. */
-export function preparaFrente(frames, id, r) {
+export function preparaFrente(frames, id, r, soConta = false) {
   const alt = (F) => { const h = F.lm && mid(F, 'hip', 'both'), a = F.lm && mid(F, 'ankle', 'both'); return h && a ? a.y - h.y : NaN }
   const top = percentile(frames.map(alt), 0.95), em = frames.filter((F) => alt(F) >= 0.93 * top && torsoPx(F, 'both'))
   const eT = percentile(em.map((F) => torsoPx(F, 'both')), 0.9), ere = em.filter((F) => torsoPx(F, 'both') >= 0.85 * eT)
@@ -83,11 +83,12 @@ export function preparaFrente(frames, id, r) {
   }
   for (const F of frames) {
     delete F.barra
-    F.zero = zero; F.sigF = null
+    if (!soConta) F.zero = zero
+    F.sigF = null
     if (!F.lm) continue
     let v = NaN
     if (id === 'agachamento') { F.coxa = coxa; const k = y(F, 'knee') - y(F, 'hip'); v = 180 - (Math.acos(Math.max(-1, Math.min(1, k / coxa))) * 180) / Math.PI } else if (id === 'remada') v = 75 + (105 * (y(F, 'wrist') - y(F, 'shoulder'))) / braco
-    else v = 180 - (1 - (chao - y(F, 'shoulder')) / alto) * 225
+    else v = 180 - (1 - (chao - y(F, 'shoulder')) / alto) * (id === 'sumo' ? 180 : 225)
     F.sigF = Number.isFinite(v) ? v : null
   }
 }
@@ -99,7 +100,8 @@ export function preparaVista(frames, id, s) {
   if (c.vista === 'diagonal') {
     for (const F of frames) F.fx = c.fx
     if (['terra', 'stiff'].includes(id)) barraDiagonal(frames, c.fx, s); else for (const F of frames) delete F.barra
-  } else if (c.vista === 'frente' && id !== 'sumo') preparaFrente(frames, id, c.r)
+    if (id === 'sumo') preparaFrente(frames, id, c.r, true) // joelho aberto na diagonal engana o ângulo: conta pela altura do ombro
+  } else if (c.vista === 'frente') preparaFrente(frames, id, c.r)
   return c
 }
 
