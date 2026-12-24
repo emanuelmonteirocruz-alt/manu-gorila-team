@@ -122,7 +122,8 @@ function quadrilInfo(F, sess) {
   if (!agora) return null
   const m = (sess.subida ??= {})
   // fundo = quadril mais baixo; recomeça quando o quadril volta a descer (próxima repetição)
-  if (!m.b || h.y >= m.b.h.y - 0.03 * m.b.tr || h.y - m.topo > 0.12 * m.b.tr) { m.b = { h, o, tr: agora }; m.topo = h.y }
+  // (a referência só desce até o fundo real: se acompanhasse cada quadro que sobe menos de 3%, a subida lenta nunca seria vista)
+  if (!m.b || h.y >= m.b.h.y || h.y - m.topo > 0.12 * m.b.tr) { m.b = { h, o, tr: agora }; m.topo = h.y }
   else m.topo = Math.min(m.topo, h.y)
   const hr = (m.b.h.y - h.y) / m.b.tr, sr = (m.b.o.y - o.y) / m.b.tr
   return hr > 0.08 ? { ex: hr - sr, tr: m.b.tr } : { ex: 0, tr: m.b.tr }
