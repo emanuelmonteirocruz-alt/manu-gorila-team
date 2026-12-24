@@ -398,7 +398,7 @@ export const EXERCISES = [
            return v == null ? null : R(v, Math.round(v) <= 6, deg(v)) },
         (F) => { const v = trunkLean(F, 'both', false); return v == null ? null : v <= 6 ? { ok: true } : { ok: false, bones: [['shoulder', 'hip']], msg: `Tronco pendendo ${deg(v)}` } }),
       chk('level', 'Barra nivelada', 15, 'desnível ≤ 10% do tronco', 'Barra reta', 'Puxar com os dois braços igual, barra nivelada',
-        (r, c) => { const v = measure(r.samples, (F) => { const a = pt(F, 'wrist', 0), b = pt(F, 'wrist', 1); return a && b ? Math.abs(a.y - b.y) : null }, (x) => percentile(x, 0.9)); return v == null || !c.torso ? null : R(v / c.torso, v / c.torso <= 0.1, pct(v / c.torso)) }),
+        (r, c) => { const v = measure(r.samples, (F) => { const a = pt(F, 'wrist', 0), b = pt(F, 'wrist', 1); return a && b ? Math.abs(a.y - b.y) : null }, (x) => percentile(x, 0.9)); const T = r.samples[0]?.F.zero?.tronco ?? c.torso; return v == null || !T ? null : R(v / T, v / T <= 0.1, pct(v / T)) }),
       chk('hipfirst', 'Quadril sobe junto com o ombro', 25, 'quadril não adianta mais de 30% sobre o ombro', 'Quadril e ombro sobem juntos', 'Subir com quadril e ombro juntos: se o quadril sobe antes e o tronco fica baixo, a subida vira um stiff. Empurrar o chão com os pés',
         (r) => {
           const L = riseLead(r.con)
