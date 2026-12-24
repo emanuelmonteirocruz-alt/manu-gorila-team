@@ -34,11 +34,13 @@ export default defineConfig(({ mode }) => {
         },
         // 2 MB padrão é pouco para o bundle com jsPDF + Supabase
         workbox: {
-          globPatterns: ['**/*.{js,css,html,svg,png,webp}'], maximumFileSizeToCacheInBytes: 4 * 1024 * 1024, navigateFallback: '/index.html', navigateFallbackDenylist: [/^\/api\//, /^\/analise-tecnica\//],
+          globPatterns: ['**/*.{js,css,html,svg,png,webp}'], globIgnores: ['**/node_modules/**/*', 'sw.js', 'workbox-*.js', 'analise-tecnica/**'], maximumFileSizeToCacheInBytes: 4 * 1024 * 1024, navigateFallback: '/index.html', navigateFallbackDenylist: [/^\/api\//, /^\/analise-tecnica\//],
           // fonte guardada no aparelho: abre rápido mesmo sem internet
           runtimeCaching: [
             { urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i, handler: 'StaleWhileRevalidate', options: { cacheName: 'google-fonts-css' } },
             { urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i, handler: 'CacheFirst', options: { cacheName: 'google-fonts', expiration: { maxEntries: 20, maxAgeSeconds: 60 * 60 * 24 * 365 }, cacheableResponse: { statuses: [0, 200] } } },
+            // páginas da análise de técnica: sempre a versão mais nova; a guardada só serve sem internet
+            { urlPattern: /\/analise-tecnica(\/.*)?$/, handler: 'NetworkFirst', options: { cacheName: 'analise-tecnica', networkTimeoutSeconds: 8, cacheableResponse: { statuses: [200] } } },
             // análise de técnica: motor, WASM e modelo de pose (~20 MB) ficam no aparelho depois da 1ª abertura (versões fixas na URL)
             { urlPattern: /^https:\/\/cdn\.jsdelivr\.net\/npm\/@mediapipe\/tasks-vision@.*/i, handler: 'CacheFirst', options: { cacheName: 'mediapipe-motor', expiration: { maxEntries: 12 }, cacheableResponse: { statuses: [0, 200] } } },
             { urlPattern: /^https:\/\/storage\.googleapis\.com\/mediapipe-models\/.*/i, handler: 'CacheFirst', options: { cacheName: 'mediapipe-modelo', expiration: { maxEntries: 3 }, cacheableResponse: { statuses: [0, 200] } } },

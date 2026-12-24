@@ -55,3 +55,11 @@ O usuário escreve em português: responda em português, de forma curta.
 - Cada vez menos alunos semanais. Ao comparar, primeiro ver se a ficha mudou: quais exercícios coincidem entre os treinos (mesma chave) e quais evoluíram; os que entraram ou saíram ficam fora da comparação de carga (`compareSameFicha` em `src/prime/primeImport.ts`).
 - Mesma ficha por várias semanas = análise mais concreta: comparar treino a treino da mesma letra/ficha, exercício por exercício.
 
+## Análise de técnica (`public/analise-tecnica/`)
+- **Versão de referência: tag `analise-melhor-2026-12-24`** (decisão do Emanuel: a melhor até hoje). Referências novas (Instagram, outros apps) só **acrescentam**: não trocar nem afrouxar o que já funciona. Antes de subir qualquer mudança, comparar com essa tag nos mesmos vídeos; se piorar, não sobe.
+- Não mostrar "não deu para ver"/"não medido". Dicas para o treinador ficam só no relatório, nunca no vídeo do aluno. Nada de linha na lombar.
+- Cores: verde certo, amarelo perto do limite, vermelho erro, branco sem medida no momento. Repetição reprovada nunca termina em verde nem em "Certo".
+- Peso: ponto azul no **centro da anilha** com rastro (`anilhaVideo.js`: vídeo inteiro; vale a anilha que sobe e desce com o aluno). A mão só vale quando não há anilha no vídeo.
+- Terra e sumô: "quadril antes do peito" = tronco deitando mais de 6° na saída do chão (`saidaDoChao` em `vista.js`). Quadril no topo: 165° terra, 160° stiff.
+- Leitura no recorte em volta do aluno (`detectPerto` em `app.js`). Limpezas contam **segundos**, não quadros (celular rápido lê 30/s, lento 10/s): testar nas duas velocidades.
+- Supino novo está só na branch `previa-supino`, aguardando decisão.
