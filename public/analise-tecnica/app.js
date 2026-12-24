@@ -519,6 +519,7 @@ async function analyzeUpload(v) {
     })
     if (S.abort) return
     S.auto = false
+    S.sess.flush() // fecha a última repetição antes de montar a revisão
     guardarRevisao()
     await finish()
     return
@@ -536,6 +537,7 @@ async function analyzeUpload(v) {
   }
   if (S.abort) return
   S.auto = false
+  S.sess.flush() // fecha a última repetição antes de montar a revisão
   guardarRevisao()
   await finish()
 }
@@ -1481,10 +1483,12 @@ function linhas(ctx, txt, w) {
   return out
 }
 /** Erro principal da série: checagem da linha do exercício que mais falhou (empate: maior peso). */
+/** Erro que o treinador descartou por inteiro na revisão (todas as ocorrências desmarcadas). */
+const MESMO_ERRO = { together: ['hipfirst'], hipfirst: ['together'] } // o mesmo erro tem id diferente na tabela e na correção ao vivo
+function descartado(id) { const ids = [id, ...(MESMO_ERRO[id] ?? [])], l = (S.revisao ?? []).filter((x) => ids.includes(x.id)); return l.length > 0 && l.every((x) => !x.keep) }
 function erroPrincipal(reps, ex, sum) {
   const fora = (k) => (sum.lateral && k.frontalOnly) || (sum.diag && !k.diag)
   // o que o treinador descartou na revisão não entra
-  const descartado = (id) => { const l = (S.revisao ?? []).filter((x) => x.id === id); return l.length > 0 && l.every((x) => !x.keep) }
   let best = null
   for (const k of ex.checks) {
     if (!k.pat || fora(k) || descartado(k.id)) continue
@@ -1587,8 +1591,8 @@ async function renderReportImage() {
       box(bx, y + rowH / 2 - bh - 3, Math.max(bh, (bw * Math.max(0, k.hr)) / top), bh, bh / 2, IMG.red)
       box(bx, y + rowH / 2 + 3, Math.max(bh, (bw * Math.max(0, k.sr)) / top), bh, bh / 2, IMG.teal)
     } else {
-      const ok = !k || !k.measured || k.ok
-      txt(ok ? '✓ certo' : `✗ ${k.label.toLowerCase()}`, bx, y + rowH / 2 + 6, '700 22px system-ui,sans-serif', ok ? IMG.teal : IMG.red)
+      if (!k || !k.measured) txt('não medido', bx, y + rowH / 2 + 6, '600 22px system-ui,sans-serif', IMG.mute) // sem medição, sem "certo"
+      else { const ok = k.ok || descartado(k.id); txt(ok ? '✓ certo' : `✗ ${k.label.toLowerCase()}`, bx, y + rowH / 2 + 6, '700 22px system-ui,sans-serif', ok ? IMG.teal : IMG.red) }
     }
     y += rowH
   }
@@ -1643,7 +1647,8 @@ async function paginaAluno() {
   const ids = [...new Set(reps.flatMap((r) => r.checks.filter((c) => c.measured && !c.diagOff && c.ok != null).map((c) => c.id)))]
   const rows = ids.map((id) => {
     const cs = reps.map((r) => r.checks.find((c) => c.id === id)), c0 = cs.find((c) => c?.measured)
-    const st = cs.map((c) => (!c || !c.measured || c.ok == null ? null : !!c.ok))
+    const desc = descartado(id) // descartado na revisão: não conta como erro
+    const st = cs.map((c) => (!c || !c.measured || c.ok == null ? null : desc ? true : !!c.ok))
     const msg = bank.find((e) => e.id === id)?.msg ?? c0.cue ?? c0.label
     return { id, label: c0.label, st, falhas: st.filter((x) => x === false).length, w: c0.weight ?? 1, msg }
   })
