@@ -321,7 +321,7 @@ export class Corretor {
       const st = (this.st[e.id] ??= { on: false, win: [], at: 0 })
       const fz = this.forcar?.[e.id]
       let v = fz ? fz.some(([a, b]) => t >= a && t <= b + 0.4) : F.lm && !aviso && (this.ep || sess.cur) && this.dentro(t) ? this.viol(e, F, sess) : null
-      const semVerde = this.erradas?.some(([a, b]) => t >= a && t <= b)
+      const semVerde = this.erradas?.some(([a, b]) => t >= a && t <= b + 0.6)
       const perto = !fz && v === false && this.perto
       if (v && this.ignorar.some((x) => x.id === e.id && t >= x.t0 - 0.3 && t <= (x.t1 ?? x.t0 + 1) + 0.3)) v = false
       if (v != null) this.ep?.meas.add(e.id)
