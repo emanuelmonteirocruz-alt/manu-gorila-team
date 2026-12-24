@@ -177,8 +177,43 @@ function detectAt(v, W, H, t) {
   const ts = S.tsBase + t * 1000
   S.lastTs = Math.max(S.lastTs, ts)
   let res = null
+  const perto = detectPerto(v, W, H)
+  if (perto) return segueBarra({ t, ...perto, W, H }, v)
   try { res = detectRot(v, ts) } catch {}
-  return segueBarra({ t, ...escolhePessoa(res, W, H), W, H }, v)
+  const P = escolhePessoa(res, W, H)
+  if (P.lm) S.caixa = caixaDe(P.lm, W, H)
+  return segueBarra({ t, ...P, W, H }, v)
+}
+/** Quadrado em volta do aluno, com folga para o movimento até o próximo quadro. */
+function caixaDe(lm, W, H) {
+  const v = lm.filter((p) => (p.visibility ?? 0) >= 0.4), xs = v.map((p) => p.x * W), ys = v.map((p) => p.y * H)
+  if (v.length < 8) return S.caixa ?? null
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys)
+  S.alturaMax = Math.max(S.alturaMax ?? 0, y1 - y0)
+  return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, l: Math.max((y1 - y0) * 1.35, (x1 - x0) * 1.35, S.alturaMax * 0.95), T: E.dist({ x: (lm[11].x + lm[12].x) / 2 * W, y: (lm[11].y + lm[12].y) / 2 * H }, { x: (lm[23].x + lm[24].x) / 2 * W, y: (lm[23].y + lm[24].y) / 2 * H }), qx: (lm[23].x + lm[24].x) / 2 * W, qy: (lm[23].y + lm[24].y) / 2 * H }
+}
+let pertoCv = null
+/** Vídeo enviado (agachamento, terras, stiff, remada): lê só o recorte em volta do aluno, um quadro de cada vez. Com o corpo maior na imagem o modelo não perde
+ *  ombro e quadril na saída do chão. Sem aluno no recorte (ou outra pessoa), volta a procurar no quadro inteiro. */
+function detectPerto(v, W, H) {
+  const C = S.caixa
+  if (S.source !== 'file' || S.rot || !C || !lmkImg || !TRES.includes(S.ex.id)) return null
+  const l = Math.min(C.l, Math.max(W, H)), x = Math.max(-l * 0.1, Math.min(W - l * 0.9, C.cx - l / 2)), y = Math.max(-l * 0.1, Math.min(H - l * 0.9, C.cy - l / 2)), n = 448
+  pertoCv ??= Object.assign(document.createElement('canvas'), { width: n, height: n })
+  const c = pertoCv.getContext('2d')
+  c.fillStyle = '#000'; c.fillRect(0, 0, n, n)
+  // só a parte dentro do quadro (fora dele fica preto)
+  const a = Math.max(0, x), b = Math.max(0, y), e = Math.min(W, x + l), f = Math.min(H, y + l), k = n / l
+  c.drawImage(v, a, b, e - a, f - b, (a - x) * k, (b - y) * k, (e - a) * k, (f - b) * k)
+  let r = null
+  try { r = lmkImg.detect(pertoCv) } catch { return null }
+  const L = r?.landmarks?.[0]
+  if (!L) { S.caixa = null; return null }
+  const lm = L.map((p) => ({ ...p, x: (x + p.x * l) / W, y: (y + p.y * l) / H }))
+  const N = caixaDe(lm, W, H)
+  if (!N || Math.hypot(N.qx - C.qx, N.qy - C.qy) > 0.9 * Math.max(C.T, N.T)) { S.caixa = null; return null }
+  S.caixa = N; S.alvo = { cx: N.cx, cy: N.cy, size: N.l }
+  return mesmoLado(lm, r.worldLandmarks?.[0] ?? null, W, H)
 }
 // ───────────────────────── pessoa deitada (supino): gira a imagem para o modelo ver o corpo em pé
 // O modelo de pose foi treinado com gente em pé: deitado de lado na tela ele troca braços e perde articulações.
@@ -278,6 +313,7 @@ function mesmoLado(lm, wl, W, H) {
   return { lm, wl }
 }
 
+async function refazImg() { if (!lmkImg) return; try { const n = await PoseLandmarker_.createFromOptions(lmkFs, { ...lmkOpt(lmkDel), runningMode: 'IMAGE', numPoses: 1 }); lmkImg.close?.(); lmkImg = n } catch {} }
 const bench = { ms: 0, n: 0, tried: false, gpuAvg: 0 }
 /** Mede o tempo por quadro; se o GPU estiver lento (comum em aparelhos sem GPU útil), testa o CPU e fica com o mais rápido. Mesmo modelo, mesma qualidade. */
 async function tuneDelegate() {
@@ -286,13 +322,13 @@ async function tuneDelegate() {
   if (bench.after) {
     bench.after = false
     if (lmkDel === 'CPU' && avg >= bench.gpuAvg) {
-      try { const back = await PoseLandmarker_.createFromOptions(lmkFs, lmkOpt('GPU')); lmk.close?.(); lmk = back; lmkDel = 'GPU'; return true } catch { return false }
+      try { const back = await PoseLandmarker_.createFromOptions(lmkFs, lmkOpt('GPU')); lmk.close?.(); lmk = back; lmkDel = 'GPU'; await refazImg(); return true } catch { return false }
     }
     return false
   }
   if (lmkDel === 'GPU' && avg > 110 && PoseLandmarker_) {
     bench.tried = true; bench.gpuAvg = avg
-    try { const next = await PoseLandmarker_.createFromOptions(lmkFs, lmkOpt('CPU')); lmk.close?.(); lmk = next; lmkDel = 'CPU'; bench.ms = 0; bench.n = 0; bench.after = true; return true } catch { return false }
+    try { const next = await PoseLandmarker_.createFromOptions(lmkFs, lmkOpt('CPU')); lmk.close?.(); lmk = next; lmkDel = 'CPU'; await refazImg(); bench.ms = 0; bench.n = 0; bench.after = true; return true } catch { return false }
   }
   bench.tried = true
   return false
@@ -410,7 +446,7 @@ async function openFile(f) {
   v.src = v._url
   v.loop = false
   S.source = 'file'; S.auto = 'lendo'; S.abort = false; S.mode = 'scan'; S.alvo = null; S.prevLm = null; perna.zera()
-  S.revisao = null; S.trecho = null; S.ladoCam = null
+  S.revisao = null; S.trecho = null; S.ladoCam = null; S.caixa = null; S.alturaMax = 0
   S.sess = null; S.recBlob = null; S.rec = null; S.recNote = 'Vídeo enviado: use "Gerar vídeo anotado" para criar o vídeo com a análise.'
   S.tsBase = S.lastTs + 1000
   $('fTitle').textContent = `${S.ex.name} — analisando o vídeo`
@@ -871,7 +907,8 @@ function peso(ctx, F, k, u, c) {
     ctx.beginPath(); ctx.moveTo(L[i - 1].peso.x * k, L[i - 1].peso.y * k); ctx.lineTo(L[i].peso.x * k, L[i].peso.y * k); ctx.stroke()
   }
   ctx.globalAlpha = 1
-  const x = F.peso.x * k, y = F.peso.y * k
+  const x = F.peso.x * k, y = F.peso.y * k, z = L[L.length - 1]
+  if (z && F.t - z.t <= 0.6) { ctx.strokeStyle = AZUL; ctx.lineWidth = 4 * u; ctx.beginPath(); ctx.moveTo(z.peso.x * k, z.peso.y * k); ctx.lineTo(x, y); ctx.stroke() }
   ctx.strokeStyle = '#fff'; ctx.lineWidth = 3 * u; ctx.fillStyle = c ? COR[c] : AZUL
   ctx.beginPath(); ctx.arc(x, y, 9 * u, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
 }
@@ -943,14 +980,15 @@ function plumbOffset(F, sd, px, mpp) {
   return kp ? { kp, cm: (kp.x - px) * facingOf(F, s) * mpp * 100 } : null
 }
 
-function draw(ctx, F) {
+/** F: quadro lido (correção); G: o mesmo aluno no instante mostrado (entre dois quadros lidos). */
+function draw(ctx, F, G = F) {
   const { W, H } = F
   const u = U(W, H)
   const sess = S.sess
   const est = sess && S.cor ? S.cor.push(F, sess) : { ativos: [] }
   const seg = (l) => new Set(l.flatMap((e) => e.seg.map(([a, b]) => `${a}-${b}`)))
   if (S.source !== 'file' && F.peso) { (S.rastro ??= []).push(F); if (S.rastro.length > 90) S.rastro.shift() }
-  if (F.lm) skeleton(ctx, F, seg(est.ativos), 1, est.cores)
+  if (G.lm) skeleton(ctx, G, seg(est.ativos), 1, est.cores)
   if (!sess || S.mode === 'framing') return
   // topo: só exercício e fase
   const nome = S.ex.name.toUpperCase(), fase = est.exec ? 'Executando' : 'Preparando'
@@ -1262,6 +1300,12 @@ async function finish() {
   show('report')
 }
 
+/** Posição do aluno e da anilha no instante t, entre dois quadros lidos: o desenho não fica parado quando o celular pula quadros. */
+function entre(a, b, t) {
+  if (!b?.lm || !a.lm || b.t - a.t > 0.8 || t <= a.t) return a
+  const k = Math.min(1, (t - a.t) / (b.t - a.t)), m = (p, q) => p + (q - p) * k, pt = (p, q) => (p && q ? { ...p, x: m(p.x, q.x), y: m(p.y, q.y) } : p)
+  return { ...a, t, lm: a.lm.map((p, i) => ({ ...pt(p, b.lm[i]) })), peso: pt(a.peso, b.peso), barra: a.barra && b.barra ? { ...pt(a.barra, b.barra), frente: m(a.barra.frente, b.barra.frente) } : a.barra }
+}
 /** Gera o vídeo anotado do vídeo enviado (reproduz em tempo normal sobre o canvas e grava), com guias opcionais fixas no vídeo. */
 async function renderExport(opts) {
   keepAwake(true)
@@ -1295,7 +1339,7 @@ async function renderExport(opts) {
         const t = v.currentTime
         while (fi < frames.length && frames[fi].t <= t) { lastF = frames[fi++]; if (fresh.push(lastF).includes('rep')) onRep() }
         ctx.drawImage(v, 0, 0, W, H)
-        if (lastF) draw(ctx, lastF)
+        if (lastF) draw(ctx, lastF, entre(lastF, frames[fi], t))
         if (performance.now() - (S.lpT || 0) > 250) { S.lpT = performance.now(); updatePanel(lastF) }
         uploadStage(`Gerando vídeo… ${Math.round(((t - T0) / Math.max(dur - T0, 0.1)) * 100)}%`, (t - T0) / Math.max(dur - T0, 0.1))
         requestAnimationFrame(tick)

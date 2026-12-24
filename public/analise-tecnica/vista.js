@@ -134,6 +134,8 @@ export function firmaQuadril(frames, s) {
   return { T, C, dir, n }
 }
 
+/** Quadros que cabem em s segundos para cada lado: o celular rápido lê 30 por segundo e o lento 10, e a limpeza tem que ser a mesma. */
+const janela = (frames, s) => { const d = med(frames.slice(1).map((F, i) => F.t - frames[i].t)); return Math.max(3, Math.round(s / Math.max(0.02, d || 0.1))) }
 const med3 = (v) => v.map((_, i) => med(v.slice(Math.max(0, i - 1), i + 2)))
 /** Limite do tronco deitando na saída do chão, em graus a mais que na posição de saída do próprio aluno. */
 export const DEITA = 6
@@ -145,7 +147,7 @@ export function saidaDoChao(frames, s) {
   if (bons.length < 15) return []
   const g = (i, e) => frames.map((F) => (F.lm ? F.lm[i + s][e] * (e === 'x' ? F.W * (F.fx ?? 1) : F.H) : NaN)), ox0 = g(11, 'x'), oy0 = g(11, 'y'), qx0 = g(23, 'x'), qy0 = g(23, 'y')
   const T = percentile(ox0.map((x, i) => Math.hypot(x - qx0[i], oy0[i] - qy0[i])), 0.6)
-  const cl = (v) => med3(preenche(limpa(v, 0.12 * T, 3))), ox = cl(ox0), oy = cl(oy0), qx = cl(qx0), qy = cl(qy0)
+  const jk = janela(frames, 0.27), cl = (v) => med3(preenche(limpa(v, 0.12 * T, jk))), ox = cl(ox0), oy = cl(oy0), qx = cl(qx0), qy = cl(qy0)
   const by = frames.some((F) => F.peso) ? med3(preenche(frames.map((F) => F.peso?.y ?? NaN))) : cl(g(15, 'y'))
   const chao = percentile(by, 0.92), curso = chao - percentile(by, 0.05), n = frames.length
   if (!(curso > 0.5 * T)) return []
@@ -183,7 +185,7 @@ export function aplicaSaida(reps, frames, id, s) {
 export function marcaPeso(frames, A, w, h, id, s) {
   const mao = (e) => { const D = e === 'x' ? 'W' : 'H'; return frames.map((F) => { if (!F.lm) return NaN; const v = id === 'agachamento' ? [11] : [17, 19]; return Math.min(...v.map((i) => F.lm[i + s].visibility ?? 0)) >= 0.5 ? (v.reduce((t, i) => t + F.lm[i + s][e], 0) / v.length) * F[D] : NaN }) }
   const T = percentile(frames.map((F) => (F.lm ? torsoPx(F, 'both') ?? NaN : NaN)), 0.8), mx0 = mao('x'), my0 = mao('y')
-  const lx = limpa(mx0, 0.3 * T), ly = limpa(my0, 0.4 * T), ok = lx.filter((v, i) => Number.isFinite(v) && Number.isFinite(ly[i])).length
+  const jk = janela(frames, 0.36), lx = limpa(mx0, 0.3 * T, jk), ly = limpa(my0, 0.4 * T, jk), ok = lx.filter((v, i) => Number.isFinite(v) && Number.isFinite(ly[i])).length
   const mx = med3(preenche(lx)), my = med3(preenche(ly)), temMao = ok >= 0.3 * frames.length
   frames.forEach((F, i) => {
     delete F.peso
@@ -201,11 +203,11 @@ export function semSaltos(frames, s) {
   for (let i = 0; i < n; i++) {
     if (!falta[i]) continue
     let j = i; while (j < n && falta[j]) j++
-    if (i > 0 && j < n && j - i <= 6) for (let k = i; k < j; k++) frames[k].lm = frames[i - 1].lm.map((p) => ({ ...p }))
+    if (i > 0 && j < n && frames[j].t - frames[i - 1].t <= 0.7) for (let k = i; k < j; k++) frames[k].lm = frames[i - 1].lm.map((p) => ({ ...p }))
     i = j
   }
   for (const b of [7, 11, 13, 15, 23, 25, 27, 29, 31]) for (const [e, D] of [['x', 'W'], ['y', 'H']]) {
-    const v = frames.map((F, i) => (F.lm && !falta[i] ? F.lm[b + s][e] * F[D] : NaN)), c = preenche(limpa(v, 0.2 * T, 4))
+    const v = frames.map((F, i) => (F.lm && !falta[i] ? F.lm[b + s][e] * F[D] : NaN)), c = preenche(limpa(v, 0.2 * T, janela(frames, 0.36)))
     frames.forEach((F, i) => { if (F.lm && Math.abs(v[i] - c[i]) !== 0) { if (e === 'x') F.lm = F.lm.slice(); F.lm[b + s] = { ...F.lm[b + s], [e]: c[i] / F[D] } } })
   }
 }
@@ -213,5 +215,8 @@ export function semSaltos(frames, s) {
 /** Perna e tronco da câmera (0 esquerdo, 1 direito): o lado que o modelo viu melhor no vídeo inteiro. */
 export function ladoVisto(frames, padrao = 0) {
   const v = [0, 1].map((s) => frames.reduce((t, F) => t + (F.lm ? [11, 13, 15, 23, 25, 27].reduce((a, i) => a + (F.lm[i + s].visibility ?? 0), 0) : 0), 0))
-  return Math.abs(v[0] - v[1]) < 0.02 * (v[0] + v[1]) ? padrao : v[1] > v[0] ? 1 : 0
+  if (Math.abs(v[0] - v[1]) >= 0.02 * (v[0] + v[1])) return v[1] > v[0] ? 1 : 0
+  // os dois lados à vista (diagonal): vale o que está mais perto da câmera
+  const z = [0, 1].map((s) => med(frames.filter((F) => F.lm).map((F) => (F.lm[11 + s].z ?? 0) + (F.lm[23 + s].z ?? 0))))
+  return Math.abs(z[0] - z[1]) > 0.02 ? (z[0] < z[1] ? 0 : 1) : padrao
 }
