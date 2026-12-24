@@ -1,8 +1,10 @@
 import * as E from './engine.js'
 import { Corretor, deFrente, vistaCamera, BANK } from './bank.js'
+import { Firmeza } from './filtro.js'
 
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0'
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task'
+const MODEL_PRECISO = MODEL.replaceAll('pose_landmarker_full', 'pose_landmarker_heavy') // mais preciso e mais lento: só vídeo enviado de supino
 const HKEY = 'manuLiveHistory.v1'
 const BR = '#0f6e7a', OK = '#34c759', BAD = '#ff1f1f', YEL = '#ffd60a', TEAL = '#4fd1c5', AMBER = '#ffb340'
 
@@ -17,13 +19,13 @@ const pedeLado = (ex) => ex.view === 'lateral' && !/frente|costas/i.test(BANK[ex
 
 // ───────────────────────── modelo
 let PoseLandmarker_ = null
-let lmk = null, lmkP = null, lmkDel = 'GPU', lmkFs = null, lmkOpt = null
+let lmk = null, lmkP = null, lmkDel = 'GPU', lmkFs = null, lmkOpt = null, modelo = MODEL
 function loadModel() {
   lmkP ??= (async () => {
     const { FilesetResolver, PoseLandmarker } = await import(`${MP}/vision_bundle.mjs`)
     const fs = await FilesetResolver.forVisionTasks(`${MP}/wasm`)
     lmkFs = fs
-    const opt = lmkOpt = (delegate) => ({ baseOptions: { modelAssetPath: MODEL, delegate }, runningMode: 'VIDEO', numPoses: 3, minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.5 })
+    const opt = lmkOpt = (delegate, path = modelo) => ({ baseOptions: { modelAssetPath: path, delegate }, runningMode: 'VIDEO', numPoses: 3, minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.5 })
     if (location.search.includes('cpu')) { lmk = await PoseLandmarker.createFromOptions(fs, opt('CPU')); lmkDel = 'CPU' }
     else try { lmk = await PoseLandmarker.createFromOptions(fs, opt('GPU')); lmkDel = 'GPU' } catch { lmk = await PoseLandmarker.createFromOptions(fs, opt('CPU')); lmkDel = 'CPU' }
     PoseLandmarker_ = PoseLandmarker
@@ -36,6 +38,27 @@ function loadModel() {
     throw e
   })
   return lmkP
+}
+
+/** Troca o modelo de pose; se não der (sem rede, aparelho sem memória, demora), segue com o que já está carregado. */
+async function trocaModelo(path) {
+  if (modelo === path || !PoseLandmarker_) return modelo === path
+  const novo = PoseLandmarker_.createFromOptions(lmkFs, lmkOpt(lmkDel, path))
+  try {
+    const m = await Promise.race([novo, new Promise((_, rej) => setTimeout(() => rej(new Error('demorou')), 60000))])
+    lmk.close?.(); lmk = m; modelo = path
+    Object.assign(bench, { ms: 0, n: 0, tried: false, after: false, gpuAvg: 0 })
+    return true
+  } catch { novo.then((m) => m.close?.()).catch(() => {}); return false }
+}
+const ehSupino = () => S.ex?.id === 'supino'
+const firmeza = new Firmeza()
+/** Supino: pontos firmes (barra, anilha e pescoço confundem o modelo). Outros exercícios: como vieram. */
+function firma(P, t, W, H) {
+  if (!ehSupino()) return P
+  const r = firmeza.push(P.lm, P.wl, t, W, H)
+  if (r.lm) S.prevLm = r.lm
+  return r
 }
 
 // ───────────────────────── vídeos salvos no aparelho (IndexedDB; o histórico fica no localStorage)
@@ -117,7 +140,7 @@ function camHelp(e) {
 }
 
 async function startCamera() {
-  stopStream(); S.alvo = null; S.revisao = null; S.trecho = null; S.prevLm = null; S.rot = 0; S.rotTried = 0
+  stopStream(); S.alvo = null; S.revisao = null; S.trecho = null; S.prevLm = null; S.rot = 0; S.rotTried = 0; firmeza.zera()
   const v = $('vid')
   const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: S.facing }, width: { ideal: 1280 }, height: { ideal: 720 } } })
   S.stream = stream
@@ -134,6 +157,7 @@ async function openCamera() {
   try {
     await startCamera()
   } catch (e) { return camHelp(e) }
+  if (modelo !== MODEL) trocaModelo(MODEL) // ao vivo: sempre o modelo rápido
   S.source = 'camera'
   S.auto = false
   keepAwake(true)
@@ -157,7 +181,7 @@ function detectAt(v, W, H, t) {
   S.lastTs = Math.max(S.lastTs, ts)
   let res = null
   try { res = detectRot(v, ts) } catch {}
-  return { t, ...escolhePessoa(res, W, H), W, H }
+  return { t, ...firma(escolhePessoa(res, W, H), t, W, H), W, H }
 }
 // ───────────────────────── pessoa deitada (supino): gira a imagem para o modelo ver o corpo em pé
 // O modelo de pose foi treinado com gente em pé: deitado de lado na tela ele troca braços e perde articulações.
@@ -187,7 +211,7 @@ let lmkImg = null
 /** Testa o quadro em pé, girado 90° e 270° (modo imagem, sem mexer no rastreamento) e fica com o giro que enxerga melhor o corpo. */
 async function escolheGiro(frames) {
   try {
-    lmkImg ??= await PoseLandmarker_.createFromOptions(lmkFs, { ...lmkOpt(lmkDel), runningMode: 'IMAGE', numPoses: 1 })
+    lmkImg ??= await PoseLandmarker_.createFromOptions(lmkFs, { ...lmkOpt(lmkDel, MODEL), runningMode: 'IMAGE', numPoses: 1 })
   } catch { return 0 }
   // direção do tronco (quadril → ombro) em cada giro; de pé = aponta para cima. Tronco deitado na tela → gira até ficar de pé.
   const KEY = [11, 12, 13, 14, 15, 16, 23, 24, 25, 26]
@@ -388,7 +412,7 @@ async function openFile(f) {
   v._url = URL.createObjectURL(f)
   v.src = v._url
   v.loop = false
-  S.source = 'file'; S.auto = true; S.abort = false; S.mode = 'scan'; S.alvo = null; S.prevLm = null
+  S.source = 'file'; S.auto = true; S.abort = false; S.mode = 'scan'; S.alvo = null; S.prevLm = null; firmeza.zera()
   S.revisao = null; S.trecho = null
   S.sess = null; S.recBlob = null; S.rec = null; S.recNote = 'Vídeo enviado: use "Gerar vídeo anotado" para criar o vídeo com a análise.'
   S.tsBase = S.lastTs + 1000
@@ -409,6 +433,9 @@ async function openFile(f) {
     if (!(await askTrim(v))) { back(); return }
     uploadStage('Carregando o modelo de pose…', 0)
     await loadModel()
+    if (ehSupino()) uploadStage('Carregando o modelo mais preciso (na primeira vez demora mais)…', 0)
+    await trocaModelo(ehSupino() ? MODEL_PRECISO : MODEL)
+    if (S.abort) return
     await analyzeUpload(v)
   } catch (e) {
     if (S.abort) return
@@ -454,12 +481,13 @@ async function analyzeUpload(v) {
   }
   // 1) procura o corpo inteiro nos primeiros 20 s (passo de 0,1 s: o rastreador perde a pessoa em saltos maiores): define o lado e calibra
   const scanEnd = Math.min(dur, T0 + 20)
-  const sc = [0, 0], oks = [], miss = {}
+  const sc = [0, 0], oks = [], miss = {}, tempos = []
   let side = 0
   for (let t = T0, i = 0; t <= scanEnd && oks.length < 12; t += 0.1, i++) {
     if (S.abort) return
     await seek(v, Math.min(t, dur))
-    const F = detectAt(v, W, H, v.currentTime)
+    const tD = performance.now(), F = detectAt(v, W, H, v.currentTime)
+    tempos.push(performance.now() - tD)
     ctx.drawImage(v, 0, 0, W, H)
     if (F.lm) {
       const s = E.sideScore(F, ex.required); sc[0] += s[0]; sc[1] += s[1]
@@ -475,6 +503,8 @@ async function analyzeUpload(v) {
     const worst = Object.entries(miss).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([p]) => (p === 'pessoa' ? 'nenhuma pessoa detectada' : partName(p))).join(', ')
     throw new Error(`Não achei o corpo inteiro nos primeiros 20 s (${worst || 'sem detalhes'}). Grave de novo seguindo a dica: ${ex.tip.angle}, a ${ex.tip.dist}, ${ex.tip.height}.`)
   }
+  // modelo mais preciso lento demais neste aparelho: menos quadros por segundo pioram a contagem; volta para o normal
+  if (modelo === MODEL_PRECISO && [...tempos].sort((a, b) => a - b)[Math.floor(tempos.length / 2)] > 200) await trocaModelo(MODEL)
   // 2) análise completa
   // câmera fora do perfil: na diagonal só as medidas que valem nesse ângulo; de frente/de costas (ou sem medida que valha) só repetições e tempos
   const vista = pedeLado(ex) ? vistaCamera(oks) : 'lado'
@@ -590,7 +620,7 @@ function loop() {
     // câmera ao vivo: testa uma vez se a pessoa está deitada na tela (supino de lado) e gira a imagem para o modelo
     S.rotTried = performance.now() // repete a cada 2 s enquanto enquadra (a pessoa pode deitar depois)
     const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(v, 0, 0)
-    escolheGiro([Object.assign(c, { videoWidth: c.width, videoHeight: c.height })]).then((r) => { if (r != null && r !== S.rot) { S.rot = r; S.prevLm = null; S.alvo = null } })
+    escolheGiro([Object.assign(c, { videoWidth: c.width, videoHeight: c.height })]).then((r) => { if (r != null && r !== S.rot) { S.rot = r; S.prevLm = null; S.alvo = null; firmeza.zera() } })
   }
   let ts = performance.now()
   if (ts <= S.lastTs) ts = S.lastTs + 1
@@ -598,7 +628,7 @@ function loop() {
   let res
   try { res = detectRot(v, ts) } catch { return }
   const t = S.source === 'file' ? v.currentTime : ts / 1000
-  const F = { t, ...escolhePessoa(res, W, H), W, H }
+  const F = { t, ...firma(escolhePessoa(res, W, H), t, W, H), W, H }
 
   if (S.mode === 'framing') framing(F, ts / 1000)
   else if (S.mode === 'countdown') {
@@ -768,14 +798,15 @@ function ladoEstavel(F) {
 function skeleton(ctx, F, bad, k = 1, good = new Set()) {
   if (!F.lm) return
   const u = U(F.W, F.H) * k
-  const ex = S.ex
+  const ex = S.ex, supino = ex.id === 'supino'
   const sd0 = sessSide()
   const both = (sd0 === 'both' || ex.view === 'frontal') && deFrente(F)
   const sd = sd0 === 'both' ? ladoEstavel(F) : sd0
   const sides = both ? [0, 1] : [sd]
   const arm = ['elbow', 'wrist'].some((p) => ex.joint.includes(p)) || ex.key.part === 'wrist'
-  const P = (part, s) => { const p = F.lm[E.IDX[part][s]]; return p && (p.visibility ?? 0) >= 0.3 ? { x: p.x * F.W * k, y: p.y * F.H * k } : null }
-  const segs = [['shoulder', 'hip'], ['hip', 'knee'], ['knee', 'ankle'], ['ankle', 'heel'], ['heel', 'foot'], ['ankle', 'foot'], ['ear', 'shoulder']]
+  const P = (part, s) => { const p = F.lm[E.IDX[part][s]]; return p && (p.visibility ?? 0) >= (supino ? 0.4 : 0.3) ? { x: p.x * F.W * k, y: p.y * F.H * k } : null }
+  // supino: só tronco e braço (cabeça e pernas ficam tapadas ou não entram na análise)
+  const segs = supino ? [['shoulder', 'hip']] : [['shoulder', 'hip'], ['hip', 'knee'], ['knee', 'ankle'], ['ankle', 'heel'], ['heel', 'foot'], ['ankle', 'foot'], ['ear', 'shoulder']]
   if (arm) segs.push(['shoulder', 'elbow'], ['elbow', 'wrist'])
   ctx.lineCap = 'round'; ctx.lineJoin = 'round'
   const dots = []
