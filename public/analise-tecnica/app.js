@@ -117,7 +117,7 @@ function camHelp(e) {
 }
 
 async function startCamera() {
-  stopStream(); S.alvo = null; S.prevLm = null; S.rot = 0; S.rotTried = 0
+  stopStream(); S.alvo = null; S.revisao = null; S.trecho = null; S.prevLm = null; S.rot = 0; S.rotTried = 0
   const v = $('vid')
   const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: S.facing }, width: { ideal: 1280 }, height: { ideal: 720 } } })
   S.stream = stream
@@ -284,6 +284,73 @@ function uploadStage(msg, pct) {
   $('pbar').firstElementChild.style.width = `${Math.round((pct ?? 0) * 100)}%`
 }
 
+/** Imagem para o aluno: um quadro por erro mantido na revisão (segmento vermelho + frase), sem números. */
+async function imagemAluno(sum) {
+  const v = $('vid'), W = v.videoWidth, H = v.videoHeight
+  if (!W || !S.frames?.length) return toast('Vídeo não disponível. Analise o vídeo de novo.')
+  const def = BANK[S.ex.id]?.erros ?? []
+  // um erro por tipo (o primeiro mantido), no máximo 3
+  const vistos = new Set(), itens = []
+  for (const l of S.revisao.filter((x) => x.keep)) { if (!vistos.has(l.id) && itens.length < 3) { vistos.add(l.id); itens.push(l) } }
+  if (!itens.length) return toast('Nenhum erro mantido na revisão.')
+  toast('Gerando a imagem…')
+  const shots = []
+  for (const l of itens) {
+    const e = def.find((x) => x.id === l.id); if (!e) continue
+    const alvoT = (l.t0 + (l.t1 ?? l.t0 + 1)) / 2
+    const F = S.frames.filter((f) => f.lm).sort((p, q) => Math.abs(p.t - alvoT) - Math.abs(q.t - alvoT))[0]
+    if (!F) continue
+    await seek(v, F.t)
+    const c = document.createElement('canvas'); c.width = W; c.height = H
+    const g = c.getContext('2d'); g.drawImage(v, 0, 0, W, H)
+    skeleton(g, F, new Set(e.seg.map(([p, q]) => `${p}-${q}`)))
+    shots.push({ c, msg: e.msg.replace(/\.$/, ''), t: l.t0 })
+  }
+  if (!shots.length) return toast('Não consegui montar os quadros.')
+  const PW = 1080, pad = 40, gap = 24, n = shots.length
+  const cw = Math.floor((PW - pad * 2 - gap * (n - 1)) / n), ch = Math.round(cw * H / W)
+  const top = 190, cap = 120
+  const page = document.createElement('canvas'); page.width = PW; page.height = top + ch + cap + 90
+  const p = page.getContext('2d')
+  p.fillStyle = '#fff'; p.fillRect(0, 0, PW, page.height)
+  p.fillStyle = BR; p.fillRect(0, 0, PW, 150)
+  p.fillStyle = '#fff'; p.font = '700 44px system-ui,sans-serif'; p.fillText(S.ex.name, pad, 70)
+  p.font = '500 28px system-ui,sans-serif'
+  p.fillText([sum.student, new Date(sum.date).toLocaleDateString('pt-BR')].filter(Boolean).join(' · '), pad, 116)
+  shots.forEach((s, i) => {
+    const x = pad + i * (cw + gap)
+    p.drawImage(s.c, x, top, cw, ch)
+    p.strokeStyle = BAD; p.lineWidth = 5; p.strokeRect(x, top, cw, ch)
+    p.fillStyle = BAD; p.fillRect(x, top + ch, cw, cap)
+    let px = 36
+    do { p.font = `800 ${px}px system-ui,sans-serif` } while (p.measureText('× ' + s.msg).width > cw - 24 && --px > 16)
+    p.fillStyle = '#fff'; p.textAlign = 'center'; p.fillText('× ' + s.msg, x + cw / 2, top + ch + cap / 2 + px * 0.35); p.textAlign = 'left'
+  })
+  p.fillStyle = '#5b666b'; p.font = '500 24px system-ui,sans-serif'; p.fillText('Em vermelho: onde o movimento saiu do padrão.', pad, page.height - 30)
+  const blob = await new Promise((r) => page.toBlob(r, 'image/png'))
+  const name = `tecnica-${sum.id ?? 'aluno'}.png`, url = URL.createObjectURL(blob)
+  openSheet(`<h3 style="margin:4px 0 8px">Imagem para o aluno</h3><img src="${url}" alt="Imagem de correção"><div class="actions" style="margin-top:8px"><button id="imS" class="primary">Compartilhar</button><button id="imD">Baixar</button></div>`, (r) => {
+    r.querySelector('#imS').onclick = () => shareVideo(blob, name)
+    r.querySelector('#imD').onclick = () => download(blob, name)
+  })
+}
+
+/** Mostra o trecho do erro no vídeo original para o treinador decidir se mantém ou descarta. */
+function verErro(i) {
+  const l = S.revisao[i], v = $('vid')
+  openSheet(`<h3 style="margin:4px 0 8px">${esc(l.msg.replace(/\.$/, ''))} · ${mmss(l.t0)}</h3>
+    <video id="vrV" src="${v._url}" controls playsinline muted style="width:100%;max-height:60vh;border-radius:10px;background:#000"></video>
+    <div class="actions" style="margin-top:8px"><button id="vrK" class="primary">É erro (manter)</button><button id="vrD">Não é erro (descartar)</button></div>`, (r) => {
+    const tv = r.querySelector('#vrV')
+    const ir = () => { tv.currentTime = Math.max(0, l.t0 - 1); tv.play().catch(() => {}) }
+    tv.onloadedmetadata = ir
+    tv.ontimeupdate = () => { if (tv.currentTime > l.t1 + 0.8) { tv.pause(); tv.currentTime = Math.max(0, l.t0 - 1) } }
+    const fim = (keep) => { l.keep = keep; tv.pause(); closeSheet(); renderReport(); show('report') }
+    r.querySelector('#vrK').onclick = () => fim(true)
+    r.querySelector('#vrD').onclick = () => fim(false)
+  })
+}
+
 /** Corte do vídeo enviado: o aluno liga a câmera, anda até o exercício e se prepara. Só o trecho marcado é analisado. */
 function askTrim(v) {
   const dur = v.duration
@@ -293,6 +360,7 @@ function askTrim(v) {
     openSheet(`<h3 style="margin:4px 0 8px">Cortar o vídeo</h3>
       <video id="trV" src="${v._url}" controls playsinline muted style="width:100%;max-height:52vh;border-radius:10px;background:#000"></video>
       <p class="note" id="trT" style="text-align:center;margin:8px 0"></p>
+      <p class="note" style="text-align:center;margin:0 0 8px">Para a análise ficar certa: corpo inteiro no quadro, roupa justa e câmera parada.</p>
       <div class="actions"><button id="trA">Começar aqui</button><button id="trB">Terminar aqui</button></div>
       <div class="actions" style="margin-top:8px"><button id="trGo" class="primary">Analisar este trecho</button><button id="trAll">Vídeo todo</button><button id="trX">Cancelar</button></div>`, (r) => {
       const tv = r.querySelector('#trV'), lab = r.querySelector('#trT')
@@ -321,6 +389,7 @@ async function openFile(f) {
   v.src = v._url
   v.loop = false
   S.source = 'file'; S.auto = true; S.abort = false; S.mode = 'scan'; S.alvo = null; S.prevLm = null
+  S.revisao = null; S.trecho = null
   S.sess = null; S.recBlob = null; S.rec = null; S.recNote = 'Vídeo enviado: use "Gerar vídeo anotado" para criar o vídeo com a análise.'
   S.tsBase = S.lastTs + 1000
   $('fTitle').textContent = `${S.ex.name} — analisando o vídeo`
@@ -352,7 +421,22 @@ async function openFile(f) {
   }
 }
 
+/** Erros apontados na análise: o treinador confere e descarta o que não é erro antes de gerar o vídeo. */
+function guardarRevisao() {
+  S.cor?.fechar(S.frames.at(-1)?.t ?? 0)
+  const reps = S.sess?.reps ?? [], ex = S.ex
+  S.trecho = S.cor?.trecho(reps) ?? null // onde o aluno de fato executa (vídeo anotado cobre só isso)
+  const fz = trechosDaTabela(reps), msgOf = (id) => BANK[ex.id]?.erros.find((e) => e.id === id)?.msg ?? id
+  const lista = [
+    ...(S.cor?.log ?? []).filter((l) => !fz[l.id] && reps.some((r) => l.t0 >= r.t0 - 0.3 && l.t0 <= r.t1 + 0.3)),
+    ...Object.entries(fz).flatMap(([id, ws]) => ws.map(([a, b]) => ({ id, msg: msgOf(id), t0: a, t1: b }))),
+  ].sort((p, q) => p.t0 - q.t0)
+  S.revisao = lista.map((l) => ({ id: l.id, msg: l.msg, t0: l.t0, t1: l.t1 ?? l.t0 + 1, keep: true }))
+}
+const mmss = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`
+
 async function analyzeUpload(v) {
+  keepAwake(true)
   const ex = S.ex, W = v.videoWidth, H = v.videoHeight, T0 = S.trim?.a ?? 0, dur = S.trim?.b ?? v.duration
   const cv = $('cv'), ctx = cv.getContext('2d')
   cv.width = W; cv.height = H
@@ -435,6 +519,7 @@ async function analyzeUpload(v) {
     })
     if (S.abort) return
     S.auto = false
+    guardarRevisao()
     await finish()
     return
   }
@@ -451,6 +536,7 @@ async function analyzeUpload(v) {
   }
   if (S.abort) return
   S.auto = false
+  guardarRevisao()
   await finish()
 }
 
@@ -804,8 +890,8 @@ function flashBanner(ctx, W, H, u, est, sess) {
     ctx.fillStyle = 'rgba(8,12,14,.6)'; roundRect(ctx, W - wdt - 8 * u, 8 * u, wdt, 28 * u, 8 * u); ctx.fill()
     ctx.fillStyle = el > MAX_S - 10 ? '#ffd60a' : '#fff'; ctx.fillText(txt, W - wdt - 8 * u + 8 * u, 8 * u + 20 * u)
   }
-  const erro = est.ativos[0]
-  const f = erro ? { cor: 'rgba(200,20,20,.97)', text: `× ${erro.msg.replace(/\.$/, '')}` }
+  const erro = est.msg ?? est.ativos[0]
+  const f = est.aviso ? { cor: 'rgba(190,130,0,.97)', text: `⚠ ${est.aviso}` } : erro ? { cor: 'rgba(200,20,20,.97)', text: `× ${erro.msg.replace(/\.$/, '')}` }
     : est.ver ? { cor: 'rgba(20,140,60,.96)', text: est.ver.tipo === 'corrigido' ? '✓ Corrigido' : '✓ Certo' } : null
   if (!f) return
   const h = 56 * u, x = 8 * u, w = W - 16 * u, y = H - h - 10 * u
@@ -1096,11 +1182,14 @@ async function finish() {
 
 /** Gera o vídeo anotado do vídeo enviado (reproduz em tempo normal sobre o canvas e grava), com guias opcionais fixas no vídeo. */
 async function renderExport(opts) {
+  keepAwake(true)
   const v = $('vid'), cv = $('cv'), ctx = cv.getContext('2d')
-  const report = S.sess, sum = S.entry, W = v.videoWidth, H = v.videoHeight, T0 = S.trim?.a ?? 0, dur = S.trim?.b ?? v.duration
+  const report = S.sess, sum = S.entry, W = v.videoWidth, H = v.videoHeight
+  // o vídeo anotado cobre só a execução (sem andar até a barra nem soltar), dentro do corte feito
+  const T0 = Math.max(S.trim?.a ?? 0, S.trecho?.a ?? 0), dur = Math.min(S.trim?.b ?? v.duration, S.trecho?.b ?? v.duration)
   const rows = report.reps.map((r) => packRep(r, 0))
   const fresh = new E.Session(S.ex, { side: S.sideUsed, heightCm: num('height'), diag: S.diag })
-  S.cor = S.obliquo ? null : new Corretor(S.ex, { diag: S.diag })
+  S.cor = S.obliquo ? null : new Corretor(S.ex, { diag: S.diag, ignorar: (S.revisao || []).filter((x) => !x.keep) })
   if (S.cor) { S.cor.janelas = report.reps.map((r) => [r.t0, r.t1]); S.cor.forcar = trechosDaTabela(report.reps) }
   for (const F of S.calibFrames || []) fresh.calibrate(F)
   S.abort = false; S.auto = true; S.source = 'file'; S.mode = 'running'; S.flash = null; S.live = null; S.plumbBuf = []; S.sess = fresh; S.showPath = false
@@ -1135,6 +1224,7 @@ async function renderExport(opts) {
   v.pause()
   await stopRecording()
   S.sess = report; S.mode = 'done'; S.auto = false
+  keepAwake(false)
   if (S.abort || !S.recBlob) { renderReport(); show('report'); toast('Não foi possível gerar o vídeo neste navegador.'); return }
   sum.repRows = report.reps.map((r) => ({ ...sum.repRows.find((x) => x.n === r.n), t0: Math.max(0, r.t0), t1: Math.max(0, r.t1), guide: null }))
   sum.baked = { path: !!opts.path, target: !!opts.target }
@@ -1240,7 +1330,7 @@ function renderReport(cmpDays = null) {
   const vAvg = sum.avgPeakVel != null ? `${n1(sum.avgPeakVel, 2)} m/s` : sum.calibrated ? '—' : 'sem calibração'
   $('report').innerHTML = `
   <h1>${esc(ex.name)}</h1><p class="note">${headline}</p>
-  ${S.source === 'file' && !S.recBlob && reps.length ? `<h2>Vídeo para o aluno</h2><p class="note">Gera o vídeo só com a correção (segmento vermelho, alvo verde e uma frase), em tempo normal, ${esc(n1(document.getElementById('vid').duration || 0, 0))} s.</p>
+  ${S.source === 'file' && !S.recBlob && (reps.length || S.revisao?.length) ? `<h2>Vídeo para o aluno</h2><p class="note">Gera o vídeo só com a correção (segmento vermelho e uma frase), em tempo normal, ${esc(n1(document.getElementById('vid').duration || 0, 0))} s.</p>
   <div class="actions"><button id="exGen" class="primary">Gerar vídeo anotado</button><button id="rImg">Imagem do relatório</button></div>` : ''}
   ${S.recBlob && reps.length ? `<h2>Vídeo da série</h2>${reviewHtml(sum.repRows, !sum.baked)}<div class="actions"><button id="rvSh" class="primary">Compartilhar vídeo</button><button id="rvDl">Baixar vídeo</button><button id="rImg">Imagem do relatório</button></div>${S.vidSaved ? '<p class="note">Vídeo salvo neste aparelho: fica no histórico em "Rever vídeo".</p>' : '<p class="note">Não foi possível guardar o vídeo no aparelho (sem espaço ou armazenamento bloqueado): baixe agora.</p>'}` : ''}
   ${sum.diag ? `<div class="warn" style="margin-bottom:12px"><b>Vídeo na diagonal.</b>O app mede o que vale nesse ângulo (${esc(ex.checks.filter((k) => k.diag).map((k) => k.label.toLowerCase()).join(', '))} e os tempos). Ângulos e distâncias de perfil ficam de fora: para medir tudo, grave ${esc(ex.tip.angle.toLowerCase())}.</div>` : ''}
@@ -1254,6 +1344,9 @@ function renderReport(cmpDays = null) {
     ${sum.diag || ex.romDeg === false ? '' : `<div><span>Amplitude média</span><b>${n1(sum.avgRom, 0)}°</b></div>`}
     <div><span>Velocidade de pico</span><b style="font-size:17px">${vAvg}</b></div>
   </div>
+  ${S.source === 'file' && S.revisao?.some((l) => l.keep) ? `<h2>Imagem para o aluno</h2><p class="note">Uma página com o quadro de cada erro mantido na revisão, o segmento vermelho e a frase de correção.</p><div class="actions"><button id="imgGen" class="primary">Gerar imagem para o aluno</button></div>` : ''}
+  ${S.source === 'file' && reps.length ? `<h2>Página do aluno</h2><p class="note">Tabela por repetição (só ✓ e ×), até 3 ajustes e o que está certo. Sem números.</p><div class="actions"><button id="pgGen">Gerar página do aluno</button></div>` : ''}
+
   <p class="note">${[
     sum.partials ? `${sum.partials} repetição(ões) incompleta(s) não contada(s).` : '',
     sum.invalidPct > 0.05 ? `${Math.round(sum.invalidPct * 100)}% dos quadros ficaram fora das métricas (ponto principal escondido).` : '',
@@ -1261,7 +1354,8 @@ function renderReport(cmpDays = null) {
     S.saved ? 'Análise salva neste aparelho.' : reps.length ? 'Não foi possível salvar no aparelho (armazenamento bloqueado).' : '',
   ].filter(Boolean).join(' ')}</p>
 
-  ${corLog.length ? `<h2>Onde começou a falha</h2><p class="note">${corLog.map((l) => `<b>${esc(l.msg.replace(/\.$/, ''))}</b> a partir de ${Math.floor(l.t0 / 60)}:${String(Math.floor(l.t0 % 60)).padStart(2, '0')}`).join('<br>')}</p>` : ''}
+  ${S.revisao?.length ? `<h2>Revisão do treinador</h2><p class="note">${S.trecho ? `Execução detectada: ${mmss(S.trecho.a)} a ${mmss(S.trecho.b)}. ` : ''}Onde começou cada falha. Desmarque o que não é erro: só o que ficar marcado entra no vídeo anotado.</p>
+  ${S.revisao.map((l, i) => `<div class="rv"><label><input type="checkbox" data-rv="${i}" ${l.keep ? 'checked' : ''}> <b>${esc(l.msg.replace(/\.$/, ''))}</b> · ${mmss(l.t0)}</label> <button data-rvv="${i}">Ver</button></div>`).join('')}` : ''}
 
   ${reps.length ? `<h2>Amplitude por repetição</h2><p class="note">${reps.map((r) => `${r.n}ª: <b class="${r.complete === false ? 'bad' : ''}">${r.complete === false ? 'incompleta' : 'completa'}</b>`).join(' · ')}</p>` : ''}
 
@@ -1328,6 +1422,10 @@ function renderReport(cmpDays = null) {
     $('rvSh').onclick = () => shareVideo(S.recBlob, vname(sum.id, S.recBlob))
     $('rvDl').onclick = () => download(S.recBlob, vname(sum.id, S.recBlob))
   }
+  document.querySelectorAll('[data-rv]').forEach((c) => { c.onchange = () => { S.revisao[+c.dataset.rv].keep = c.checked; if (S.recBlob) { S.recBlob = null; S.entry && (S.entry.baked = false); toast('Revisão mudou: gere o vídeo de novo.'); renderReport() } } })
+  document.querySelectorAll('[data-rvv]').forEach((b) => { b.onclick = () => verErro(+b.dataset.rvv) })
+  if ($('imgGen')) $('imgGen').onclick = () => imagemAluno(sum)
+  if ($('pgGen')) $('pgGen').onclick = () => paginaAluno()
   if ($('exGen')) $('exGen').onclick = () => renderExport({ path: false, target: false })
   if ($('rImg')) $('rImg').onclick = () => showReportImage()
   // sem repetição contada a gravação não vai para o histórico: dá para baixar e analisar depois em "Enviar vídeo"
@@ -1385,9 +1483,11 @@ function linhas(ctx, txt, w) {
 /** Erro principal da série: checagem da linha do exercício que mais falhou (empate: maior peso). */
 function erroPrincipal(reps, ex, sum) {
   const fora = (k) => (sum.lateral && k.frontalOnly) || (sum.diag && !k.diag)
+  // o que o treinador descartou na revisão não entra
+  const descartado = (id) => { const l = (S.revisao ?? []).filter((x) => x.id === id); return l.length > 0 && l.every((x) => !x.keep) }
   let best = null
   for (const k of ex.checks) {
-    if (!k.pat || fora(k)) continue
+    if (!k.pat || fora(k) || descartado(k.id)) continue
     const falhas = reps.filter((r) => { const c = r.checks.find((x) => x.id === k.id); return c?.measured && !c.ok })
     if (falhas.length && (!best || falhas.length > best.falhas.length || (falhas.length === best.falhas.length && k.weight > best.k.weight))) best = { k, falhas }
   }
@@ -1535,6 +1635,85 @@ async function showReportImage() {
   })
 }
 
+/** Página do aluno: tabela por repetição (só cor e ícone), até 3 ajustes e o que está certo. Sem números, nota ou frase motivacional. */
+async function paginaAluno() {
+  const sum = S.entry, ex = S.sess.ex, reps = S.sess.reps
+  if (!reps.length) return toast('Nenhuma repetição contada.')
+  const bank = BANK[ex.id]?.erros ?? []
+  const ids = [...new Set(reps.flatMap((r) => r.checks.filter((c) => c.measured && !c.diagOff && c.ok != null).map((c) => c.id)))]
+  const rows = ids.map((id) => {
+    const cs = reps.map((r) => r.checks.find((c) => c.id === id)), c0 = cs.find((c) => c?.measured)
+    const st = cs.map((c) => (!c || !c.measured || c.ok == null ? null : !!c.ok))
+    const msg = bank.find((e) => e.id === id)?.msg ?? c0.cue ?? c0.label
+    return { id, label: c0.label, st, falhas: st.filter((x) => x === false).length, w: c0.weight ?? 1, msg }
+  })
+  const ruins = rows.filter((r) => r.falhas).sort((p, q) => q.falhas - p.falhas || q.w - p.w)
+  const ajustes = ruins.slice(0, 3), certos = rows.filter((r) => !r.falhas && r.st.some((x) => x === true))
+  const W = 1080, PAD = 56, VERDE = '#1E9E6A'
+  const labW = 420, cell = Math.min(140, (W - 2 * PAD - labW) / Math.max(1, reps.length)), rowH = 64
+  const meas = document.createElement('canvas').getContext('2d')
+  meas.font = '600 28px system-ui,sans-serif'
+  const lab = rows.map((r) => linhas(meas, r.label, labW - 24).slice(0, 2))
+  meas.font = '700 30px system-ui,sans-serif'
+  const adj = ajustes.map((r) => linhas(meas, r.msg.replace(/\.$/, ''), W - 2 * PAD - 70))
+  const tabH = 56 + rows.length * rowH
+  const H = 150 + 40 + tabH + 50 + (ajustes.length ? 70 + adj.reduce((s, l) => s + l.length * 40 + 24, 0) : 0) + (certos.length ? 70 + certos.length * 44 : 0) + 10
+  const c = document.createElement('canvas'); c.width = W; c.height = H
+  const ctx = c.getContext('2d')
+  const txt = (s, x, y, font, color, align = 'left') => { ctx.font = font; ctx.fillStyle = color; ctx.textAlign = align; ctx.fillText(s, x, y) }
+  ctx.fillStyle = IMG.bg; ctx.fillRect(0, 0, W, H)
+  ctx.fillStyle = IMG.ink; ctx.fillRect(0, 0, W, 150)
+  txt('ANÁLISE DE EXECUÇÃO', PAD, 62, '700 20px system-ui,sans-serif', '#9fb8b5')
+  txt(ex.name.replace(/\s*\(.*\)\s*$/, ''), PAD, 116, '800 46px system-ui,sans-serif', '#fff')
+  const quem = nomeCurto(sum.student), quando = new Date(sum.date).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })
+  if (quem) txt(quem, W - PAD, 80, '600 26px system-ui,sans-serif', '#cfd6d9', 'right')
+  txt(quando, W - PAD, quem ? 116 : 98, '600 26px system-ui,sans-serif', '#cfd6d9', 'right')
+  let y = 190
+  // tabela
+  ctx.fillStyle = IMG.card; roundRect(ctx, PAD, y, W - 2 * PAD, tabH, 20); ctx.fill()
+  const x0 = PAD + labW
+  reps.forEach((r, i) => txt(`${i + 1}ª`, x0 + cell * i + cell / 2, y + 38, '700 24px system-ui,sans-serif', IMG.mute, 'center'))
+  rows.forEach((r, k) => {
+    const ry = y + 56 + k * rowH
+    ctx.fillStyle = '#e6e9eb'; ctx.fillRect(PAD + 20, ry, W - 2 * PAD - 40, 2)
+    const ls = lab[k]; ls.forEach((l, j) => txt(l, PAD + 24, ry + (ls.length > 1 ? 28 : 40) + j * 28, '600 26px system-ui,sans-serif', IMG.ink))
+    r.st.forEach((s, i) => {
+      const cx = x0 + cell * i + cell / 2, cy = ry + rowH / 2 + 1
+      if (s == null) return txt('–', cx, cy + 9, '600 28px system-ui,sans-serif', IMG.mute, 'center')
+      ctx.fillStyle = s ? VERDE : IMG.red; ctx.beginPath(); ctx.arc(cx, cy, 17, 0, 7); ctx.fill()
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 4; ctx.lineCap = 'round'; ctx.beginPath()
+      if (s) { ctx.moveTo(cx - 8, cy); ctx.lineTo(cx - 2, cy + 6); ctx.lineTo(cx + 8, cy - 6) } else { ctx.moveTo(cx - 7, cy - 7); ctx.lineTo(cx + 7, cy + 7); ctx.moveTo(cx + 7, cy - 7); ctx.lineTo(cx - 7, cy + 7) }
+      ctx.stroke()
+    })
+  })
+  y += tabH + 50
+  if (ajustes.length) {
+    txt('PARA CORRIGIR', PAD, y + 20, '800 22px system-ui,sans-serif', IMG.red); y += 50
+    ajustes.forEach((r, i) => {
+      const ls = adj[i]
+      ctx.fillStyle = IMG.red; ctx.beginPath(); ctx.arc(PAD + 22, y + 22, 22, 0, 7); ctx.fill()
+      txt(String(i + 1), PAD + 22, y + 32, '800 26px system-ui,sans-serif', '#fff', 'center')
+      ls.forEach((l, j) => txt(l, PAD + 70, y + 32 + j * 40, '700 30px system-ui,sans-serif', IMG.ink))
+      y += ls.length * 40 + 24
+    })
+    y += 20
+  }
+  if (certos.length) {
+    txt('ESTÁ CERTO', PAD, y + 20, '800 22px system-ui,sans-serif', VERDE); y += 50
+    certos.forEach((r) => { ctx.fillStyle = VERDE; ctx.beginPath(); ctx.arc(PAD + 12, y + 14, 8, 0, 7); ctx.fill(); txt(r.label, PAD + 40, y + 24, '600 27px system-ui,sans-serif', IMG.sub); y += 44 })
+  }
+  const blob = await new Promise((r) => c.toBlob(r, 'image/png'))
+  const url = URL.createObjectURL(blob), name = `pagina-aluno-${S.ex.id}-${(sum.date || '').slice(0, 10)}.png`
+  const file = new File([blob], name, { type: 'image/png' })
+  const canShare = !!navigator.canShare?.({ files: [file] })
+  openSheet(`<img id="pgImg" src="${url}" alt="Página do aluno" style="width:100%;border-radius:12px">
+    <div class="actions"><button id="pgSh" class="primary" ${canShare ? '' : 'disabled'}>Compartilhar</button><button id="pgDl">Baixar</button><button id="pgX">Fechar</button></div>`, (el) => {
+    el.querySelector('#pgSh').onclick = async () => { try { await navigator.share({ files: [file] }) } catch (e) { if (e?.name !== 'AbortError') toast('Compartilhamento recusado: use Baixar.') } }
+    el.querySelector('#pgDl').onclick = () => download(blob, name)
+    el.querySelector('#pgX').onclick = () => { closeSheet(); URL.revokeObjectURL(url) }
+  })
+}
+
 // ───────────────────────── utilitários
 function download(blob, name) {
   const a = document.createElement('a')
@@ -1581,4 +1760,4 @@ $('flip').onclick = async () => {
 }
 $('modal').onclick = (e) => { if (e.target === $('modal')) { closeSheet(); S.trimCancel?.(); S.trimCancel = null } }
 
-if (location.hash === '#teste') window.__t = { S, draw, E, Corretor, askTrim }
+if (location.hash === '#teste') window.__t = { S, draw, E, Corretor, askTrim, verErro }
