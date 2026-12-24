@@ -6,17 +6,19 @@ const MOVE = 0.25 // a barra só é reconhecida depois de se mover isso na verti
 const K = 5
 
 /** Círculos (votação pela direção da borda) até 1,5 tronco do ombro e não além do meio do tronco para o lado do quadril. */
-export function circulos(g, w, h, omb, qua, n = K) {
+export function circulos(g, w, h, omb, qua, n = K, mao = null) {
   const T = Math.hypot(omb.x - qua.x, omb.y - qua.y)
   if (T < 12) return []
   const ux = (qua.x - omb.x) / T, uy = (qua.y - omb.y) / T
   const r0 = Math.max(5, Math.round(RMIN * T)), r1 = Math.round(RMAX * T), nr = r1 - r0 + 1
-  const vale = (x, y) => { const dx = x - omb.x, dy = y - omb.y; const d = Math.hypot(dx, dy); return d <= 1.5 * T && d >= 0.45 * T && dx * ux + dy * uy <= 0.5 * T }
+  // com a mão dada (stiff, terra): a anilha está junto dela
+  const cen = mao ?? omb, raio = mao ? 0.4 * T : 1.5 * T
+  const vale = mao ? (x, y) => Math.hypot(x - mao.x, y - mao.y) <= raio : (x, y) => { const dx = x - omb.x, dy = y - omb.y; const d = Math.hypot(dx, dy); return d <= 1.5 * T && d >= 0.45 * T && dx * ux + dy * uy <= 0.5 * T }
   const ac = new Float32Array(w * h), bordas = []
   for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
     const i = y * w + x
     const gx = g[i + 1] - g[i - 1], gy = g[i + w] - g[i - w], m = Math.hypot(gx, gy)
-    if (m < 28 || Math.hypot(x - omb.x, y - omb.y) > 1.5 * T + r1) continue
+    if (m < 28 || Math.hypot(x - cen.x, y - cen.y) > raio + r1) continue
     const nx = gx / m, ny = gy / m
     bordas.push(x, y, nx, ny)
     for (const s of [1, -1]) for (let r = r0; r <= r1; r++) {
@@ -34,18 +36,30 @@ export function circulos(g, w, h, omb, qua, n = K) {
     if (ini.length >= 24) break
     if (!ini.some((o) => Math.hypot(o.x - c.x, o.y - c.y) < 0.1 * T)) ini.push(c)
   }
-  for (const c of ini) {
+  const mede = (c) => {
     volta.fill(0)
     for (let k = 0; k < bordas.length; k += 4) {
       const dx = bordas[k] - c.x, dy = bordas[k + 1] - c.y, d = Math.hypot(dx, dy)
       if (d >= r0 && d < r1 + 0.5 && Math.abs(dx * bordas[k + 2] + dy * bordas[k + 3]) > 0.9 * d) volta[(Math.round(d) - r0) * SET + (Math.floor(((Math.atan2(dy, dx) + Math.PI) / (2 * Math.PI)) * SET) % SET)] = 1
     }
-    c.v = 0; c.r = r0
+    c.v = 0; c.r = r0; c.cob = 0
     for (let q = 0; q < nr; q++) {
       let n = 0
       for (let j = 0; j < SET; j++) { let tem = 0; for (let e = -1; e <= 1; e++) if (q + e >= 0 && q + e < nr && volta[(q + e) * SET + j]) tem = 1; n += tem }
       const cob = n / SET, v = cob * Math.sqrt((q + r0) / T)
-      if (cob >= 0.6 && v > c.v) { c.v = v; c.r = q + r0 }
+      if (cob >= 0.6 && v > c.v) { c.v = v; c.r = q + r0; c.cob = cob }
+    }
+    return c
+  }
+  ini.forEach(mede)
+  // acerta o centro dos melhores: é dele que sai a distância da barra
+  const passo = Math.max(1, Math.round(0.04 * T))
+  for (const c of [...ini].sort((p, q) => q.v - p.v).slice(0, 6)) {
+    if (!c.v) continue
+    for (let p = passo, voltas = 0; p >= 1 && voltas < 14; voltas++) {
+      let m = c
+      for (const [i, j] of [[p, 0], [-p, 0], [0, p], [0, -p], [p, p], [-p, -p], [p, -p], [-p, p]]) { const q = mede({ x: c.x + i, y: c.y + j }); if (q.v > m.v + 1e-6) m = q }
+      if (m === c) { if (p === 1) break; p = Math.max(1, p >> 1) } else Object.assign(c, m)
     }
   }
   const out = []
@@ -59,7 +73,7 @@ export function circulos(g, w, h, omb, qua, n = K) {
 /** Um ponto seguido por comparação de imagem (média removida: aguenta mudança de luz). */
 class Trilha {
   constructor(g, w, c, t) {
-    this.x = c.x; this.y = c.y; this.r = c.r; this.v = c.v; this.vy = 0; this.vx = 0; this.ruim = 0; this.h = [{ t, x: c.x, y: c.y }]
+    this.x = c.x; this.y = c.y; this.r = c.r; this.v = c.v; this.cob = c.cob; this.vy = 0; this.vx = 0; this.ruim = 0; this.h = [{ t, x: c.x, y: c.y }]
     this.lado = Math.max(6, Math.min(16, Math.round(c.r * 0.9))); this.passo = this.lado > 9 ? 2 : 1
     this.molde = this.pega(g, w, Math.round(c.x), Math.round(c.y)); this.base = this.molde?.slice()
   }
@@ -108,7 +122,7 @@ export class Anilha {
   constructor() { this.zera() }
   zera() { this.tr = null; this.T = 0; this.t = null; this.sel = null; this.busca = -1; this.certa = false }
   /** g: cinza w×h; omb/qua: ombro e quadril nessa imagem (null se não vistos). Devolve { x, y, r } da anilha que se move, ou null. */
-  push(g, w, h, t, omb, qua) {
+  push(g, w, h, t, omb, qua, mao = null) {
     if (this.t != null && (t < this.t || t - this.t > 1)) this.zera()
     this.t = t
     if (omb && qua) { const T = Math.hypot(omb.x - qua.x, omb.y - qua.y); this.T = this.T ? 0.95 * this.T + 0.05 * T : T }
@@ -118,7 +132,7 @@ export class Anilha {
     // procura (de novo a cada 1 s) enquanto nenhuma se moveu como repetição
     if (!this.certa && omb && qua && t - this.busca >= 1) {
       this.busca = t
-      for (const c of circulos(g, w, h, omb, qua)) {
+      for (const c of circulos(g, w, h, omb, qua, K, mao)) {
         if ((this.tr ??= []).some((k) => Math.hypot(k.x - c.x, k.y - c.y) < 0.3 * this.T)) continue
         if (this.tr.length < 8) this.tr.push(new Trilha(g, w, c, t))
         else { const f = this.tr.filter((k) => k !== this.sel).sort((p, q) => p.v - q.v)[0]; if (f && f.v < c.v) this.tr[this.tr.indexOf(f)] = new Trilha(g, w, c, t) }
@@ -127,11 +141,11 @@ export class Anilha {
     // até a primeira repetição, fica com a que mais anda na vertical (não de lado) nos últimos 4 s
     if (!this.certa) {
       const forte = 0.7 * Math.max(0, ...(this.tr ?? []).map((k) => k.v)), anda = (k) => k.curso('y', 4)
-      const m = (this.tr ?? []).filter((k) => k.v >= forte && k.nota > 0.6 && anda(k) >= MOVE * this.T && k.curso('x', 4) <= 0.8 * anda(k)).sort((a, b) => anda(b) - anda(a))[0]
+      const m = (this.tr ?? []).filter((k) => (!mao || Math.hypot(k.x - mao.x, k.y - mao.y) <= 0.45 * this.T) && k.v >= forte && k.nota > 0.6 && anda(k) >= MOVE * this.T && k.curso('x', 4) <= 0.8 * anda(k)).sort((a, b) => anda(b) - anda(a))[0]
       if (m && m !== this.sel && (!this.sel || anda(m) > 1.4 * anda(this.sel))) this.sel = m
     }
     const s = this.sel
-    return s ? { x: s.x, y: s.y, r: s.r, h: s.h, id: s } : null
+    return s ? { x: s.x, y: s.y, r: s.r, cob: s.cob, h: s.h, id: s } : null
   }
 }
 

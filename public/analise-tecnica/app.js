@@ -2,6 +2,7 @@ import * as E from './engine.js'
 import { Corretor, deFrente, vistaCamera, BANK } from './bank.js'
 import { Firmeza } from './filtro.js'
 import { Barra, deitado } from './anilha.js'
+import { Perna, COM_BARRA } from './perna.js'
 
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0'
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task'
@@ -41,7 +42,7 @@ function loadModel() {
 }
 
 const ehSupino = () => S.ex?.id === 'supino'
-const firmeza = new Firmeza(), barra = new Barra()
+const firmeza = new Firmeza(), barra = new Barra(), perna = new Perna()
 let cinzaCv = null
 /** Imagem pequena em cinza (lado maior 320) para seguir a anilha: custa poucos ms por quadro. */
 function cinza(v, W, H) {
@@ -56,6 +57,10 @@ function cinza(v, W, H) {
 }
 /** Supino: a contagem segue a barra (anilha), não o ângulo do cotovelo. */
 function segueBarra(F, v) {
+  // stiff e terras, de lado: pé firme e distância da barra até a canela
+  if (COM_BARRA.includes(S.ex?.id) && F.lm && !deFrente(F)) {
+    try { const { g, w, h } = cinza(v, F.W, F.H), s = sessSide(); return perna.push(F, g, w, h, s === 'both' ? ladoEstavel(F) : s === 1 ? 1 : 0) } catch { return F }
+  }
   if (!ehSupino()) return F
   try { const { g, w, h } = cinza(v, F.W, F.H); return barra.push(F, g, w, h, sessSide() === 1 ? 1 : 0) } catch { return F }
 }
@@ -146,7 +151,7 @@ function camHelp(e) {
 }
 
 async function startCamera() {
-  stopStream(); S.alvo = null; S.revisao = null; S.trecho = null; S.prevLm = null; S.rot = 0; S.rotTried = 0; firmeza.zera(); barra.zera()
+  stopStream(); S.alvo = null; S.revisao = null; S.trecho = null; S.prevLm = null; S.rot = 0; S.rotTried = 0; firmeza.zera(); barra.zera(); perna.zera()
   const v = $('vid')
   const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: S.facing }, width: { ideal: 1280 }, height: { ideal: 720 } } })
   S.stream = stream
@@ -417,7 +422,7 @@ async function openFile(f) {
   v._url = URL.createObjectURL(f)
   v.src = v._url
   v.loop = false
-  S.source = 'file'; S.auto = true; S.abort = false; S.mode = 'scan'; S.alvo = null; S.prevLm = null; firmeza.zera(); barra.zera()
+  S.source = 'file'; S.auto = true; S.abort = false; S.mode = 'scan'; S.alvo = null; S.prevLm = null; firmeza.zera(); barra.zera(); perna.zera()
   S.revisao = null; S.trecho = null
   S.sess = null; S.recBlob = null; S.rec = null; S.recNote = 'Vídeo enviado: use "Gerar vídeo anotado" para criar o vídeo com a análise.'
   S.tsBase = S.lastTs + 1000
@@ -619,7 +624,7 @@ function loop() {
     // câmera ao vivo: testa uma vez se a pessoa está deitada na tela (supino de lado) e gira a imagem para o modelo
     S.rotTried = performance.now() // repete a cada 2 s enquanto enquadra (a pessoa pode deitar depois)
     const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(v, 0, 0)
-    escolheGiro([Object.assign(c, { videoWidth: c.width, videoHeight: c.height })]).then((r) => { if (r != null && r !== S.rot) { S.rot = r; S.prevLm = null; S.alvo = null; firmeza.zera(); barra.zera() } })
+    escolheGiro([Object.assign(c, { videoWidth: c.width, videoHeight: c.height })]).then((r) => { if (r != null && r !== S.rot) { S.rot = r; S.prevLm = null; S.alvo = null; firmeza.zera(); barra.zera(); perna.zera() } })
   }
   let ts = performance.now()
   if (ts <= S.lastTs) ts = S.lastTs + 1
@@ -820,6 +825,12 @@ function skeleton(ctx, F, bad, k = 1, good = new Set()) {
   if (both) for (const part of ['shoulder', 'hip']) {
     const A = P(part, 0), B = P(part, 1)
     if (A && B) { ctx.strokeStyle = LIME; ctx.lineWidth = 3 * u; ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke() }
+  }
+  // barra longe: traço vermelho da frente da canela até o centro da barra
+  if (F.barra && bad.has('wrist-ankle')) {
+    const y = F.barra.y * k
+    ctx.strokeStyle = BAD; ctx.lineWidth = 10 * u; ctx.beginPath(); ctx.moveTo(F.barra.frente * k, y); ctx.lineTo(F.barra.x * k, y); ctx.stroke()
+    dots.push({ x: F.barra.x * k, y })
   }
   if (supino && F.an) dots.push({ x: F.an.x * k, y: F.an.y * k }) // centro da anilha: é o que conta a repetição
   for (const p of dots) {
