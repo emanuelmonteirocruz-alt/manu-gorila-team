@@ -92,3 +92,18 @@ describe('ângulo da câmera', { timeout: 60000 }, () => {
     expect(d[0]).toContain('nas 2ª e 3ª'); expect(d[1]).toBe('Descida acelerou: 2,1 s na 1ª, 1,2 s na 3ª.')
   })
 })
+
+describe('câmera na mão', () => {
+  it('mede quanto a imagem escorregou e devolve zero com a câmera parada', async () => {
+    // @ts-expect-error módulo JS sem tipos
+    const { camera } = await import('../../public/analise-tecnica/anilhaVideo.js')
+    const R = 400, mundo = new Uint8Array(R * R)
+    let s = 7; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647
+    for (let k = 0; k < 500; k++) { const x = Math.floor(rnd() * 380), y = Math.floor(rnd() * 380), c = Math.floor(rnd() * 255), a = 6 + Math.floor(rnd() * 14); for (let j = y; j < Math.min(R, y + a); j++) for (let i = x; i < Math.min(R, x + a); i++) mundo[j * R + i] = c }
+    const foto = (ox: number, oy: number) => { const g = new Uint8Array(w * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) g[y * w + x] = mundo[(y + oy) * R + x + ox]; return g }
+    const t = Array.from({ length: 24 }, (_, i) => ({ t: i / 6 }))
+    expect(camera(t.map(() => foto(20, 20)), w, h, t).anda).toBe(false)
+    const c = camera(t.map((_, i) => foto(20 + i, 20 + i * 2)), w, h, t)
+    expect(c.anda).toBe(true); expect(Math.abs(c.dx[23] + 23)).toBeLessThan(2); expect(Math.abs(c.dy[23] + 46)).toBeLessThan(2)
+  }, 60000)
+})

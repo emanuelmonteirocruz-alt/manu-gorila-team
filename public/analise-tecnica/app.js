@@ -500,7 +500,7 @@ async function ajustaVista(v, oks, side) {
   S.ladoCam = lado
   uploadStage('Procurando a anilha…', 0.97); await idle()
   const cz = S.frames.map((F) => F.cz ?? null), g0 = cz.find(Boolean)
-  const c = preparaVista(S.frames, ex.id, lado, g0 ? cz.map((q) => q?.g ?? null) : null, g0?.w, g0?.h)
+  const c = preparaVista(S.frames, ex.id, lado, g0 ? cz.map((q) => q?.g ?? null) : null, g0?.w, g0?.h, S.sess.reps)
   for (const F of S.frames) delete F.cz
   S.vista = c.vista; S.diag = c.vista === 'diagonal'; S.frente = c.vista === 'frente'
   if (c.vista === 'lado') { S.sess.flush(); if (['terra', 'sumo'].includes(ex.id)) aplicaSaida(S.sess.reps, S.frames, ex.id, lado); return }
@@ -901,14 +901,15 @@ function peso(ctx, F, k, u, c) {
   if (!F.peso || S.auto === 'lendo') return // durante a leitura a anilha ainda não foi achada: não marca nada
   const L = (S.source === 'file' ? S.frames ?? [] : S.rastro ?? []).filter((x) => x.peso && x.t <= F.t && x.t > F.t - 2.5)
   ctx.lineCap = 'round'; ctx.lineJoin = 'round'
+  const em = (q) => ({ x: (q.peso.x + (F.cam ? F.cam.x - (q.cam?.x ?? 0) : 0)) * k, y: (q.peso.y + (F.cam ? F.cam.y - (q.cam?.y ?? 0) : 0)) * k }) // câmera na mão: o rastro fica preso ao lugar, não à imagem
   for (let i = 1; i < L.length; i++) {
     if (L[i].t - L[i - 1].t > 0.4) continue
     ctx.globalAlpha = 0.15 + 0.85 * (1 - (F.t - L[i].t) / 2.5); ctx.strokeStyle = AZUL; ctx.lineWidth = 4 * u
-    ctx.beginPath(); ctx.moveTo(L[i - 1].peso.x * k, L[i - 1].peso.y * k); ctx.lineTo(L[i].peso.x * k, L[i].peso.y * k); ctx.stroke()
+    ctx.beginPath(); const p = em(L[i - 1]), q = em(L[i]); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.stroke()
   }
   ctx.globalAlpha = 1
   const x = F.peso.x * k, y = F.peso.y * k, z = L[L.length - 1]
-  if (z && F.t - z.t <= 0.6) { ctx.strokeStyle = AZUL; ctx.lineWidth = 4 * u; ctx.beginPath(); ctx.moveTo(z.peso.x * k, z.peso.y * k); ctx.lineTo(x, y); ctx.stroke() }
+  if (z && F.t - z.t <= 0.6) { ctx.strokeStyle = AZUL; ctx.lineWidth = 4 * u; ctx.beginPath(); ctx.moveTo(em(z).x, em(z).y); ctx.lineTo(x, y); ctx.stroke() }
   ctx.strokeStyle = '#fff'; ctx.lineWidth = 3 * u; ctx.fillStyle = c ? COR[c] : AZUL
   ctx.beginPath(); ctx.arc(x, y, 9 * u, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
 }

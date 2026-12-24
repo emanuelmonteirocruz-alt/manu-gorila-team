@@ -1,7 +1,7 @@
 // Ângulo da câmera (lado, diagonal, frente) e o que muda em cada um. Sem DOM: testável em Node.
 // Roda depois da leitura do vídeo, com todos os quadros na mão: a referência é o próprio aluno em pé, mesmo que ele só fique em pé no fim da 1ª repetição.
 import { pt, mid, torsoPx, percentile } from './engine.js'
-import { achaAnilha, limpa, preenche } from './anilhaVideo.js'
+import { achaAnilha, camera, limpa, preenche } from './anilhaVideo.js'
 
 /** Exercícios lidos nos três ângulos. */
 export const TRES = ['agachamento', 'terra', 'stiff', 'remada', 'sumo']
@@ -79,11 +79,16 @@ export function preparaFrente(frames, id, r, soConta = false) {
 }
 
 /** Prepara os quadros para o ângulo do vídeo. cz: imagens em cinza w×h (null = sem). Devolve { vista, fx, anilha }. */
-export function preparaVista(frames, id, s, cz = null, w = 0, h = 0) {
+export function preparaVista(frames, id, s, cz = null, w = 0, h = 0, reps = []) {
   const c = anguloCamera(frames)
   if (c.vista === 'frente') { preparaFrente(frames, id, c.r); return c }
   if (['terra', 'sumo'].includes(id)) { semSaltos(frames, s); firmaQuadril(frames, s) }
-  if (cz) { c.anilha = achaAnilha(cz, w, h, frames, id === 'remada' ? 'wrist' : 'shoulder'); marcaPeso(frames, c.anilha, w, h, id, s) }
+  if (cz) {
+    const cam = camera(cz, w, h, frames)
+    if (cam.anda) frames.forEach((F, i) => { F.cam = { x: (cam.dx[i] * F.W) / w, y: (cam.dy[i] * F.H) / h } })
+    c.anilha = achaAnilha(cz, w, h, frames, id === 'remada' ? 'wrist' : 'shoulder', cam, reps)
+    marcaPeso(frames, c.anilha, w, h, id, s)
+  }
   if (c.vista === 'diagonal') {
     for (const F of frames) F.fx = c.fx
     if (['terra', 'stiff'].includes(id)) barraDiagonal(frames, c.fx, s); else for (const F of frames) delete F.barra
@@ -148,7 +153,7 @@ export function saidaDoChao(frames, s) {
   const g = (i, e) => frames.map((F) => (F.lm ? F.lm[i + s][e] * (e === 'x' ? F.W * (F.fx ?? 1) : F.H) : NaN)), ox0 = g(11, 'x'), oy0 = g(11, 'y'), qx0 = g(23, 'x'), qy0 = g(23, 'y')
   const T = percentile(ox0.map((x, i) => Math.hypot(x - qx0[i], oy0[i] - qy0[i])), 0.6)
   const jk = janela(frames, 0.27), cl = (v) => med3(preenche(limpa(v, 0.12 * T, jk))), ox = cl(ox0), oy = cl(oy0), qx = cl(qx0), qy = cl(qy0)
-  const by = frames.some((F) => F.peso) ? med3(preenche(frames.map((F) => F.peso?.y ?? NaN))) : cl(g(15, 'y'))
+  const cy = frames.map((F) => F.cam?.y ?? 0), by = (frames.some((F) => F.peso) ? med3(preenche(frames.map((F) => F.peso?.y ?? NaN))) : cl(g(15, 'y'))).map((y, i) => y - cy[i])
   const chao = percentile(by, 0.92), curso = chao - percentile(by, 0.05), n = frames.length
   if (!(curso > 0.5 * T)) return []
   const u = by.map((y) => (chao - y) / curso), incl = ox.map((x, i) => (Math.atan2(Math.abs(x - qx[i]), qy[i] - oy[i]) * 180) / Math.PI)
@@ -171,7 +176,9 @@ export function saidaDoChao(frames, s) {
 }
 /** Põe a medida da saída nas repetições (tabela, revisão e vídeo saem daqui). */
 export function aplicaSaida(reps, frames, id, s) {
-  const alvo = id === 'sumo' ? 'hipfirst' : 'together', L = saidaDoChao(frames, s)
+  // câmera na mão: só o trecho das repetições (antes, o aluno se ajeita e a câmera procura o quadro)
+  const uso = frames.some((F) => F.cam) && reps.length ? frames.filter((F) => F.t >= reps[0].t0 - 2.5 && F.t <= reps[reps.length - 1].t1 + 0.3) : frames
+  const alvo = id === 'sumo' ? 'hipfirst' : 'together', L = saidaDoChao(uso, s)
   for (const r of reps) {
     const m = L.find((x) => x.tj >= r.t0 - 1.5 && x.tj <= r.tx), c = r.checks.find((x) => x.id === alvo)
     if (!m || !c) continue
@@ -190,6 +197,7 @@ export function marcaPeso(frames, A, w, h, id, s) {
   frames.forEach((F, i) => {
     delete F.peso
     const m = temMao ? { mx: mx[i], my: my[i] } : { mx: null, my: null }
+    if (A && !A.pos[i]) return
     if (A) F.peso = { x: (A.pos[i].x * F.W) / w, y: (A.pos[i].y * F.H) / h, anilha: true, ...m }
     else if (temMao) F.peso = { x: mx[i], y: my[i], anilha: false, ...m }
   })

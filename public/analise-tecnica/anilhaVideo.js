@@ -19,6 +19,38 @@ export function preenche(v) {
   if (a >= 0) for (let j = a + 1; j < o.length; j++) o[j] = o[a]
   return o
 }
+/** Quanto a câmera andou em cada quadro (px do cinza), pelo fundo: vídeo na mão acompanha o aluno e a imagem toda escorrega. Câmera parada = tudo zero.
+ *  Lê uns 6 quadros por segundo e completa o resto em linha reta. */
+export function camera(cz, w, h, frames) {
+  const n = cz.length, xs = Array(n).fill(NaN), ys = Array(n).fill(NaN), L = 8, J = 8, pts = []
+  // moldura da imagem: o meio é o aluno, e o fundo de cima e dos lados é o que diz se a câmera andou
+  for (let i = 0; i < 9; i++) for (let j = 0; j < 14; j++) { const x = Math.round(((i + 0.5) * w) / 9), y = Math.round(((j + 0.5) * h) / 14); if (y < 0.45 * h || i < 1 || i > 7) pts.push([x, y]) }
+  const forca = (g, x, y) => { let e = 0; for (let k = -L; k <= L; k += 2) for (let m = -L; m <= L; m += 2) { const i = (y + k) * w + x + m; e += Math.abs(g[i + 1] - g[i - 1]) + Math.abs(g[i + w] - g[i - w]) } return e }
+  const pega = (g) => pts.filter(([x, y]) => x > L + 1 && y > L + 1 && x < w - L - 2 && y < h - L - 2).map(([x, y]) => ({ x, y, e: forca(g, x, y) })).sort((a, b) => b.e - a.e).slice(0, 24).map((p) => ({ ...p, q: recorte(g, w, h, p.x, p.y, L, 2) }))
+  let X = 0, Y = 0, px = 0, py = 0, molde = null, ult = -9
+  for (let i = 0; i < n; i++) {
+    const g = cz[i]
+    if (!g || (i < n - 1 && frames[i].t - ult < 0.15)) continue
+    ult = frames[i].t
+    if (!molde) { molde = pega(g); xs[i] = 0; ys[i] = 0; continue }
+    const V = []
+    for (const m of molde) {
+      let b = 0.7, bx = null, by = 0
+      for (let a = -J; a <= J; a++) for (let c = -J; c <= J; c++) { const z = recorte(g, w, h, m.x + px + a, m.y + py + c, L, 2); if (!z) continue; let u = 0; for (let k = 0; k < z.length; k++) u += z[k] * m.q[k]; u -= 0.006 * Math.hypot(a, c); if (u > b) { b = u; bx = px + a; by = py + c } } // fundo repetido (piso, ripas): na dúvida, o menor movimento
+      if (bx != null) V.push([bx, by])
+    }
+    // o deslocamento que mais pedaços do fundo confirmam.
+    const votos = (v) => V.filter((u) => Math.abs(u[0] - v[0]) <= 1 && Math.abs(u[1] - v[1]) <= 1)
+    let g0 = null
+    for (const v of V) { const k = votos(v), p = k.length; if (!g0 || p > g0.p) g0 = { p, k } }
+    if (g0 && g0.k.length >= 4) { px = g0.k.reduce((t, v) => t + v[0], 0) / g0.k.length; py = g0.k.reduce((t, v) => t + v[1], 0) / g0.k.length }
+    xs[i] = X + px; ys[i] = Y + py
+    const rx = Math.round(px), ry = Math.round(py)
+    if (V.length < 12 || Math.hypot(px, py) > 8) { X += px; Y += py; px = 0; py = 0; molde = pega(g) } else { px = rx; py = ry }
+  }
+  const dx = preenche(xs), dy = preenche(ys)
+  return { dx, dy, anda: Math.max(...dx) - Math.min(...dx) > 6 || Math.max(...dy) - Math.min(...dy) > 6 }
+}
 const recorte = (g, w, h, cx, cy, L, p) => {
   if (cx - L < 0 || cy - L < 0 || cx + L >= w || cy + L >= h) return null
   const o = []; let m = 0
@@ -52,37 +84,42 @@ function centro(cz, w, h, A, r) {
 }
 
 /** cz: imagens em cinza (uma por quadro ou null), w×h. Devolve por quadro { x, y, r } em pixels do cinza, ou null se nenhuma anilha acompanha o aluno. */
-export function achaAnilha(cz, w, h, frames, parte = 'shoulder') {
+export function achaAnilha(cz, w, h, frames, parte = 'shoulder', cam = null, reps = []) {
   const kx = w / frames[0].W, ky = h / frames[0].H
   const P = (F, p) => { const q = F.lm && mid(F, p, 'both'); return q ? { x: q.x * kx, y: q.y * ky } : null }
   const Ts = frames.map((F) => { const o = P(F, 'shoulder'), q = P(F, 'hip'); return o && q ? Math.hypot(o.x - q.x, o.y - q.y) : NaN }), T = percentile(Ts, 0.9)
   if (!(T > 12)) return null
-  const bruto = frames.map((F) => P(F, parte)?.y ?? NaN)
-  const ry = preenche(limpa(bruto, 0.35 * T)), hx = med(frames.map((F) => P(F, 'hip')?.x ?? NaN))
+  // câmera na mão: tudo é comparado no lugar do fundo, não da imagem
+  const mx_ = (i) => (cam?.anda ? cam.dx[i] : 0), my_ = (i) => (cam?.anda ? cam.dy[i] : 0)
+  const bruto = frames.map((F, i) => (P(F, parte)?.y ?? NaN) - my_(i))
+  const ry = preenche(limpa(bruto, 0.35 * T)), hx = med(frames.map((F, i) => (P(F, 'hip')?.x ?? NaN) - mx_(i)))
   if (percentile(ry, 0.95) - percentile(ry, 0.05) < 0.4 * T) return null
   // quadros de busca espalhados no vídeo
-  const N = Math.min(26, frames.length), ks = []
-  for (let i = 0; i < N; i++) { let j = Math.round(((i + 0.5) * frames.length) / N); while (j < frames.length && !cz[j]) j++; if (j < frames.length && !ks.includes(j)) ks.push(j) }
+  // com a câmera andando, só o trecho das repetições: antes e depois o aluno se ajeita e a câmera procura o quadro
+  const util = frames.map((_, i) => i).filter((i) => !cam?.anda || !reps.length || (frames[i].t >= reps[0].t0 - 1 && frames[i].t <= reps[reps.length - 1].t1 + 0.3))
+  const N = Math.min(26, util.length), ks = []
+  for (let i = 0; i < N; i++) { let j = util[Math.min(util.length - 1, Math.round(((i + 0.5) * util.length) / N))]; while (j < frames.length && !cz[j]) j++; if (j < frames.length && !ks.includes(j)) ks.push(j) }
   const C = []
   for (const j of ks) {
     const cy = h / 2
     // região: até 2 troncos do quadril para os lados, altura toda
-    for (const c of circulos(cz[j], w, h, { x: hx, y: cy - T / 2 }, { x: hx, y: cy + T / 2 }, 12, { x: hx, y: cy }, { rx: 2 * T, ry: h })) if (c.cob >= 0.7) C.push({ ...c, j })
+    const X = hx + mx_(j)
+    for (const c of circulos(cz[j], w, h, { x: X, y: cy - T / 2 }, { x: X, y: cy + T / 2 }, 12, { x: X, y: cy }, { rx: 2 * T, ry: h })) if (c.cob >= 0.7) C.push({ ...c, j, X: c.x - mx_(j), Y: c.y - my_(j) })
   }
   // par (quadro com o aluno embaixo, quadro com ele em cima) → reta "altura da anilha × altura do aluno"; ganha a que explica mais quadros
   const H = []
   for (const a of C) for (const b of C) {
-    const d = ry[a.j] - ry[b.j], dy = a.y - b.y
-    if (d < 0.35 * T || dy < 0.25 * T || dy > 2.2 * d || dy < 0.3 * d || Math.abs(a.x - b.x) > 0.5 * T || Math.abs(a.r - b.r) > 0.25 * a.r) continue
-    const m = dy / d, mx = (a.x - b.x) / d, por = {}
+    const d = ry[a.j] - ry[b.j], dy = a.Y - b.Y
+    if (d < 0.35 * T || dy < 0.25 * T || dy > 2.2 * d || dy < 0.3 * d || Math.abs(a.X - b.X) > 0.5 * T || Math.abs(a.r - b.r) > 0.25 * a.r) continue
+    const m = dy / d, mx = (a.X - b.X) / d, por = {}
     for (const c of C) {
-      const y = b.y + m * (ry[c.j] - ry[b.j]), x = b.x + mx * (ry[c.j] - ry[b.j]), e = Math.hypot((c.x - x) / 0.18, (c.y - y) / 0.3) / T
+      const y = b.Y + m * (ry[c.j] - ry[b.j]), x = b.X + mx * (ry[c.j] - ry[b.j]), e = Math.hypot((c.X - x) / 0.18, (c.Y - y) / 0.3) / T
       if (e < 1 && Math.abs(c.r - a.r) < 0.25 * a.r) { const v = c.v * (1 - 0.5 * e); if (!por[c.j] || v > por[c.j].v2) por[c.j] = { ...c, v2: v } }
     }
     const L = Object.values(por), s = L.reduce((t, c) => t + c.v2, 0)
     if (L.length < Math.max(4, 0.3 * ks.length)) continue
-    const ig = H.find((q) => Math.abs(q.b.x - b.x) < 0.25 * T && Math.abs(q.yb - (b.y - m * ry[b.j])) < 0.3 * T && Math.abs(q.m - m) < 0.35)
-    if (!ig) H.push({ s, L, m, b, yb: b.y - m * ry[b.j] }); else if (s > ig.s) Object.assign(ig, { s, L, m, b, yb: b.y - m * ry[b.j] })
+    const ig = H.find((q) => Math.abs(q.b.X - b.X) < 0.25 * T && Math.abs(q.yb - (b.Y - m * ry[b.j])) < 0.3 * T && Math.abs(q.m - m) < 0.35)
+    if (!ig) H.push({ s, L, m, b, yb: b.Y - m * ry[b.j] }); else if (s > ig.s) Object.assign(ig, { s, L, m, b, yb: b.Y - m * ry[b.j] })
   }
   if (!H.length) return null
   H.sort((a, b) => b.s - a.s)
@@ -103,10 +140,11 @@ export function achaAnilha(cz, w, h, frames, parte = 'shoulder') {
       const A = best.L.map((d) => ({ j: d.j, ...alinha(d, q0) })).filter((d) => d.n > 0.55)
       if (A.length < 4) continue
       // sobe com o aluno?
-      const mx = med(A.map((d) => ry[d.j])), my = med(A.map((d) => d.y))
+      for (const d of A) d.Y = d.y - my_(d.j)
+      const mx = med(A.map((d) => ry[d.j])), my = med(A.map((d) => d.Y))
       let sxy = 0, sxx = 0, syy = 0
-      for (const d of A) { sxy += (ry[d.j] - mx) * (d.y - my); sxx += (ry[d.j] - mx) ** 2; syy += (d.y - my) ** 2 }
-      const cor = sxy / (Math.sqrt(sxx * syy) || 1), anda = Math.max(...A.map((d) => d.y)) - Math.min(...A.map((d) => d.y))
+      for (const d of A) { sxy += (ry[d.j] - mx) * (d.Y - my); sxx += (ry[d.j] - mx) ** 2; syy += (d.Y - my) ** 2 }
+      const cor = sxy / (Math.sqrt(sxx * syy) || 1), anda = Math.max(...A.map((d) => d.Y)) - Math.min(...A.map((d) => d.Y))
       if (cor < 0.7 || anda < 0.25 * T || sxy / sxx < 0.3) continue
       const s = A.reduce((t, d) => t + d.n, 0) * cor
       if (!fica || s > fica.s) fica = { s, A, r, L, p }
@@ -137,6 +175,8 @@ export function achaAnilha(cz, w, h, frames, parte = 'shoulder') {
     }
   }
   const xs = preenche(limpa(out.map((o) => o?.x ?? NaN), 0.15 * T, 3)), ys = preenche(limpa(out.map((o) => o?.y ?? NaN), 0.3 * T, 3))
+  // antes da primeira e depois da última vez em que ela foi vista, não marca
+  const i0 = out.findIndex(Boolean), i1 = n - 1 - [...out].reverse().findIndex(Boolean)
   const m3 = (v, i) => (v[Math.max(0, i - 1)] + v[i] + v[Math.min(n - 1, i + 1)]) / 3
-  return { r: o.r, k: o.k, T, sementes: sem.length, lidos: out.filter(Boolean).length / n, pos: xs.map((_, i) => ({ x: m3(xs, i), y: m3(ys, i) })) }
+  return { r: o.r, k: o.k, T, sementes: sem.length, lidos: out.filter(Boolean).length / n, pos: xs.map((_, i) => (i < i0 || i > i1 ? null : { x: m3(xs, i), y: m3(ys, i) })) }
 }
