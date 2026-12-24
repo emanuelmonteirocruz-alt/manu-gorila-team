@@ -4,32 +4,23 @@
 import { Anilha } from './anilha.js'
 
 export const COM_BARRA = ['stiff', 'terra', 'sumo']
-/** Exercícios em que o peso é marcado e seguido no vídeo. */
-export const COM_PESO = [...COM_BARRA, 'agachamento', 'remada']
 const SHIN_M = 0.4 // canela em metros (só para pôr o tornozelo no 3D)
 const med = (v) => { const s = [...v].sort((a, b) => a - b); return s[s.length >> 1] }
 
 export class Perna {
   constructor() { this.zera() }
-  /** vista: ângulo da câmera; fx: quanto a imagem em cinza foi esticada na horizontal (na diagonal a anilha vira elipse; esticada, volta a ser círculo). */
-  zera(vista = 'lado', fx = 1) { this.vista = vista; this.fx = fx; this.t = null; this.dm = []; this.dmId = null; this.certa = null; this.l = [{ em: [], an: null }, { em: [], an: null }]; this.a = new Anilha() }
+  zera() { this.t = null; this.dm = []; this.dmId = null; this.certa = null; this.l = [{ em: [], an: null }, { em: [], an: null }]; this.a = new Anilha() }
 
   /** F: quadro; g: cinza w×h (null sem imagem); lado: perna da câmera. Corrige os pontos e preenche F.barra = { x, y, frente, d } (d em canelas). */
-  push(F, g, w, h, lado, id = 'terra') {
+  push(F, g, w, h, lado) {
     const t = F.t
-    if (this.t != null && (t < this.t || t - this.t > 1)) this.zera(this.vista, this.fx)
+    if (this.t != null && (t < this.t || t - this.t > 1)) this.zera()
     this.t = t
     if (!F.lm) return F
     const lm = (F.lm = F.lm.slice()), wl = (F.wl = F.wl ? F.wl.slice() : null)
     const P = (i) => ({ x: lm[i].x * F.W, y: lm[i].y * F.H }), V = (i) => lm[i].visibility ?? 0
-    if (this.vista === 'frente') {
-      // de frente a barra é a linha entre as mãos (no agachamento, entre os ombros)
-      const [a, b] = id === 'agachamento' ? [11, 12] : [15, 16]
-      if (Math.min(V(a), V(b)) >= 0.5) { const p = P(a), q = P(b); F.peso = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2, anilha: false } }
-      return F
-    }
-    if (COM_BARRA.includes(id)) for (const s of [0, 1]) this.pe(F, lm, wl, P, V, s, t)
-    this.barra(F, g, w, h, P, V, lado, t, id)
+    for (const s of [0, 1]) this.pe(F, lm, wl, P, V, s, t)
+    this.barra(F, g, w, h, P, V, lado, t)
     return F
   }
 
@@ -72,16 +63,15 @@ export class Perna {
   }
 
   /** Centro da anilha (ou da mão, sem anilha à vista) e distância até a frente da canela, na altura da barra. */
-  barra(F, g, w, h, P, V, s, t, id) {
-    const n = this.l[s].an, k = F.H / h, kx = F.W / w, [om, qu, jo, to, pu] = [11, 23, 25, 27, 15].map((i) => i + s)
-    const vis = V(pu) >= 0.5, a = P(17 + s), b = P(19 + s), o = P(om), q = P(qu), T = Math.hypot(o.x - q.x, o.y - q.y)
-    // agachamento: a barra anda com o ombro (a mão some atrás da anilha)
-    const mao = id === 'agachamento' ? (V(om) >= 0.5 ? o : null) : vis ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } : null
+  barra(F, g, w, h, P, V, s, t) {
+    const n = this.l[s].an, k = F.W / w, [om, qu, jo, to, pu] = [11, 23, 25, 27, 15].map((i) => i + s)
+    const vis = V(pu) >= 0.5, a = P(17 + s), b = P(19 + s), mao = vis ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } : null
+    const o = P(om), q = P(qu), T = Math.hypot(o.x - q.x, o.y - q.y)
     let an = null
     if (g && V(om) >= 0.5 && V(qu) >= 0.5) {
-      const e = (p) => ({ x: p.x / kx, y: p.y / k })
+      const e = (p) => ({ x: p.x / k, y: p.y / k })
       an = this.a.push(g, w, h, t, e(o), e(q), mao ? e(mao) : null)
-      if (an) an = { x: an.x * kx, y: an.y * k, cob: an.cob, id: an.id }
+      if (an) an = { x: an.x * k, y: an.y * k, cob: an.cob, id: an.id }
       // só é anilha se for um círculo quase inteiro e andar grudada na mão; senão vale a mão
       if (an && mao) {
         if (an.id !== this.dmId) { this.dm = []; this.dmId = an.id }
@@ -93,8 +83,6 @@ export class Perna {
       } else if (an && !this.dm.length) an = null
     }
     const B = an ?? mao
-    if (B) F.peso = { x: B.x, y: B.y, anilha: !!an, mx: mao?.x ?? null, my: mao?.y ?? null }
-    if (!COM_BARRA.includes(id)) return
     if (!B || !n?.firme || V(jo) < 0.5 || V(qu) < 0.5) return
     const J = P(jo), A = P(to), dir = Math.sign(n.f.x - n.c.x) || 1
     const [c, d] = B.y < J.y ? [q, J] : [J, A], u = Math.max(0, Math.min(1, (B.y - c.y) / (d.y - c.y || 1)))
