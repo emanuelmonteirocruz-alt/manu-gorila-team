@@ -117,7 +117,7 @@ function camHelp(e) {
 }
 
 async function startCamera() {
-  stopStream(); S.alvo = null
+  stopStream(); S.alvo = null; S.revisao = null; S.trecho = null
   const v = $('vid')
   const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: S.facing }, width: { ideal: 1280 }, height: { ideal: 720 } } })
   S.stream = stream
@@ -365,6 +365,7 @@ function guardarRevisao() {
 const mmss = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`
 
 async function analyzeUpload(v) {
+  keepAwake(true)
   const ex = S.ex, W = v.videoWidth, H = v.videoHeight, T0 = S.trim?.a ?? 0, dur = S.trim?.b ?? v.duration
   const cv = $('cv'), ctx = cv.getContext('2d')
   cv.width = W; cv.height = H
@@ -1092,6 +1093,7 @@ async function finish() {
 
 /** Gera o vídeo anotado do vídeo enviado (reproduz em tempo normal sobre o canvas e grava), com guias opcionais fixas no vídeo. */
 async function renderExport(opts) {
+  keepAwake(true)
   const v = $('vid'), cv = $('cv'), ctx = cv.getContext('2d')
   const report = S.sess, sum = S.entry, W = v.videoWidth, H = v.videoHeight
   // o vídeo anotado cobre só a execução (sem andar até a barra nem soltar), dentro do corte feito
@@ -1133,6 +1135,7 @@ async function renderExport(opts) {
   v.pause()
   await stopRecording()
   S.sess = report; S.mode = 'done'; S.auto = false
+  keepAwake(false)
   if (S.abort || !S.recBlob) { renderReport(); show('report'); toast('Não foi possível gerar o vídeo neste navegador.'); return }
   sum.repRows = report.reps.map((r) => ({ ...sum.repRows.find((x) => x.n === r.n), t0: Math.max(0, r.t0), t1: Math.max(0, r.t1), guide: null }))
   sum.baked = { path: !!opts.path, target: !!opts.target }
@@ -1330,7 +1333,7 @@ function renderReport(cmpDays = null) {
     $('rvSh').onclick = () => shareVideo(S.recBlob, vname(sum.id, S.recBlob))
     $('rvDl').onclick = () => download(S.recBlob, vname(sum.id, S.recBlob))
   }
-  document.querySelectorAll('[data-rv]').forEach((c) => { c.onchange = () => { S.revisao[+c.dataset.rv].keep = c.checked } })
+  document.querySelectorAll('[data-rv]').forEach((c) => { c.onchange = () => { S.revisao[+c.dataset.rv].keep = c.checked; if (S.recBlob) { S.recBlob = null; S.entry && (S.entry.baked = false); toast('Revisão mudou: gere o vídeo de novo.'); renderReport() } } })
   document.querySelectorAll('[data-rvv]').forEach((b) => { b.onclick = () => verErro(+b.dataset.rvv) })
   if ($('imgGen')) $('imgGen').onclick = () => imagemAluno(sum)
   if ($('pgGen')) $('pgGen').onclick = () => paginaAluno()
@@ -1388,9 +1391,11 @@ function linhas(ctx, txt, w) {
 /** Erro principal da série: checagem da linha do exercício que mais falhou (empate: maior peso). */
 function erroPrincipal(reps, ex, sum) {
   const fora = (k) => (sum.lateral && k.frontalOnly) || (sum.diag && !k.diag)
+  // o que o treinador descartou na revisão não entra
+  const descartado = (id) => { const l = (S.revisao ?? []).filter((x) => x.id === id); return l.length > 0 && l.every((x) => !x.keep) }
   let best = null
   for (const k of ex.checks) {
-    if (!k.pat || fora(k)) continue
+    if (!k.pat || fora(k) || descartado(k.id)) continue
     const falhas = reps.filter((r) => { const c = r.checks.find((x) => x.id === k.id); return c?.measured && !c.ok })
     if (falhas.length && (!best || falhas.length > best.falhas.length || (falhas.length === best.falhas.length && k.weight > best.k.weight))) best = { k, falhas }
   }

@@ -20,7 +20,6 @@ export const BANK = {
   bulgaro: { nome: 'Búlgaro / afundo', alias: ['búlgaro', 'bulgaro', 'afundo', 'passada'], equip: 'Halteres ou barra', cam: 'De lado',
     erros: [
       E_('trunk', { usa: 'trunk', seg: TR, alvo: { p: 'shoulder', d: 'cima' }, msg: 'Peito pro alto' }),
-      E_('joelho', { regra: { m: 'joelhoAlemPe', op: '>', v: 0.18 }, seg: [['hip', 'knee'], ['knee', 'ankle']], alvo: { p: 'knee', d: 'baixo-tras' }, msg: 'Desce para baixo, não frente.' }),
     ] },
   terra: { nome: 'Levantamento terra', alias: ['terra', 'deadlift', 'terra convencional'], equip: 'Barra', cam: 'De lado',
     erros: [
@@ -250,7 +249,7 @@ export class Corretor {
     const ys = this.hist.map((x) => x.y), mov = Math.max(...ys) - Math.min(...ys) > 0.12
     if (mov) {
       this.still = null
-      this.ep ??= { t0: t, min: h.y / tr, max: h.y / tr, errs: new Set() }
+      this.ep ??= { t0: t, min: h.y / tr, max: h.y / tr, errs: new Set(), meas: new Set() }
       this.ep.min = Math.min(this.ep.min, h.y / tr); this.ep.max = Math.max(this.ep.max, h.y / tr)
     } else if (this.ep) {
       this.still ??= t
@@ -263,6 +262,9 @@ export class Corretor {
     if (!ep || ep.max - ep.min < 0.3) return // movimento pequeno demais para ser uma execução
     this.eps.push({ t0: ep.t0, t1: fimT })
     if (ep.errs.size) { this.prevBad = [...ep.errs]; return }
+    // "Certo" só quando o app mediu de fato e a tabela também aprova; sem medição ou sem regra, não diz nada
+    const reps = this.sessRef?.reps ?? [], ult = reps.at(-1)
+    if (!this.def.erros.length || !ep.meas.size || (ult?.lineFails?.length ?? 0) > 0) { this.prevBad = null; return }
     this.ver = { tipo: this.prevBad ? 'corrigido' : 'certo', until: t + VEREDITO, segs: this.prevBad }
     this.prevBad = null
   }
@@ -282,7 +284,7 @@ export class Corretor {
 
   push(F, sess) {
     if (F === this.last || !sess) return this.out
-    this.last = F
+    this.last = F; this.sessRef = sess
     const t = F.t
     if (F.lm) this.exec(F)
     const ativos = []
@@ -295,8 +297,9 @@ export class Corretor {
     for (const e of this.def.erros) {
       const st = (this.st[e.id] ??= { on: false, win: [], at: 0 })
       const fz = this.forcar?.[e.id]
-      let v = fz ? fz.some(([a, b]) => t >= a && t <= b + 0.4) : F.lm && !aviso && this.ep && this.dentro(t) ? this.viol(e, F, sess) : null
+      let v = fz ? fz.some(([a, b]) => t >= a && t <= b + 0.4) : F.lm && !aviso && (this.ep || sess.cur) && this.dentro(t) ? this.viol(e, F, sess) : null
       if (v && this.ignorar.some((x) => x.id === e.id && t >= x.t0 - 0.3 && t <= (x.t1 ?? x.t0 + 1) + 0.3)) v = false
+      if (v != null) this.ep?.meas.add(e.id)
       if (v != null) { st.win.push({ t, v }); if (st.win.length > N_JANELA) st.win.shift() } // ponto oculto não entra na janela
       const n = st.win.filter((x) => x.v).length
       if (!st.on && n >= M_ERRO) { // 4 dos últimos 6 quadros com o erro: confirma
