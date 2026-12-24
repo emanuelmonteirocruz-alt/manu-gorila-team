@@ -225,6 +225,7 @@ export class Corretor {
     this.ver = null
     this.out = { ativos: [], cores: {}, verdes: [], ver: null }
     this.janelas = null // [t0, t1] das repetições contadas (vídeo enviado): fora delas não acusa, como a tabela
+    this.erradas = null // repetições reprovadas (vídeo enviado): nelas não aparece "Certo" nem verde fora do trecho do erro
     this.forcar = null // { idDoErro: [[t0, t1], …] }: erro que a tabela mediu (vídeo enviado) aparece exatamente nesses trechos
   }
 
@@ -282,6 +283,7 @@ export class Corretor {
     const ep = this.ep, fimT = this.still ?? t; this.ep = null; this.still = null
     if (!ep || ep.max - ep.min < 0.3) return // movimento pequeno demais para ser uma execução
     this.eps.push({ t0: ep.t0, t1: fimT })
+    if (this.erradas?.some(([a, b]) => a < t && b > ep.t0)) { this.prevBad = null; return }
     if (ep.errs.size) { this.prevBad = [...ep.errs]; return }
     // "Certo" só quando o app mediu de fato e a tabela também aprova; sem medição ou sem regra, não diz nada
     const reps = this.sessRef?.reps ?? [], ult = reps.at(-1)
@@ -319,6 +321,7 @@ export class Corretor {
       const st = (this.st[e.id] ??= { on: false, win: [], at: 0 })
       const fz = this.forcar?.[e.id]
       let v = fz ? fz.some(([a, b]) => t >= a && t <= b + 0.4) : F.lm && !aviso && (this.ep || sess.cur) && this.dentro(t) ? this.viol(e, F, sess) : null
+      const semVerde = this.erradas?.some(([a, b]) => t >= a && t <= b)
       const perto = !fz && v === false && this.perto
       if (v && this.ignorar.some((x) => x.id === e.id && t >= x.t0 - 0.3 && t <= (x.t1 ?? x.t0 + 1) + 0.3)) v = false
       if (v != null) this.ep?.meas.add(e.id)
@@ -334,11 +337,11 @@ export class Corretor {
       // sem medida neste quadro o segmento fica branco: a cor só aparece quando há o que dizer
       if (st.on || (v != null && (this.ep || sess.cur) && this.dentro(t) && st.win.length >= 3)) {
         const c = st.on ? 2 : st.win.filter((x) => x.p).length >= M_ERRO ? 1 : 0
-        for (const [a, b] of e.seg) cores[`${a}-${b}`] = Math.max(cores[`${a}-${b}`] ?? 0, c)
+        if (c || !semVerde) for (const [a, b] of e.seg) cores[`${a}-${b}`] = Math.max(cores[`${a}-${b}`] ?? 0, c)
       }
       if (st.on) { ativos.push(e); this.ep?.errs.add(e.id); if (this.msgHold?.e === e) this.msgHold.ate = Math.max(this.msgHold.ate, t + 0.3) }
     }
-    if (this.ver && t > this.ver.until) this.ver = null
+    if (this.ver && (t > this.ver.until || this.erradas?.some(([a, b]) => t >= a && t <= b + 1))) this.ver = null
     const verdes = this.ver?.segs ? this.def.erros.filter((e) => this.ver.segs.includes(e.id)) : []
     const msg = ativos[0] ?? (this.msgHold && t < this.msgHold.ate ? this.msgHold.e : null) // a frase fica lida na tela mesmo que o erro seja rápido
     if (msg && !ativos.includes(msg)) for (const [a, b] of msg.seg) if (cores[`${a}-${b}`] === 0) delete cores[`${a}-${b}`] // frase de erro na tela: a mesma parte não fica verde

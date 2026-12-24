@@ -6,19 +6,19 @@ const MOVE = 0.25 // a barra só é reconhecida depois de se mover isso na verti
 const K = 5
 
 /** Círculos (votação pela direção da borda) até 1,5 tronco do ombro e não além do meio do tronco para o lado do quadril. */
-export function circulos(g, w, h, omb, qua, n = K, mao = null) {
+export function circulos(g, w, h, omb, qua, n = K, mao = null, caixa = null) {
   const T = Math.hypot(omb.x - qua.x, omb.y - qua.y)
   if (T < 12) return []
   const ux = (qua.x - omb.x) / T, uy = (qua.y - omb.y) / T
   const r0 = Math.max(5, Math.round(RMIN * T)), r1 = Math.round(RMAX * T), nr = r1 - r0 + 1
   // com a mão dada (stiff, terra): a anilha está junto dela
   const cen = mao ?? omb, raio = mao ? 0.4 * T : 1.5 * T
-  const vale = mao ? (x, y) => Math.hypot(x - mao.x, y - mao.y) <= raio : (x, y) => { const dx = x - omb.x, dy = y - omb.y; const d = Math.hypot(dx, dy); return d <= 1.5 * T && d >= 0.45 * T && dx * ux + dy * uy <= 0.5 * T }
+  const vale = caixa ? (x, y) => Math.abs(x - mao.x) <= caixa.rx && Math.abs(y - mao.y) <= caixa.ry : mao ? (x, y) => Math.hypot(x - mao.x, y - mao.y) <= raio : (x, y) => { const dx = x - omb.x, dy = y - omb.y; const d = Math.hypot(dx, dy); return d <= 1.5 * T && d >= 0.45 * T && dx * ux + dy * uy <= 0.5 * T }
   const ac = new Float32Array(w * h), bordas = []
   for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
     const i = y * w + x
     const gx = g[i + 1] - g[i - 1], gy = g[i + w] - g[i - w], m = Math.hypot(gx, gy)
-    if (m < 28 || Math.hypot(x - cen.x, y - cen.y) > raio + r1) continue
+    if (m < 28 || (caixa ? Math.abs(x - cen.x) > caixa.rx + r1 : Math.hypot(x - cen.x, y - cen.y) > raio + r1)) continue
     const nx = gx / m, ny = gy / m
     bordas.push(x, y, nx, ny)
     for (const s of [1, -1]) for (let r = r0; r <= r1; r++) {
@@ -33,7 +33,7 @@ export function circulos(g, w, h, omb, qua, n = K, mao = null) {
   // dos mais votados, fica quem tem borda na volta toda: anilha é um círculo inteiro; braço, rosto e banco, só pedaços
   const SET = 24, volta = new Uint8Array(SET * nr), ini = []
   for (const c of cand) {
-    if (ini.length >= 24) break
+    if (ini.length >= (caixa ? 60 : 24)) break
     if (!ini.some((o) => Math.hypot(o.x - c.x, o.y - c.y) < 0.1 * T)) ini.push(c)
   }
   const mede = (c) => {
@@ -54,7 +54,7 @@ export function circulos(g, w, h, omb, qua, n = K, mao = null) {
   ini.forEach(mede)
   // acerta o centro dos melhores: é dele que sai a distância da barra
   const passo = Math.max(1, Math.round(0.04 * T))
-  for (const c of [...ini].sort((p, q) => q.v - p.v).slice(0, 6)) {
+  for (const c of [...ini].sort((p, q) => q.v - p.v).slice(0, caixa ? 0 : 6)) {
     if (!c.v) continue
     for (let p = passo, voltas = 0; p >= 1 && voltas < 14; voltas++) {
       let m = c

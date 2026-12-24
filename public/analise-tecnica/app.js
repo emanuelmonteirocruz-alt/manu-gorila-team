@@ -1,7 +1,7 @@
 import * as E from './engine.js'
 import { Corretor, deFrente, vistaCamera, BANK } from './bank.js'
 import { Perna, COM_BARRA, COM_PESO } from './perna.js'
-import { TRES, anguloCamera, preparaVista, dicas } from './vista.js'
+import { TRES, anguloCamera, preparaVista, aplicaSaida, ladoVisto, dicas } from './vista.js'
 
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0'
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task'
@@ -56,7 +56,7 @@ function cinza(v, W, H, fx = 1) {
 /** Segue o peso (centro da anilha ou mão) e, no stiff e nas terras, firma o pé e mede a distância da barra até a canela. */
 function segueBarra(F, v) {
   if (!COM_PESO.includes(S.ex?.id) || !F.lm || (perna.vista === 'lado' && deFrente(F))) return F
-  try { const { g, w, h } = perna.vista === 'frente' ? {} : cinza(v, F.W, F.H, perna.fx), s = sessSide(); return perna.push(F, g, w, h, s === 'both' ? ladoEstavel(F) : s === 1 ? 1 : 0, S.ex.id) } catch { return F }
+  try { const { g, w, h } = perna.vista === 'frente' ? {} : cinza(v, F.W, F.H), s = sessSide(); return perna.push(F, g, w, h, s === 'both' ? ladoEstavel(F) : s === 1 ? 1 : 0, S.ex.id, S.source === 'file') } catch { return F }
 }
 
 // ───────────────────────── vídeos salvos no aparelho (IndexedDB; o histórico fica no localStorage)
@@ -410,7 +410,7 @@ async function openFile(f) {
   v.src = v._url
   v.loop = false
   S.source = 'file'; S.auto = true; S.abort = false; S.mode = 'scan'; S.alvo = null; S.prevLm = null; perna.zera()
-  S.revisao = null; S.trecho = null
+  S.revisao = null; S.trecho = null; S.ladoCam = null
   S.sess = null; S.recBlob = null; S.rec = null; S.recNote = 'Vídeo enviado: use "Gerar vídeo anotado" para criar o vídeo com a análise.'
   S.tsBase = S.lastTs + 1000
   $('fTitle').textContent = `${S.ex.name} — analisando o vídeo`
@@ -460,14 +460,19 @@ const mmss = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart
 async function ajustaVista(v, oks, side) {
   const ex = S.ex
   if (!TRES.includes(ex.id)) return
-  const lado = S.sess.side === 'both' ? (S.sess.ladoDes ?? side) : side
-  const c = preparaVista(S.frames, ex.id, lado)
+  const lado = ladoVisto(S.frames, side)
+  S.ladoCam = lado
+  uploadStage('Procurando a anilha…', 0.97); await idle()
+  const cz = S.frames.map((F) => F.cz ?? null), g0 = cz.find(Boolean)
+  const c = preparaVista(S.frames, ex.id, lado, g0 ? cz.map((q) => q?.g ?? null) : null, g0?.w, g0?.h)
+  for (const F of S.frames) delete F.cz
   S.vista = c.vista; S.diag = c.vista === 'diagonal'; S.frente = c.vista === 'frente'
-  if (c.vista === 'lado') return
+  if (c.vista === 'lado') { S.sess.flush(); if (['terra', 'sumo'].includes(ex.id)) aplicaSaida(S.sess.reps, S.frames, ex.id, lado); return }
   S.sess = new E.Session(ex, { side, heightCm: num('height'), diag: S.diag, frente: S.frente }); S.cor = new Corretor(ex, { diag: S.diag, frente: S.frente })
   for (const F of oks) S.sess.calibrate(F)
   for (const F of S.frames) { S.sess.push(F); S.cor.push(F, S.sess) }
   S.sess.flush()
+  if (S.diag && ['terra', 'sumo'].includes(ex.id)) aplicaSaida(S.sess.reps, S.frames, ex.id, lado)
   // foto de cada repetição no ponto extremo
   for (const r of S.sess.reps) {
     const F = S.frames.reduce((a, b) => (Math.abs(b.t - r.tx) < Math.abs(a.t - r.tx) ? b : a))
@@ -521,7 +526,7 @@ async function analyzeUpload(v) {
   // 2) análise completa
   // câmera fora do perfil: na diagonal só as medidas que valem nesse ângulo; de frente/de costas (ou sem medida que valha) só repetições e tempos
   const tres = TRES.includes(ex.id), cam0 = tres ? anguloCamera(oks) : null
-  if (tres) perna.zera(cam0.vista, cam0.fx)
+  if (tres) perna.zera(cam0.vista)
   const vista = !tres && pedeLado(ex) ? vistaCamera(oks) : 'lado'
   S.vista = vista === 'diagonal' && !ex.checks.some((k) => k.diag) ? 'frente' : vista
   S.obliquo = S.vista === 'frente'; S.diag = S.vista === 'diagonal'; S.frente = false
@@ -818,8 +823,8 @@ function skeleton(ctx, F, bad, k = 1, cores = {}) {
   const u = U(F.W, F.H) * k
   const ex = S.ex
   const sd0 = sessSide()
-  const both = S.frente || ((sd0 === 'both' || ex.view === 'frontal') && deFrente(F))
-  const sd = sd0 === 'both' ? ladoEstavel(F) : sd0
+  const both = S.frente || (!(S.source === 'file' && S.vista && TRES.includes(ex.id)) && (sd0 === 'both' || ex.view === 'frontal') && deFrente(F))
+  const sd = S.source === 'file' && S.ladoCam != null ? S.ladoCam : sd0 === 'both' ? ladoEstavel(F) : sd0
   const sides = both ? [0, 1] : [sd]
   const arm = ['elbow', 'wrist'].some((p) => ex.joint.includes(p)) || ex.key.part === 'wrist'
   const P = (part, s) => { const p = F.lm[E.IDX[part][s]]; return p && (p.visibility ?? 0) >= 0.3 ? { x: p.x * F.W * k, y: p.y * F.H * k } : null }
@@ -1267,7 +1272,7 @@ async function renderExport(opts) {
   const rows = report.reps.map((r) => packRep(r, 0))
   const fresh = new E.Session(S.ex, { side: S.sideUsed, heightCm: num('height'), diag: S.diag, frente: S.frente })
   S.cor = S.obliquo ? null : new Corretor(S.ex, { diag: S.diag, frente: S.frente, ignorar: (S.revisao || []).filter((x) => !x.keep) })
-  if (S.cor) { S.cor.janelas = report.reps.map((r) => [r.t0, r.t1]); S.cor.forcar = trechosDaTabela(report.reps) }
+  if (S.cor) { S.cor.janelas = report.reps.map((r) => [r.t0, r.t1]); S.cor.forcar = trechosDaTabela(report.reps); S.cor.erradas = report.reps.filter((r) => r.lineFails?.length || (S.revisao ?? []).some((l) => l.keep && l.t0 <= r.t1 && l.t1 >= r.t0)).map((r) => [r.t0 - 1.5, r.t1]) }
   for (const F of S.calibFrames || []) fresh.calibrate(F)
   S.abort = false; S.auto = true; S.source = 'file'; S.mode = 'running'; S.flash = null; S.live = null; S.plumbBuf = []; S.sess = fresh; S.showPath = false
   cv.width = W; cv.height = H

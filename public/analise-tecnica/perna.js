@@ -15,10 +15,11 @@ export class Perna {
   zera(vista = 'lado', fx = 1) { this.vista = vista; this.fx = fx; this.t = null; this.dm = []; this.dmId = null; this.certa = null; this.l = [{ em: [], an: null }, { em: [], an: null }]; this.a = new Anilha() }
 
   /** F: quadro; g: cinza w×h (null sem imagem); lado: perna da câmera. Corrige os pontos e preenche F.barra = { x, y, frente, d } (d em canelas). */
-  push(F, g, w, h, lado, id = 'terra') {
+  push(F, g, w, h, lado, id = 'terra', guarda = false) {
     const t = F.t
     if (this.t != null && (t < this.t || t - this.t > 1)) this.zera(this.vista, this.fx)
     this.t = t
+    if (guarda && g) F.cz = { g, w, h }
     if (!F.lm) return F
     const lm = (F.lm = F.lm.slice()), wl = (F.wl = F.wl ? F.wl.slice() : null)
     const P = (i) => ({ x: lm[i].x * F.W, y: lm[i].y * F.H }), V = (i) => lm[i].visibility ?? 0

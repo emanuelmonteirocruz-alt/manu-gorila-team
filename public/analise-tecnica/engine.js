@@ -343,8 +343,8 @@ export const EXERCISES = [
     required: ['shoulder', 'hip', 'knee', 'ankle', 'wrist'],
     tip: { angle: 'De lado (perfil), câmera a 90° do aluno', dist: '2,5 a 3,5 m', height: 'Na altura do joelho/quadril (~70 cm), celular na vertical e apoiado' },
     checks: [
-      chk('lockout', 'Quadril estendido no topo', 20, 'quadril ≥ 160°', 'Termina em pé, quadril à frente', 'Terminar em pé com o quadril estendido (160° ou mais na câmera)',
-        (r, c) => { const v = measure(r.samples, (F) => jointAngle(F, HIP, c.side), MAX); return v == null ? null : R(v, Math.round(v) >= 160, deg(v)) }),
+      chk('lockout', 'Quadril estendido no topo', 20, 'quadril ≥ 165°', 'Termina em pé, quadril à frente', 'Terminar em pé com o quadril estendido (165° ou mais na câmera)',
+        (r, c) => { const v = measure(r.samples, (F) => jointAngle(F, HIP, c.side), MAX); return v == null ? null : R(v, Math.round(v) >= 165, deg(v)) }),
       chk('close', 'Barra perto das pernas', 25, 'até 13 cm da canela', 'Barra raspando a perna', 'Manter a barra encostada nas pernas durante a subida',
         (r, c) => {
           const b = barraR(r.samples, 0.32); if (b || r.samples[0]?.F.fx) return b
@@ -352,7 +352,7 @@ export const EXERCISES = [
           return v == null || !c.torso ? null : R(v / c.torso, v / c.torso <= 0.25, pct(v / c.torso))
         },
         (F, c) => { if (F.barra) return F.barra.d == null ? null : F.barra.d <= 0.32 ? { ok: true } : { ok: false, bones: [['elbow', 'wrist']], msg: 'Barra longe da canela' }; const w = pt(F, 'wrist', c.side), a = pt(F, 'ankle', c.side); if (!w || !a || !c.torso) return null; const v = Math.abs(w.x - a.x) / c.torso; return v <= 0.25 ? { ok: true } : { ok: false, bones: [['elbow', 'wrist']], msg: `Barra longe da perna: ${pct(v)} do tronco` } }),
-      chk('together', 'Quadril e ombro sobem juntos', 20, 'quadril sobe ≤ 15% do tronco a mais que o ombro na 1ª metade da subida', 'Peito e quadril sobem juntos', 'Não deixar o quadril subir antes do peito na saída do chão',
+      chk('together', 'Quadril e ombro sobem juntos', 20, 'tronco deita ≤ 6° na saída do chão', 'Peito e quadril sobem juntos', 'Não deixar o quadril subir antes do peito na saída do chão',
         (r) => {
           const L = hipLead([...(r.rise ?? []), ...r.con])
           return L == null ? null : { ...R(L.v, L.v <= HIP_LEAD, pct(Math.max(0, L.v))), win: L.win, hr: L.hr, sr: L.sr }
@@ -399,7 +399,7 @@ export const EXERCISES = [
         (F) => { const v = trunkLean(F, 'both', false); return v == null ? null : v <= 6 ? { ok: true } : { ok: false, bones: [['shoulder', 'hip']], msg: `Tronco pendendo ${deg(v)}` } }),
       chk('level', 'Barra nivelada', 15, 'desnível ≤ 10% do tronco', 'Barra reta', 'Puxar com os dois braços igual, barra nivelada',
         (r, c) => { const v = measure(r.samples, (F) => { const a = pt(F, 'wrist', 0), b = pt(F, 'wrist', 1); return a && b ? Math.abs(a.y - b.y) : null }, (x) => percentile(x, 0.9)); const T = r.samples[0]?.F.zero?.tronco ?? c.torso; return v == null || !T ? null : R(v / T, v / T <= 0.1, pct(v / T)) }),
-      chk('hipfirst', 'Quadril sobe junto com o ombro', 25, 'quadril não adianta mais de 30% sobre o ombro', 'Quadril e ombro sobem juntos', 'Subir com quadril e ombro juntos: se o quadril sobe antes e o tronco fica baixo, a subida vira um stiff. Empurrar o chão com os pés',
+      chk('hipfirst', 'Quadril sobe junto com o ombro', 25, 'tronco deita ≤ 6° na saída do chão', 'Quadril e ombro sobem juntos', 'Subir com quadril e ombro juntos: se o quadril sobe antes e o tronco fica baixo, a subida vira um stiff. Empurrar o chão com os pés',
         (r) => {
           const L = riseLead(r.con)
           if (!L) return null
@@ -588,7 +588,7 @@ export const EXERCISES = [
         (r, c) => { const v = measure(r.samples, (F) => jointAngle(F, KNEE, c.side), RANGE); return v == null ? null : R(v, Math.round(v) <= 25, deg(v)) }),
       chk('close', 'Barra perto das pernas', 15, 'até 8 cm da canela', 'Barra raspando a perna', 'Deslizar a barra rente às coxas e canelas',
         (r, c) => { const b = barraR(r.samples, 0.2); if (b || r.samples[0]?.F.fx) return b; const v = measure(r.samples, (F) => { const w = pt(F, 'wrist', c.side), a = pt(F, 'ankle', c.side); return w && a ? Math.abs(w.x - a.x) : null }, MAX); return v == null || !c.torso ? null : R(v / c.torso, v / c.torso <= 0.3, pct(v / c.torso)) }),
-      angGE('lockout', 'Quadril estendido no topo', 15, 'quadril', HIP, 155, 'Termina em pé', 'Terminar em pé com o quadril estendido (155° ou mais na câmera)', (r) => r.end),
+      angGE('lockout', 'Quadril estendido no topo', 15, 'quadril', HIP, 160, 'Termina em pé', 'Terminar em pé com o quadril estendido (160° ou mais na câmera)', (r) => r.end),
       trunkBackMax('arch', 'Sem jogar o tronco para trás', 10, 10, 'Termina reto', 'No topo, parar com o tronco vertical, sem inclinar para trás', (r) => r.end),
       eccCheck(1.5, 15, 'Desce em 3 tempos'),
     ],
