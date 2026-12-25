@@ -83,8 +83,9 @@ function centro(cz, w, h, A, r) {
   return best
 }
 
-/** cz: imagens em cinza (uma por quadro ou null), w×h. Devolve por quadro { x, y, r } em pixels do cinza, ou null se nenhuma anilha acompanha o aluno. */
-export function achaAnilha(cz, w, h, frames, parte = 'shoulder', cam = null, reps = []) {
+/** esc: tamanho da anilha procurada (menor que 1 = a do lado de longe, na diagonal).
+ *  cz: imagens em cinza (uma por quadro ou null), w×h. Devolve por quadro { x, y, r } em pixels do cinza, ou null se nenhuma anilha acompanha o aluno. */
+export function achaAnilha(cz, w, h, frames, parte = 'shoulder', cam = null, reps = [], esc = 1) {
   const kx = w / frames[0].W, ky = h / frames[0].H
   const P = (F, p) => { const q = F.lm && mid(F, p, 'both'); return q ? { x: q.x * kx, y: q.y * ky } : null }
   const Ts = frames.map((F) => { const o = P(F, 'shoulder'), q = P(F, 'hip'); return o && q ? Math.hypot(o.x - q.x, o.y - q.y) : NaN }), T = percentile(Ts, 0.9)
@@ -104,7 +105,7 @@ export function achaAnilha(cz, w, h, frames, parte = 'shoulder', cam = null, rep
     const cy = h / 2
     // região: até 2 troncos do quadril para os lados, altura toda
     const X = hx + mx_(j)
-    for (const c of circulos(cz[j], w, h, { x: X, y: cy - T / 2 }, { x: X, y: cy + T / 2 }, 12, { x: X, y: cy }, { rx: 2 * T, ry: h })) if (c.cob >= 0.7) C.push({ ...c, j, X: c.x - mx_(j), Y: c.y - my_(j) })
+    for (const c of circulos(cz[j], w, h, { x: X, y: cy - (esc * T) / 2 }, { x: X, y: cy + (esc * T) / 2 }, 12, { x: X, y: cy }, { rx: 2 * T, ry: h })) if (c.cob >= 0.7) C.push({ ...c, j, X: c.x - mx_(j), Y: c.y - my_(j) })
   }
   // par (quadro com o aluno embaixo, quadro com ele em cima) → reta "altura da anilha × altura do aluno"; ganha a que explica mais quadros
   const H = []
@@ -159,7 +160,7 @@ export function achaAnilha(cz, w, h, frames, parte = 'shoulder', cam = null, rep
   // antes da primeira e depois da última vez em que ela foi vista, não marca
   const i0 = out.findIndex(Boolean), i1 = n - 1 - [...out].reverse().findIndex(Boolean)
   const m3 = (v, i) => (v[Math.max(0, i - 1)] + v[i] + v[Math.min(n - 1, i + 1)]) / 3
-  return { r: o.r, k: o.k, T, sementes: sem.length, lidos: out.filter(Boolean).length / n, pos: xs.map((_, i) => (i < i0 || i > i1 ? null : { x: m3(xs, i), y: m3(ys, i) })) }
+  return { r: o.r, k: o.k, T, nota: fica.s / ks.length, sementes: sem.length, lidos: out.filter(Boolean).length / n, pos: xs.map((_, i) => (i < i0 || i > i1 ? null : { x: m3(xs, i), y: m3(ys, i) })) }
 }
 
 /** Segue a imagem a partir de cada quadro certo (sem: { j, x, y, q }), para frente e para trás; fica a melhor nota. */
@@ -335,4 +336,53 @@ export function anilhaPresa(cz, w, h, P, T) {
   // onde a imagem não mostra (anilha cortada na beirada), a distância vem dos quadros vizinhos
   const X = preenche(D.map((m, i) => (m ? m.x - P[i].x : NaN))), Y = preenche(D.map((m, i) => (m ? m.y - P[i].y : NaN)))
   return D.filter(Boolean).length < 0.3 * util.length ? null : P.map((q, i) => q && { x: q.x + X[i] + o.x, y: q.y + Y[i] + o.y })
+}
+
+/** Câmera de frente: a anilha de um lado (lado -1 = esquerda, 1 = direita da imagem). De frente ela aparece em perspectiva, com a pilha atrás, e não é um círculo.
+ *  Vale o que, ao lado do corpo, sobe e desce junto com as mãos (o fundo fica parado). mao: { x, y } das mãos em px do cinza, por quadro; T: tronco em pé.
+ *  Devolve a posição por quadro, ou null = não achou com segurança. */
+export function anilhaDoLado(cz, w, h, frames, mao, T, lado) {
+  const my = preenche(limpa(mao.map((m) => m?.y ?? NaN), 0.35 * T)), mx = med(mao.map((m) => m?.x ?? NaN))
+  const ok = my.map((_, i) => i).filter((i) => cz[i] && mao[i]), alto = percentile(my, 0.1), baixo = percentile(my, 0.95)
+  if (ok.length < 10 || !(baixo - alto > 0.5 * T)) return null
+  const pega = (l, n) => Array.from({ length: Math.min(n, l.length) }, (_, i) => l[Math.floor(((i + 0.5) * l.length) / Math.min(n, l.length))])
+  const cima = ok.filter((i) => my[i] < alto + 0.12 * T), meio = ok.filter((i) => my[i] > alto + 0.35 * (baixo - alto)), jt = cima[cima.length >> 1]
+  const js = [...pega(cima, 3), ...pega(meio, 7)].filter((j) => j !== jt), L = Math.max(6, Math.round(0.28 * T)), p = L > 9 ? 2 : 1
+  if (jt == null || js.length < 6) return null
+  // melhor lugar do molde q perto de (x, y)
+  const busca = (j, q, x, y, gx, gy) => {
+    let b = -1, bx = x, by = y
+    const t = (X, Y) => { const z = recorte(cz[j], w, h, X, Y, L, p); if (!z) return; let u = 0; for (let i = 0; i < z.length; i++) u += z[i] * q[i]; if (u > b) { b = u; bx = X; by = Y } }
+    for (let Y = y - gy; Y <= y + gy; Y += 2) for (let X = x - gx; X <= x + gx; X += 2) t(X, Y)
+    const cx = bx, cy = by
+    for (let Y = cy - 1; Y <= cy + 1; Y++) for (let X = cx - 1; X <= cx + 1; X++) t(X, Y)
+    return { j, x: bx, y: by, n: b }
+  }
+  const passo = Math.max(3, Math.round(0.11 * T)), G = []
+  for (let a = 1.1 * T; a <= 3.4 * T; a += passo) for (let e = -0.7 * T; e <= 0.8 * T; e += passo) {
+    const x = Math.round(mx + lado * a), y = Math.round(my[jt] + e), q = recorte(cz[jt], w, h, x, y, L, p)
+    if (!q) continue
+    let s = 0, par = 0
+    const A = js.map((j) => busca(j, q, x, Math.round(y + my[j] - my[jt]), Math.round(0.3 * T), Math.round(0.2 * T)))
+    for (const c of A) { s += c.n; const z = recorte(cz[c.j], w, h, x, y, L, p); if (z && my[c.j] - my[jt] > 0.25 * T) { let u = 0; for (let i = 0; i < z.length; i++) u += z[i] * q[i]; par = Math.max(par, 0) + u } }
+    s /= A.length; par /= A.filter((c) => my[c.j] - my[jt] > 0.25 * T).length || 1
+    if (s > 0.55 && s - par > 0.15) G.push({ x, y, s, A })
+  }
+  if (G.length < 5) return null
+  // o maior grupo de pontos vizinhos é a anilha
+  let gr = []
+  const livre = new Set(G)
+  for (const g of G) if (livre.has(g)) { const f = [g], o = []; livre.delete(g); while (f.length) { const c = f.pop(); o.push(c); for (const d of livre) if (Math.hypot(d.x - c.x, d.y - c.y) < 1.6 * passo) { livre.delete(d); f.push(d) } } if (o.length > gr.length) gr = o }
+  if (gr.length < 5) return null
+  const cx = med(gr.map((g) => g.x)), cy = med(gr.map((g) => g.y)), c0 = gr.reduce((a, b) => (Math.hypot(a.x - cx, a.y - cy) <= Math.hypot(b.x - cx, b.y - cy) ? a : b))
+  const A = [{ j: jt, x: c0.x, y: c0.y, n: 1 }, ...c0.A.filter((c) => c.n > 0.5)], r = (Math.max(...gr.map((g) => g.y)) - Math.min(...gr.map((g) => g.y))) / 2 + 0.6 * L
+  if (A.length < 5) return null
+  const o = centro(cz, w, h, A, Math.max(0.3 * T, Math.min(0.65 * T, r)))
+  const sem = A.map((c) => ({ j: c.j, x: Math.round(c.x + o.x), y: Math.round(c.y + o.y) })).map((c) => ({ ...c, q: recorte(cz[c.j], w, h, c.x, c.y, L, p) })).filter((c) => c.q).sort((a, b) => a.j - b.j)
+  if (sem.length < 4) return null
+  const out = segue(sem, cz, w, h, frames, L, p, T), n = cz.length
+  if (out.filter(Boolean).length < 0.6 * n) return null
+  const xs = preenche(limpa(out.map((q) => q?.x ?? NaN), 0.15 * T, 3)), ys = preenche(limpa(out.map((q) => q?.y ?? NaN), 0.3 * T, 3)), i0 = out.findIndex(Boolean), i1 = n - 1 - [...out].reverse().findIndex(Boolean)
+  const m3 = (v, i) => (v[Math.max(0, i - 1)] + v[i] + v[Math.min(n - 1, i + 1)]) / 3
+  return xs.map((_, i) => (i < i0 || i > i1 ? null : { x: m3(xs, i), y: m3(ys, i) }))
 }

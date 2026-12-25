@@ -1,7 +1,7 @@
 // Ângulo da câmera (lado, diagonal, frente) e o que muda em cada um. Sem DOM: testável em Node.
 // Roda depois da leitura do vídeo, com todos os quadros na mão: a referência é o próprio aluno em pé, mesmo que ele só fique em pé no fim da 1ª repetição.
 import { pt, mid, torsoPx, percentile } from './engine.js'
-import { achaAnilha, camera, limpa, preenche } from './anilhaVideo.js'
+import { achaAnilha, anilhaDoLado, camera, limpa, preenche } from './anilhaVideo.js'
 
 /** Exercícios lidos nos três ângulos. */
 export const TRES = ['agachamento', 'terra', 'stiff', 'remada', 'sumo']
@@ -63,7 +63,6 @@ export function preparaFrente(frames, id, r, soConta = false) {
   const torto = r < 0.75 // câmera ainda um pouco de lado: a barra reta já aparece inclinada
   const zero = {
     tronco: eT || m((F) => torsoPx(F, 'both')),
-    nivel: torto ? m((F) => (pt(F, 'wrist', 0)?.y ?? NaN) - (pt(F, 'wrist', 1)?.y ?? NaN)) || 0 : 0,
     centro: torto ? m((F) => mid(F, 'hip', 'both')?.x - mid(F, 'ankle', 'both')?.x) || 0 : 0,
   }
   for (const F of frames) {
@@ -78,20 +77,92 @@ export function preparaFrente(frames, id, r, soConta = false) {
   }
 }
 
+/** De frente, curvado e de cabeça baixa, o modelo embola o corpo no começo. Até o primeiro momento em que o corpo encaixa e fica encaixado (0,3 s),
+ *  nada é desenhado (F.oculto). Só esconde o começo: se o corpo nunca encaixa, ou só depois de um terço do vídeo, não mexe. A contagem não muda. */
+export function escondeInicio(frames) {
+  const y = (F, p) => mid(F, p, 'both')?.y ?? NaN, larg = (F, p) => { const a = pt(F, p, 0), b = pt(F, p, 1); return a && b ? Math.abs(a.x - b.x) : NaN }
+  const V = frames.filter((F) => F.lm), O = percentile(V.map((F) => larg(F, 'shoulder')), 0.6), T = percentile(V.map((F) => y(F, 'hip') - y(F, 'shoulder')), 0.9), C = percentile(V.map((F) => y(F, 'ankle') - y(F, 'knee')), 0.7)
+  if (!(O > 0 && T > 0 && C > 0)) return
+  const bom = (F) => !!F.lm && larg(F, 'shoulder') > 0.7 * O && larg(F, 'shoulder') < 1.4 * O && y(F, 'hip') - y(F, 'shoulder') > 0.42 * T && y(F, 'ankle') - y(F, 'knee') > 0.6 * C && y(F, 'knee') >= y(F, 'hip') - 0.1 * T && y(F, 'ear') < y(F, 'shoulder')
+  const i = frames.findIndex((F, k) => bom(F) && frames.slice(k).filter((G) => G.t <= F.t + 0.3).every(bom))
+  const t0 = frames[0].t, fim = frames[frames.length - 1].t
+  for (let k = 0; k < frames.length; k++) delete frames[k].oculto
+  if (i > 0 && frames[i].t - t0 <= (fim - t0) / 3) for (let k = 0; k < i; k++) frames[k].oculto = true
+}
+/** De frente: o centro das duas anilhas, só para mostrar o caminho (não mede barra torta). Sem as duas, continua o meio das mãos. */
+function anilhasDeFrente(frames, cz, w, h) {
+  for (const F of frames) delete F.pesos
+  const kx = w / frames[0].W, ky = h / frames[0].H, mao = frames.map((F) => (F.peso && !F.oculto ? { x: F.peso.x * kx, y: F.peso.y * ky } : null)), T = percentile(frames.filter((F) => F.lm).map((F) => torsoPx(F, 'both')), 0.9) * ky
+  const L = [-1, 1].map((l) => anilhaDoLado(cz, w, h, frames, mao, T, l))
+  if (!L[0] || !L[1]) return
+  frames.forEach((F, i) => { if (L[0][i] && L[1][i]) F.pesos = L.map((p) => ({ x: p[i].x / kx, y: p[i].y / ky })) })
+}
+
+/** Terra e sumô: quando a cabeça sai da imagem ou a anilha tapa a perna, o modelo às vezes "dobra" o aluno (ombro na altura do quadril ou abaixo dele).
+ *  No terra isso não existe: essas leituras saem e o corpo passa de uma leitura boa para a outra (até 1,6 s). F.refeito = não serve para acusar erro. */
+export function desdobra(frames) {
+  const V = frames.filter((F) => F.lm), dados = (F) => { const o = mid(F, 'shoulder', 'both'), q = mid(F, 'hip', 'both'); return o && q ? { inc: (Math.atan2(Math.abs(o.x - q.x), q.y - o.y) * 180) / Math.PI, T: Math.hypot(o.x - q.x, o.y - q.y), o } : null }
+  const I = V.map((F) => dados(F)?.inc).filter((v) => v < 85)
+  if (I.length < 0.5 * V.length) return 0
+  const lim = Math.max(85, percentile(I, 0.9) + 15), ruim = frames.map((F) => { const d = F.lm && dados(F); return !d || d.inc > lim })
+  if (!frames.some((F, i) => F.lm && ruim[i])) return 0
+  // as leituras coladas numa dobrada também podem estar a caminho dela
+  const fora = ruim.map((r, i) => r || frames.some((G, j) => ruim[j] && G.lm && Math.abs(G.t - frames[i].t) <= 0.11))
+  let n = 0
+  for (let i = 0; i < frames.length;) {
+    if (!fora[i]) { i++; continue }
+    let j = i; while (j < frames.length && fora[j]) j++
+    const a = frames[i - 1], b = frames[j], tem = frames.slice(i, j).some((F, k) => F.lm && ruim[i + k])
+    // dobrada de verdade chega ou vai embora de um salto (ombro mais de meio tronco entre duas leituras); curvar devagar não é
+    const T = percentile(V.map((F) => torsoPx(F, 'both')), 0.7), salto = (p, q) => { const x = p?.lm && dados(p)?.o, z = q?.lm && dados(q)?.o; return x && z && Math.abs(p.t - q.t) < 0.4 ? Math.hypot(x.x - z.x, x.y - z.y) > 0.5 * T : false }
+    let pula = false
+    for (let k = Math.max(1, i); k <= Math.min(frames.length - 1, j); k++) if (salto(frames[k - 1], frames[k]) || (k > 1 && !frames[k - 1].lm && salto(frames[k - 2], frames[k]))) pula = true
+    if (tem && pula) for (let k = i; k < j; k++) {
+      const F = frames[k]
+      if (a && b && b.t - a.t <= 1.6) { const u = (F.t - a.t) / (b.t - a.t); F.lm = a.lm.map((p, q) => ({ ...p, x: p.x + (b.lm[q].x - p.x) * u, y: p.y + (b.lm[q].y - p.y) * u, visibility: Math.min(p.visibility ?? 0, b.lm[q].visibility ?? 0) })) } else F.lm = null
+      F.wl = null; F.refeito = true; delete F.peso; delete F.barra; n++
+    }
+    i = j
+  }
+  return n
+}
+
 /** Prepara os quadros para o ângulo do vídeo. cz: imagens em cinza w×h (null = sem). Devolve { vista, fx, anilha }. */
 export function preparaVista(frames, id, s, cz = null, w = 0, h = 0, reps = []) {
+  if (['terra', 'sumo'].includes(id)) desdobra(frames)
   const c = anguloCamera(frames)
-  if (c.vista === 'frente') { preparaFrente(frames, id, c.r); return c }
+  if (c.vista === 'frente') {
+    for (const l of [0, 1]) semSaltos(frames, l) // perna ou braço que troca de lado por um instante
+    preparaFrente(frames, id, c.r)
+    escondeInicio(frames)
+    if (id !== 'agachamento') {
+      for (const F of frames) { const a = F.lm && pt(F, 'wrist', 0), b = F.lm && pt(F, 'wrist', 1); if (a && b) F.peso = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, anilha: false }; else delete F.peso }
+      if (cz) anilhasDeFrente(frames, cz, w, h)
+    }
+    return c
+  }
   if (['terra', 'sumo'].includes(id)) { semSaltos(frames, s); firmaQuadril(frames, s) }
   if (cz) {
     const cam = camera(cz, w, h, frames)
     if (cam.anda) frames.forEach((F, i) => { F.cam = { x: (cam.dx[i] * F.W) / w, y: (cam.dy[i] * F.H) / h } })
     c.anilha = achaAnilha(cz, w, h, frames, id === 'remada' ? 'wrist' : 'shoulder', cam, reps)
+    // na diagonal, a anilha de perto pode estar cortada ou de topo: aí vale a do outro lado da barra (menor na imagem), só para mostrar o caminho
+    const visto = (A) => (A ? A.pos.filter(Boolean).length / A.pos.length : 0)
+    let B = null
+    if (c.vista === 'diagonal' && id !== 'agachamento' && !(visto(c.anilha) >= 0.8 && c.anilha.nota >= 0.5)) {
+      // o vídeo todo: a contagem de antes pode ter sido estragada pelas leituras ruins
+      for (const [e, parte] of [[0.6, 'shoulder'], [0.5, 'shoulder'], [0.55, 'wrist'], [0.7, 'wrist']]) if (!B) { const q = achaAnilha(cz, w, h, frames, parte, cam, [], e); if (q && visto(q) >= 0.8 && q.nota > (c.anilha ? c.anilha.nota + 0.05 : 0)) B = q }
+      if (B) c.anilha = null
+    }
+    c.longe = !!B;
     marcaPeso(frames, c.anilha, w, h, id, s)
+    for (const F of frames) delete F.pesos
+    if (B) frames.forEach((F, i) => { if (B.pos[i]) F.pesos = [{ x: (B.pos[i].x * F.W) / w, y: (B.pos[i].y * F.H) / h }] })
   }
   if (c.vista === 'diagonal') {
     for (const F of frames) F.fx = c.fx
     if (['terra', 'stiff'].includes(id)) barraDiagonal(frames, c.fx, s); else for (const F of frames) delete F.barra
+    if (c.longe) for (const F of frames) delete F.barra // sem a anilha de perto, a distância da barra na diagonal não é confiável
     if (id === 'sumo') preparaFrente(frames, id, c.r, true) // joelho aberto na diagonal engana o ângulo: conta pela altura do ombro
   }
   return c
@@ -181,7 +252,10 @@ export function aplicaSaida(reps, frames, id, s) {
   const alvo = id === 'sumo' ? 'hipfirst' : 'together', L = saidaDoChao(uso, s)
   for (const r of reps) {
     const m = L.find((x) => x.tj >= r.t0 - 1.5 && x.tj <= r.tx), c = r.checks.find((x) => x.id === alvo)
+    if (!m && c) { r.semSaida = true; Object.assign(c, { measured: false, ok: true }); r.lineChecks = r.checks.filter((x) => x.pat && x.measured); r.lineFails = r.lineChecks.filter((x) => !x.ok) } // saída do chão sem leitura: não acusa nem diz que está certo
     if (!m || !c) continue
+    const J = frames.filter((F) => F.t >= m.t0 && F.t <= m.t1)
+    if (J.filter((F) => F.refeito).length > 0.2 * J.length) { r.semSaida = true; Object.assign(c, { measured: false, ok: true }); r.lineChecks = r.checks.filter((x) => x.pat && x.measured); r.lineFails = r.lineChecks.filter((x) => !x.ok); continue } // leitura refeita bem na saída: não acusa
     Object.assign(c, { measured: true, diagOff: false, v: m.v, ok: m.v <= DEITA, txt: `${m.v > 0 ? '+' : ''}${Math.round(m.v)}°`, win: [m.t0, m.t1], hr: m.hr, sr: m.sr })
     r.lineChecks = r.checks.filter((x) => x.pat && x.measured); r.lineFails = r.lineChecks.filter((x) => !x.ok)
   }

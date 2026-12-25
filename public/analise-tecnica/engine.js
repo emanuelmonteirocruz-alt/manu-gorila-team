@@ -292,7 +292,6 @@ const barraR = (sm, lim0) => { const v = barraLonge(sm), lim = lim0 * (sm[0]?.F.
 /** Medidas da câmera de frente (só entram quando o vídeo é de frente). O que já vem torto do ângulo da câmera (F.zero, em pé) é descontado. */
 const FR = {
   joelhos: (F) => { const k0 = pt(F, 'knee', 0), k1 = pt(F, 'knee', 1), a0 = pt(F, 'ankle', 0), a1 = pt(F, 'ankle', 1); if (!F.zero || !k0 || !k1 || !a0 || !a1 || (F.sigF ?? 180) > 150) return null; const d = Math.abs(a0.x - a1.x); return d ? Math.abs(k0.x - k1.x) / d : null },
-  nivel: (F) => { const a = pt(F, 'wrist', 0), b = pt(F, 'wrist', 1); return a && b && F.zero ? Math.abs(a.y - b.y - F.zero.nivel) / F.zero.tronco : null },
   centro: (F) => { const h = mid(F, 'hip', 'both'), a = pt(F, 'ankle', 0), b = pt(F, 'ankle', 1); return h && a && b && F.zero ? Math.abs(h.x - (a.x + b.x) / 2 - F.zero.centro) / F.zero.tronco : null },
 }
 const deFr = (id, label, w, m, op, lim, crit, cue, fix, bones, msg) => {
@@ -304,7 +303,6 @@ const deFr = (id, label, w, m, op, lim, crit, cue, fix, bones, msg) => {
   return k
 }
 const frJoelhos = () => deFr('knees', 'Abertura dos joelhos', 25, 'joelhos', '>=', 0.85, 'distância joelhos/tornozelos ≥ 0,85', 'Joelhos para fora', 'Empurrar os joelhos para fora, na direção dos pés', [['hip', 'knee'], ['knee', 'ankle']], 'Joelhos fechando')
-const frNivel = () => deFr('level', 'Desnível da barra', 15, 'nivel', '<=', 0.1, 'desnível ≤ 10% do tronco', 'Barra reta', 'Puxar com os dois braços igual, barra nivelada', [['wrist', 'wrist']], 'Barra torta')
 const frCentro = () => deFr('centro', 'Desvio lateral do quadril', 15, 'centro', '<=', 0.12, 'desvio ≤ 12% do tronco', 'Peso igual nas duas pernas', 'Manter o quadril no meio dos dois pés, sem fugir para um lado', [['shoulder', 'hip'], ['hip', 'knee']], 'Quadril para um lado')
 
 export const EXERCISES = [
@@ -397,8 +395,6 @@ export const EXERCISES = [
         (r, c) => { const v = measure(r.samples, (F) => (c.torso && torsoPx(F, 'both') < 0.6 * c.torso ? null : trunkLean(F, 'both', false)), (x) => percentile(x, 0.9)); // curvado para a câmera o tronco some: não mede
            return v == null ? null : R(v, Math.round(v) <= 6, deg(v)) },
         (F) => { const v = trunkLean(F, 'both', false); return v == null ? null : v <= 6 ? { ok: true } : { ok: false, bones: [['shoulder', 'hip']], msg: `Tronco pendendo ${deg(v)}` } }),
-      chk('level', 'Barra nivelada', 15, 'desnível ≤ 10% do tronco', 'Barra reta', 'Puxar com os dois braços igual, barra nivelada',
-        (r, c) => { const v = measure(r.samples, (F) => { const a = pt(F, 'wrist', 0), b = pt(F, 'wrist', 1); return a && b ? Math.abs(a.y - b.y) : null }, (x) => percentile(x, 0.9)); const T = r.samples[0]?.F.zero?.tronco ?? c.torso; return v == null || !T ? null : R(v / T, v / T <= 0.1, pct(v / T)) }),
       chk('hipfirst', 'Quadril sobe junto com o ombro', 25, 'tronco deita ≤ 6° na saída do chão', 'Quadril e ombro sobem juntos', 'Subir com quadril e ombro juntos: se o quadril sobe antes e o tronco fica baixo, a subida vira um stiff. Empurrar o chão com os pés',
         (r) => {
           const L = riseLead(r.con)
@@ -840,7 +836,7 @@ EXERCISES.find((e) => e.id === 'supinohalter').checks.push(
   umBraco('subida1', 'Subida completa', 15, '≥ 80% da melhor subida da série', 'Sobe até o fim', 'Subir todas as repetições até a mesma altura',
     (r) => { const v = measure(r.end.concat(r.samples.slice(-4)), (F) => F.braco?.u, MAX); return v == null ? null : R(v, v >= 0.8, pct(Math.min(1, v))) }))
 EXERCISES.find((e) => e.id === 'supinohalter').checks.find((c) => c.id === 'ecc').braco = true
-const FRONTAL_ONLY = { sumo: ['knees', 'stance', 'level', 'shift', 'sym'] }
+const FRONTAL_ONLY = { sumo: ['knees', 'stance', 'shift', 'sym'] }
 for (const ex of EXERCISES) {
   for (const k of ex.checks) {
     if (!FRONTAL_ONLY[ex.id]?.includes(k.id)) continue
@@ -850,17 +846,17 @@ for (const ex of EXERCISES) {
     if (lv) k.live = (F, c, cur) => (isLateral(F) ? null : lv(F, c, cur))
   }
 }
-for (const [id, l] of Object.entries({ agachamento: [frJoelhos, frCentro], terra: [frJoelhos, frNivel, frCentro], stiff: [frNivel, frCentro], remada: [frNivel] }))
+for (const [id, l] of Object.entries({ agachamento: [frJoelhos, frCentro], terra: [frJoelhos, frCentro], stiff: [frCentro] }))
   EXERCISES.find((e) => e.id === id).checks.push(...l.map((f) => f()))
 const LINE = {
   agachamento: ['depth', 'heel', 'path', 'knees', 'centro'],
-  sumo: ['knees', 'lockout', 'stance', 'kneeflex', 'level', 'hipfirst', 'hipline', 'heel'],
-  stiff: ['hinge', 'kneefix', 'close', 'lockout', 'arch', 'level', 'centro'],
+  sumo: ['knees', 'lockout', 'stance', 'kneeflex', 'hipfirst', 'hipline', 'heel'],
+  stiff: ['hinge', 'kneefix', 'close', 'lockout', 'arch', 'centro'],
   supino: ['depth', 'lockout'],
   supinohalter: ['depth', 'lockout', 'descida1', 'antebraco', 'subida1'],
   elevacao: ['height', 'cap', 'sway'],
-  remada: ['depth', 'hinge', 'sway', 'level'],
-  terra: ['together', 'lockout', 'knees', 'level', 'centro'],
+  remada: ['depth', 'hinge', 'sway'],
+  terra: ['together', 'lockout', 'knees', 'centro'],
   remadamaq: ['depth', 'sway'],
   remadauni: ['depth', 'sway'],
   extensora: ['lockout', 'sway'],
@@ -869,7 +865,7 @@ const LINE = {
 }
 const LINE_NOTE = {
   agachamento: 'Linha do exercício: coxa perto do paralelo, calcanhar apoiado e barra sobre o meio do pé. A inclinação do tronco e a posição do quadril variam com fêmur, tronco e mobilidade de tornozelo, por isso só são comparadas com o padrão do aluno. Profundidade parcial vs total deu hipertrofia de quadríceps semelhante em estudos de leg press; aqui a linha é convenção do agachamento.',
-  sumo: 'Linha do exercício: quadril conduzido na vertical do calcanhar (só de lado, limite provisório de 35% do tronco), quadril e ombro sobem juntos (se o quadril sobe antes, vira stiff), calcanhar no chão, base bem mais larga que a do convencional (~70 cm contra ~32 cm em Escamilla 2000, ou seja, mais de 1,25× a largura dos ombros), joelhos abertos na direção dos pés, saída com joelho dobrado e barra nivelada. As medidas de base, joelhos e barra só valem com a câmera de frente.',
+  sumo: 'Linha do exercício: quadril conduzido na vertical do calcanhar (só de lado, limite provisório de 35% do tronco), quadril e ombro sobem juntos (se o quadril sobe antes, vira stiff), calcanhar no chão, base bem mais larga que a do convencional (~70 cm contra ~32 cm em Escamilla 2000, ou seja, mais de 1,25× a largura dos ombros), joelhos abertos na direção dos pés, saída com joelho dobrado. As medidas de base, joelhos e barra só valem com a câmera de frente.',
   stiff: 'Linha do exercício: joelho quase fixo, movimento no quadril, barra rente às pernas e sem hiperextensão no topo. A profundidade exata depende da flexibilidade do posterior. Limites são convenção de treino.',
   supino: 'Linha do exercício: a barra desce até o cotovelo passar de ~95° e sobe até estender. Largura de pegada e arco variam por pessoa. A abertura do cotovelo só se mede com câmera de frente (use "Supino com halteres (de frente)").',
   supinohalter: 'Linha do exercício: cotovelos passam da linha do ombro na descida e o cotovelo estende no topo. Gravado do pé do banco, a abertura do cotovelo não é medida (o antebraço aponta para a câmera): confira olhando o vídeo.',
@@ -879,7 +875,7 @@ const LINE_NOTE = {
 // Medidas que valem com a câmera na diagonal: alturas, tempos, e inclinações com a horizontal corrigida pelo ângulo da câmera (F.fx).
 const DIAG = { terra: ['together', 'close', 'ecc'], sumo: ['hipfirst', 'ecc'], stiff: ['close', 'ecc'], agachamento: ['depth', 'trunk', 'ecc'], remada: ['hinge', 'sway', 'ecc'] }
 // De frente: as medidas próprias desse ângulo, a profundidade do agachamento (altura) e os tempos.
-const FRENTE = { agachamento: ['depth', 'ecc'], terra: ['ecc'], stiff: ['ecc'], remada: ['ecc'], sumo: ['knees', 'stance', 'shift', 'level', 'ecc'] }
+const FRENTE = { agachamento: ['depth', 'ecc'], terra: ['ecc'], stiff: ['ecc'], remada: ['ecc'], sumo: ['knees', 'stance', 'shift', 'ecc'] }
 for (const e of EXERCISES) {
   for (const c of e.checks) { c.pat = !!LINE[e.id]?.includes(c.id); c.diag = !!DIAG[e.id]?.includes(c.id); c.frente = !!c.soFrente || !!FRENTE[e.id]?.includes(c.id) }
   if (LINE_NOTE[e.id]) e.lineNote = LINE_NOTE[e.id]
@@ -891,7 +887,7 @@ const NEUTRAL = {
   'Quadril estendido no topo': 'Extensão do quadril no topo', 'Barra perto das pernas': 'Distância da barra às pernas', 'Quadril e ombro sobem juntos': 'Quadril à frente do ombro na saída',
   'Sem jogar o tronco para trás': 'Inclinação do tronco para trás no topo', 'Joelho estendido no topo': 'Extensão do joelho no topo', 'Joelhos abertos': 'Abertura dos joelhos',
   'Extensão completa no topo': 'Extensão no topo (joelho e quadril)', 'Simetria esquerda/direita': 'Diferença entre esquerda e direita', 'Tronco sem desviar para o lado': 'Inclinação lateral do tronco',
-  'Barra nivelada': 'Desnível da barra', 'Amplitude (descida)': 'Amplitude da descida', 'Barra estável': 'Desvio horizontal da barra', 'Quadril no banco': 'Movimento do quadril',
+  'Amplitude (descida)': 'Amplitude da descida', 'Barra estável': 'Desvio horizontal da barra', 'Quadril no banco': 'Movimento do quadril',
   'Braço estendido na volta': 'Extensão do braço na volta', 'Tronco parado': 'Oscilação do tronco', 'Ombros longe das orelhas': 'Distância ombro–orelha', 'Contração completa': 'Flexão máxima do cotovelo',
   'Extensão embaixo': 'Extensão do cotovelo embaixo', 'Cotovelo parado': 'Deslocamento do braço', 'Sem balanço do tronco': 'Oscilação do tronco', 'Altura': 'Altura do braço',
   'Sem passar do ombro': 'Altura máxima do braço', 'Cotovelo fixo': 'Variação do ângulo do cotovelo', 'Cotovelo travado no topo': 'Extensão do cotovelo no topo', 'Sem arquear em cima': 'Inclinação para trás no topo',

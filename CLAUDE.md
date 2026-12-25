@@ -63,3 +63,5 @@ O usuário escreve em português: responda em português, de forma curta.
 - Terra e sumô: "quadril antes do peito" = tronco deitando mais de 6° na saída do chão (`saidaDoChao` em `vista.js`). Quadril no topo: 165° terra, 160° stiff.
 - Leitura no recorte em volta do aluno (`detectPerto` em `app.js`). Limpezas contam **segundos**, não quadros (celular rápido lê 30/s, lento 10/s): testar nas duas velocidades.
 - Supino novo está só na branch `previa-supino`, aguardando decisão.
+- **Não medir nem acusar barra torta/desnível da barra** (decisão do Emanuel, 25/12: de frente, o ângulo da câmera já inclina a barra e gera alarme falso).
+- De frente: o ponto azul vai no centro das **duas anilhas** (`anilhaDoLado`), sem desenhar o começo enquanto o corpo está embolado (`escondeInicio`). Na diagonal com a anilha de perto cortada, vale a do outro lado (`achaAnilha` com `esc`), só para mostrar. Terra/sumô: corpo "dobrado" por leitura ruim é refeito entre leituras boas (`desdobra`) e não serve para acusar nem para dizer "Certo".

@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { bracoQueTrabalha, bracoVisto, firmaPernas, sinalAltura, preparaBraco } from '../../public/analise-tecnica/deitado.js'
 import { segueMao } from '../../public/analise-tecnica/anilhaVideo.js'
 
+import { desdobra, escondeInicio } from '../../public/analise-tecnica/vista.js'
+
 const W = 720, H = 1280, FPS = 10, T = 220
 /** Supino inclinado na imagem: braço 1 visível (sobe e desce 4 vezes); braço 0 tapado, com o cotovelo colado no ombro. */
 function quadros() {
@@ -55,5 +57,21 @@ describe('remada unilateral e agachamento com ajudante', () => {
     const F = Array.from({ length: 80 }, (_, i) => { const y = 400 + (i > 20 && i < 45 ? 150 * Math.sin(((i - 20) / 25) * Math.PI) : 0), lm = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.8, visibility: 1 })); return { t: i / 10, W, H, lm, pega: { x: 300, y } } })
     sinalAltura(F)
     expect(F[5].sigF).toBeGreaterThan(160); expect(F[32].sigF).toBeLessThan(140); expect(F[70].sigF).toBeGreaterThan(160)
+  })
+})
+
+describe('terra: leituras impossíveis', () => {
+  const corpo = (o, q, larg = 60) => { const lm = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, visibility: 1 })), poe = (i, x, y) => { lm[i] = { x: x / W, y: y / H, visibility: 1 } }
+    for (const s of [0, 1]) { const d = s ? -larg : larg; poe(7 + s, o.x + d / 2, o.y - 80); poe(11 + s, o.x + d, o.y); poe(23 + s, q.x + d * 0.7, q.y); poe(25 + s, 360 + d * 0.8, 800); poe(27 + s, 360 + d * 0.8, 980) } return lm }
+  it('corpo dobrado some e o aluno passa de uma leitura boa para a outra', () => {
+    const F = Array.from({ length: 40 }, (_, i) => ({ t: i / 10, W, H, lm: corpo({ x: 330, y: 300 }, { x: 460, y: 500 }) }))
+    for (let i = 18; i < 23; i++) F[i].lm = corpo({ x: 300, y: 560 }, { x: 600, y: 500 })
+    expect(desdobra(F)).toBeGreaterThanOrEqual(5)
+    expect(F[20].lm[11].y * H).toBeCloseTo(300, 0); expect(F[20].refeito).toBe(true); expect(F[5].refeito).toBeUndefined()
+  })
+  it('de frente, começo embolado não aparece', () => {
+    const F = Array.from({ length: 60 }, (_, i) => ({ t: i / 10, W, H, lm: i < 10 ? corpo({ x: 350, y: 480 }, { x: 360, y: 500 }, 10) : corpo({ x: 360, y: 400 }, { x: 360, y: 640 }) }))
+    escondeInicio(F)
+    expect(F.filter((f) => f.oculto).length).toBe(10)
   })
 })

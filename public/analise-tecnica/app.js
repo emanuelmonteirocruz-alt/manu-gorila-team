@@ -57,8 +57,9 @@ function cinza(v, W, H, fx = 1) {
 }
 /** Segue o peso (centro da anilha ou mão) e, no stiff e nas terras, firma o pé e mede a distância da barra até a canela. */
 function segueBarra(F, v) {
-  if (!COM_PESO.includes(S.ex?.id) || !F.lm || (perna.vista === 'lado' && deFrente(F))) return F
-  try { const { g, w, h } = perna.vista === 'frente' ? {} : cinza(v, F.W, F.H), s = sessSide(); return perna.push(F, g, w, h, s === 'both' ? ladoEstavel(F) : s === 1 ? 1 : 0, S.ex.id, S.source === 'file') } catch { return F }
+  if (!COM_PESO.includes(S.ex?.id) || !F.lm) return F
+  if (perna.vista === 'lado' && deFrente(F)) { if (S.source === 'file') try { F.cz = cinza(v, F.W, F.H) } catch {} return F } // a imagem fica guardada para achar as anilhas depois
+  try { const { g, w, h } = perna.vista === 'frente' && S.source !== 'file' ? {} : cinza(v, F.W, F.H), s = sessSide(); return perna.push(F, g, w, h, s === 'both' ? ladoEstavel(F) : s === 1 ? 1 : 0, S.ex.id, S.source === 'file') } catch { return F }
 }
 
 // ───────────────────────── vídeos salvos no aparelho (IndexedDB; o histórico fica no localStorage)
@@ -1069,21 +1070,22 @@ function skeleton(ctx, F, bad, k = 1, cores = {}) {
     ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2 * u
     ctx.beginPath(); ctx.arc(p.x, p.y, 5 * u, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
   }
-  peso(ctx, F, k, u, bad.has('wrist-ankle') ? 2 : cores['wrist-ankle'])
+  if (F.pesos) for (const l of [0, 1]) peso(ctx, F, k, u, null, (x) => x.pesos?.[l]) // de frente: as duas anilhas
+  else peso(ctx, F, k, u, bad.has('wrist-ankle') ? 2 : cores['wrist-ankle'])
 }
 /** Centro da anilha (ou da mão) com o rastro dos últimos segundos. */
-function peso(ctx, F, k, u, c) {
-  if (!F.peso || S.auto === 'lendo') return // durante a leitura a anilha ainda não foi achada: não marca nada
-  const L = (S.source === 'file' ? S.frames ?? [] : S.rastro ?? []).filter((x) => x.peso && x.t <= F.t && x.t > F.t - 2.5)
+function peso(ctx, F, k, u, c, de = (x) => x.peso) {
+  if (!de(F) || S.auto === 'lendo') return // durante a leitura a anilha ainda não foi achada: não marca nada
+  const L = (S.source === 'file' ? S.frames ?? [] : S.rastro ?? []).filter((x) => de(x) && !x.oculto && x.t <= F.t && x.t > F.t - 2.5)
   ctx.lineCap = 'round'; ctx.lineJoin = 'round'
-  const em = (q) => ({ x: (q.peso.x + (F.cam ? F.cam.x - (q.cam?.x ?? 0) : 0)) * k, y: (q.peso.y + (F.cam ? F.cam.y - (q.cam?.y ?? 0) : 0)) * k }) // câmera na mão: o rastro fica preso ao lugar, não à imagem
+  const em = (q) => ({ x: (de(q).x + (F.cam ? F.cam.x - (q.cam?.x ?? 0) : 0)) * k, y: (de(q).y + (F.cam ? F.cam.y - (q.cam?.y ?? 0) : 0)) * k }) // câmera na mão: o rastro fica preso ao lugar, não à imagem
   for (let i = 1; i < L.length; i++) {
     if (L[i].t - L[i - 1].t > 0.4) continue
     ctx.globalAlpha = 0.15 + 0.85 * (1 - (F.t - L[i].t) / 2.5); ctx.strokeStyle = AZUL; ctx.lineWidth = 4 * u
     ctx.beginPath(); const p = em(L[i - 1]), q = em(L[i]); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.stroke()
   }
   ctx.globalAlpha = 1
-  const x = F.peso.x * k, y = F.peso.y * k, z = L[L.length - 1]
+  const x = de(F).x * k, y = de(F).y * k, z = L[L.length - 1]
   if (z && F.t - z.t <= 0.6) { ctx.strokeStyle = AZUL; ctx.lineWidth = 4 * u; ctx.beginPath(); ctx.moveTo(em(z).x, em(z).y); ctx.lineTo(x, y); ctx.stroke() }
   ctx.strokeStyle = '#fff'; ctx.lineWidth = 3 * u; ctx.fillStyle = c ? COR[c] : AZUL
   ctx.beginPath(); ctx.arc(x, y, 9 * u, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
@@ -1121,7 +1123,7 @@ const OSSOS = {
   hipfirst: [['shoulder', 'hip'], ['hip', 'knee']], hipline: [['shoulder', 'hip'], ['hip', 'knee']],
   heel: [['ankle', 'heel'], ['heel', 'foot']], knees: [['hip', 'knee'], ['knee', 'ankle']], kneefix: [['hip', 'knee'], ['knee', 'ankle']],
   kneeflex: [['hip', 'knee'], ['knee', 'ankle']], stance: [['knee', 'ankle']],
-  path: [['elbow', 'wrist']], close: [['elbow', 'wrist']], level: [['elbow', 'wrist']],
+  path: [['elbow', 'wrist']], close: [['elbow', 'wrist']],
   height: [['shoulder', 'elbow']], cap: [['shoulder', 'elbow']], flare: [['shoulder', 'elbow']],
 }
 /** Osso que fica vermelho quando a repetição fecha fora do padrão; amplitude e extensão usam a articulação do exercício. */
@@ -1129,7 +1131,7 @@ const OSSOS = {
 const CURTO = {
   hipfirst: 'Quadril baixo, cabeça acima do quadril', together: 'Quadril baixo, cabeça acima do quadril', hipline: 'Quadril na vertical do calcanhar', sway: 'Tronco mexendo', hinge: 'Incline o tronco',
   trunk: 'Peito pra cima', shift: 'Tronco torto', arch: 'Não jogue pra trás', heel: 'Calcanhar no chão', knees: 'Joelhos pra fora',
-  kneefix: 'Trave o joelho', kneeflex: 'Dobre o joelho', stance: 'Abra a base', path: 'Barra reta', close: 'Barra colada', level: 'Barra torta',
+  kneefix: 'Trave o joelho', kneeflex: 'Dobre o joelho', stance: 'Abra a base', path: 'Barra reta', close: 'Barra colada',
   depth: 'Amplitude curta', extend: 'Estique o braço', lockout: 'Estenda tudo', height: 'Suba mais', cap: 'Subiu demais', flare: 'Feche o cotovelo',
 }
 const curto = (c, ex) => (c.id === 'depth' && ['agachamento', 'hack', 'bulgaro'].includes(ex.id) ? 'Desça mais' : c.id === 'extend' && ex.joint[1] === 'knee' ? 'Estique a perna' : CURTO[c.id] ?? c.cue ?? c.label)
@@ -1164,7 +1166,7 @@ function draw(ctx, F, G = F) {
   const est = sess && S.cor ? S.cor.push(F, sess) : { ativos: [] }
   const seg = (l) => new Set(l.flatMap((e) => e.seg.map(([a, b]) => `${a}-${b}`)))
   if (S.source !== 'file' && F.peso) { (S.rastro ??= []).push(F); if (S.rastro.length > 90) S.rastro.shift() }
-  if (G.lm) skeleton(ctx, G, seg(est.ativos), 1, est.cores)
+  if (G.lm && !G.oculto) skeleton(ctx, G, seg(est.ativos), 1, est.cores)
   if (!sess || S.mode === 'framing') return
   // topo: só exercício e fase
   const nome = S.ex.name.toUpperCase(), fase = est.exec ? 'Executando' : 'Preparando'
@@ -1289,7 +1291,7 @@ const CHECK_BONES = {
   trunk: [['shoulder', 'hip']], sway: [['shoulder', 'hip']], arch: [['shoulder', 'hip']], dipTrunk: [['shoulder', 'hip']], shift: [['shoulder', 'hip']], together: [['shoulder', 'hip']],
   arm: [['shoulder', 'elbow']], elbow: [['shoulder', 'elbow'], ['elbow', 'wrist']], knees: [['hip', 'knee'], ['knee', 'ankle']], heel: [['ankle', 'heel'], ['heel', 'foot']],
   hinge: [['shoulder', 'hip'], ['hip', 'knee']], kneefix: [['hip', 'knee'], ['knee', 'ankle']], kneetop: [['hip', 'knee'], ['knee', 'ankle']], feet: [['knee', 'ankle']], chin: [['shoulder', 'elbow']], lean: [['shoulder', 'hip']], open: [['shoulder', 'elbow']], back: [['shoulder', 'hip']],
-  close: [['elbow', 'wrist']], path: [['elbow', 'wrist']], level: [['elbow', 'wrist']], hips: [['shoulder', 'hip']], shrug: [['shoulder', 'elbow']],
+  close: [['elbow', 'wrist']], path: [['elbow', 'wrist']], hips: [['shoulder', 'hip']], shrug: [['shoulder', 'elbow']],
 }
 function failedBones(rep, ex) {
   const s = new Set()
@@ -1480,7 +1482,7 @@ async function finish() {
 function entre(a, b, t) {
   if (!b?.lm || !a.lm || b.t - a.t > 0.8 || t <= a.t) return a
   const k = Math.min(1, (t - a.t) / (b.t - a.t)), m = (p, q) => p + (q - p) * k, pt = (p, q) => (p && q ? { ...p, x: m(p.x, q.x), y: m(p.y, q.y) } : p)
-  return { ...a, t, lm: a.lm.map((p, i) => ({ ...pt(p, b.lm[i]) })), peso: pt(a.peso, b.peso), barra: a.barra && b.barra ? { ...pt(a.barra, b.barra), frente: m(a.barra.frente, b.barra.frente) } : a.barra }
+  return { ...a, t, lm: a.lm.map((p, i) => ({ ...pt(p, b.lm[i]) })), peso: pt(a.peso, b.peso), pesos: a.pesos && b.pesos ? a.pesos.map((p, i) => pt(p, b.pesos[i])) : a.pesos, barra: a.barra && b.barra ? { ...pt(a.barra, b.barra), frente: m(a.barra.frente, b.barra.frente) } : a.barra }
 }
 /** Gera o vídeo anotado do vídeo enviado (reproduz em tempo normal sobre o canvas e grava), com guias opcionais fixas no vídeo. */
 async function renderExport(opts) {
@@ -1492,7 +1494,7 @@ async function renderExport(opts) {
   const rows = report.reps.map((r) => packRep(r, 0))
   const fresh = new E.Session(S.ex, { side: S.sideUsed, heightCm: num('height'), diag: S.diag, frente: S.frente, braco: S.umBraco, ajuda: !!S.ajuda })
   S.cor = S.obliquo ? null : new Corretor(S.ex, { diag: S.diag, frente: S.frente, braco: S.umBraco, ajuda: !!S.ajuda, ignorar: (S.revisao || []).filter((x) => !x.keep) })
-  if (S.cor) { S.cor.janelas = report.reps.map((r) => [r.t0, r.t1]); S.cor.forcar = trechosDaTabela(report.reps); S.cor.erradas = report.reps.filter((r) => r.lineFails?.length || (S.revisao ?? []).some((l) => l.keep && l.t0 <= r.t1 && l.t1 >= r.t0)).map((r) => [r.t0 - 1.5, r.t1]) }
+  if (S.cor) { S.cor.janelas = report.reps.map((r) => [r.t0, r.t1]); S.cor.forcar = trechosDaTabela(report.reps); S.cor.erradas = report.reps.filter((r) => r.semSaida || r.lineFails?.length || (S.revisao ?? []).some((l) => l.keep && l.t0 <= r.t1 && l.t1 >= r.t0)).map((r) => [r.t0 - 1.5, r.t1]) }
   for (const F of S.calibFrames || []) fresh.calibrate(F)
   S.abort = false; S.auto = true; S.source = 'file'; S.mode = 'running'; S.flash = null; S.live = null; S.plumbBuf = []; S.sess = fresh; S.showPath = false
   cv.width = W; cv.height = H
