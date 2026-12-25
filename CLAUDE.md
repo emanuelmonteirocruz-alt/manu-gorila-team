@@ -63,3 +63,4 @@ O usuário escreve em português: responda em português, de forma curta.
 - Terra e sumô: "quadril antes do peito" = tronco deitando mais de 6° na saída do chão (`saidaDoChao` em `vista.js`). Quadril no topo: 165° terra, 160° stiff.
 - Leitura no recorte em volta do aluno (`detectPerto` em `app.js`). Limpezas contam **segundos**, não quadros (celular rápido lê 30/s, lento 10/s): testar nas duas velocidades.
 - Supino novo está só na branch `previa-supino`, aguardando decisão.
+- Prévia `previa-estabilidade` (`estavel.js`), aguardando o ok do Emanuel: pontos sem tremor nos 5 exercícios e em qualquer ângulo, pontilhado no meio do pé, e barra de frente pelas duas anilhas (sem as duas, vale a mão). Falta comparar com a versão de referência em vídeos reais.

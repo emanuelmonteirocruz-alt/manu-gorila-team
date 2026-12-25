@@ -58,7 +58,7 @@ function cinza(v, W, H, fx = 1) {
 /** Segue o peso (centro da anilha ou mão) e, no stiff e nas terras, firma o pé e mede a distância da barra até a canela. */
 function segueBarra(F, v) {
   if (!COM_PESO.includes(S.ex?.id) || !F.lm || (perna.vista === 'lado' && deFrente(F))) return F
-  try { const { g, w, h } = perna.vista === 'frente' ? {} : cinza(v, F.W, F.H), s = sessSide(); return perna.push(F, g, w, h, s === 'both' ? ladoEstavel(F) : s === 1 ? 1 : 0, S.ex.id, S.source === 'file') } catch { return F }
+  try { const { g, w, h } = perna.vista === 'frente' && S.source !== 'file' ? {} : cinza(v, F.W, F.H), s = sessSide(); return perna.push(F, g, w, h, s === 'both' ? ladoEstavel(F) : s === 1 ? 1 : 0, S.ex.id, S.source === 'file') } catch { return F }
 }
 
 // ───────────────────────── vídeos salvos no aparelho (IndexedDB; o histórico fica no localStorage)
@@ -668,10 +668,20 @@ async function ajustaVista(v, oks, side) {
     return
   }
   S.vista = c.vista; S.diag = c.vista === 'diagonal'; S.frente = c.vista === 'frente'
-  if (c.vista === 'lado') { S.sess.flush(); if (['terra', 'sumo'].includes(ex.id)) aplicaSaida(S.sess.reps, S.frames, ex.id, lado); return }
+  if (c.vista === 'lado') { S.sess.flush(); if (['terra', 'sumo'].includes(ex.id)) aplicaSaida(S.sess.reps, S.frames, ex.id, lado); else mesmaContagem(ex, side, oks); return }
   S.sess = new E.Session(ex, { side, heightCm: num('height'), diag: S.diag, frente: S.frente }); S.cor = new Corretor(ex, { diag: S.diag, frente: S.frente })
   await refazSessao(v, oks)
   if (S.diag && ['terra', 'sumo'].includes(ex.id)) aplicaSaida(S.sess.reps, S.frames, ex.id, lado)
+}
+/** De lado, no agachamento, stiff e remada: mede de novo com os pontos já firmes. Só vale se der as mesmas repetições; senão fica a leitura de antes. */
+function mesmaContagem(ex, side, oks) {
+  const nova = new E.Session(ex, { side, heightCm: num('height') }), cor = new Corretor(ex, {}), antes = S.sess.reps
+  for (const F of oks) nova.calibrate(F)
+  for (const F of S.frames) { nova.push(F); cor.push(F, nova) }
+  nova.flush()
+  if (nova.reps.length !== antes.length || nova.reps.some((r, i) => Math.abs(r.tx - antes[i].tx) > 0.4)) return
+  nova.reps.forEach((r, i) => { r.key = antes[i].key })
+  S.sess = nova; S.cor = cor
 }
 /** Conta e corrige de novo com os quadros já preparados, e tira a foto de cada repetição. */
 async function refazSessao(v, oks) {
@@ -1062,7 +1072,7 @@ function skeleton(ctx, F, bad, k = 1, cores = {}) {
   }
   // de frente: a barra é a linha entre as mãos
   if (S.frente && ex.id !== 'agachamento') {
-    const A = P('wrist', 0), B = P('wrist', 1), c = bad.has('wrist-wrist') ? 2 : cores['wrist-wrist']
+    const bf = F.barraF, e = (p) => ({ x: p.x * k, y: p.y * k }), A = bf ? e(bf.a) : P('wrist', 0), B = bf ? e(bf.b) : P('wrist', 1), c = bad.has('wrist-wrist') ? 2 : cores['wrist-wrist']
     if (A && B) { ctx.strokeStyle = c == null ? AZUL : COR[c]; ctx.lineWidth = (c === 2 ? 10 : 5) * u; ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke() }
   }
   for (const p of dots) {
@@ -1157,6 +1167,15 @@ function plumbOffset(F, sd, px, mpp) {
 }
 
 /** F: quadro lido (correção); G: o mesmo aluno no instante mostrado (entre dois quadros lidos). */
+/** Pontilhado fixo no meio do pé, por baixo do esqueleto: mostra a barra e o quadril saindo do lugar. */
+function linhaDoPe(ctx, F, u) {
+  if (!F.prumo) return
+  const { x, y0, y1 } = F.prumo
+  ctx.save(); ctx.lineCap = 'round'
+  for (const [cor, l] of [['rgba(0,0,0,.45)', 4.5], ['rgba(255,255,255,.85)', 2.5]]) { ctx.setLineDash([0.1, 9 * u]); ctx.strokeStyle = cor; ctx.lineWidth = l * u; ctx.beginPath(); ctx.moveTo(x, y1); ctx.lineTo(x, y0); ctx.stroke() }
+  ctx.restore()
+}
+
 function draw(ctx, F, G = F) {
   const { W, H } = F
   const u = U(W, H)
@@ -1164,6 +1183,7 @@ function draw(ctx, F, G = F) {
   const est = sess && S.cor ? S.cor.push(F, sess) : { ativos: [] }
   const seg = (l) => new Set(l.flatMap((e) => e.seg.map(([a, b]) => `${a}-${b}`)))
   if (S.source !== 'file' && F.peso) { (S.rastro ??= []).push(F); if (S.rastro.length > 90) S.rastro.shift() }
+  linhaDoPe(ctx, G, u)
   if (G.lm) skeleton(ctx, G, seg(est.ativos), 1, est.cores)
   if (!sess || S.mode === 'framing') return
   // topo: só exercício e fase
@@ -1480,7 +1500,7 @@ async function finish() {
 function entre(a, b, t) {
   if (!b?.lm || !a.lm || b.t - a.t > 0.8 || t <= a.t) return a
   const k = Math.min(1, (t - a.t) / (b.t - a.t)), m = (p, q) => p + (q - p) * k, pt = (p, q) => (p && q ? { ...p, x: m(p.x, q.x), y: m(p.y, q.y) } : p)
-  return { ...a, t, lm: a.lm.map((p, i) => ({ ...pt(p, b.lm[i]) })), peso: pt(a.peso, b.peso), barra: a.barra && b.barra ? { ...pt(a.barra, b.barra), frente: m(a.barra.frente, b.barra.frente) } : a.barra }
+  return { ...a, t, lm: a.lm.map((p, i) => ({ ...pt(p, b.lm[i]) })), peso: pt(a.peso, b.peso), prumo: a.prumo && b.prumo ? { ...pt(a.prumo, b.prumo), y0: m(a.prumo.y0, b.prumo.y0), y1: m(a.prumo.y1, b.prumo.y1) } : a.prumo, barraF: a.barraF && b.barraF ? { ...a.barraF, a: pt(a.barraF.a, b.barraF.a), b: pt(a.barraF.b, b.barraF.b) } : a.barraF, barra: a.barra && b.barra ? { ...pt(a.barra, b.barra), frente: m(a.barra.frente, b.barra.frente) } : a.barra }
 }
 /** Gera o vídeo anotado do vídeo enviado (reproduz em tempo normal sobre o canvas e grava), com guias opcionais fixas no vídeo. */
 async function renderExport(opts) {

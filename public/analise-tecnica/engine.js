@@ -290,9 +290,15 @@ const barraR = (sm, lim0) => { const v = barraLonge(sm), lim = lim0 * (sm[0]?.F.
    return v == null ? null : R(v, v <= lim, `~${Math.max(0, Math.round(v * 40))} cm`) }
 
 /** Medidas da câmera de frente (só entram quando o vídeo é de frente). O que já vem torto do ângulo da câmera (F.zero, em pé) é descontado. */
+/** Desnível da barra em pixels, na largura das mãos: pelas duas anilhas quando as duas aparecem (estavel.js); senão, pelos punhos. */
+export function desnivel(F) {
+  if (F.barraF) return (F.barraF.a.y - F.barraF.b.y) * F.barraF.razao
+  const a = pt(F, 'wrist', 0), b = pt(F, 'wrist', 1)
+  return a && b ? a.y - b.y : null
+}
 const FR = {
   joelhos: (F) => { const k0 = pt(F, 'knee', 0), k1 = pt(F, 'knee', 1), a0 = pt(F, 'ankle', 0), a1 = pt(F, 'ankle', 1); if (!F.zero || !k0 || !k1 || !a0 || !a1 || (F.sigF ?? 180) > 150) return null; const d = Math.abs(a0.x - a1.x); return d ? Math.abs(k0.x - k1.x) / d : null },
-  nivel: (F) => { const a = pt(F, 'wrist', 0), b = pt(F, 'wrist', 1); return a && b && F.zero ? Math.abs(a.y - b.y - F.zero.nivel) / F.zero.tronco : null },
+  nivel: (F) => { const d = desnivel(F); return d != null && F.zero ? Math.abs(d - F.zero.nivel) / F.zero.tronco : null },
   centro: (F) => { const h = mid(F, 'hip', 'both'), a = pt(F, 'ankle', 0), b = pt(F, 'ankle', 1); return h && a && b && F.zero ? Math.abs(h.x - (a.x + b.x) / 2 - F.zero.centro) / F.zero.tronco : null },
 }
 const deFr = (id, label, w, m, op, lim, crit, cue, fix, bones, msg) => {
@@ -398,7 +404,7 @@ export const EXERCISES = [
            return v == null ? null : R(v, Math.round(v) <= 6, deg(v)) },
         (F) => { const v = trunkLean(F, 'both', false); return v == null ? null : v <= 6 ? { ok: true } : { ok: false, bones: [['shoulder', 'hip']], msg: `Tronco pendendo ${deg(v)}` } }),
       chk('level', 'Barra nivelada', 15, 'desnível ≤ 10% do tronco', 'Barra reta', 'Puxar com os dois braços igual, barra nivelada',
-        (r, c) => { const v = measure(r.samples, (F) => { const a = pt(F, 'wrist', 0), b = pt(F, 'wrist', 1); return a && b ? Math.abs(a.y - b.y) : null }, (x) => percentile(x, 0.9)); const T = r.samples[0]?.F.zero?.tronco ?? c.torso; return v == null || !T ? null : R(v / T, v / T <= 0.1, pct(v / T)) }),
+        (r, c) => { const v = measure(r.samples, (F) => { const d = desnivel(F); return d == null ? null : Math.abs(d) }, (x) => percentile(x, 0.9)); const T = r.samples[0]?.F.zero?.tronco ?? c.torso; return v == null || !T ? null : R(v / T, v / T <= 0.1, pct(v / T)) }),
       chk('hipfirst', 'Quadril sobe junto com o ombro', 25, 'tronco deita ≤ 6° na saída do chão', 'Quadril e ombro sobem juntos', 'Subir com quadril e ombro juntos: se o quadril sobe antes e o tronco fica baixo, a subida vira um stiff. Empurrar o chão com os pés',
         (r) => {
           const L = riseLead(r.con)

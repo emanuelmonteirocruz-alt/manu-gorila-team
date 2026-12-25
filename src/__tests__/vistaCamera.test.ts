@@ -13,7 +13,7 @@ type P3 = [number, number, number] // frente, altura, lado (metros)
 type Fr = { t: number; W: number; H: number; lm: { x: number; y: number; visibility: number }[]; wl: null; peso?: { x: number; y: number; anilha: boolean }; barra?: { d: number | null }; sigF?: number }
 const mix = (a: number, b: number, u: number) => a + (b - a) * u
 /** Aluno inventado em 3D, visto com a câmera girada `ang` graus. u: 0 em pé, 1 embaixo. */
-function quadro(t: number, u: number, ang: number, o: { deita?: number; longe?: number; joelho?: number; agacha?: boolean }) {
+function quadro(t: number, u: number, ang: number, o: { deita?: number; longe?: number; joelho?: number; agacha?: boolean; ruido?: number; dt?: number }) {
   const th = (ang * Math.PI) / 180, lm = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, visibility: 0 }))
   const pr = ([f, a, l]: P3) => ({ x: W / 2 + (f * Math.cos(th) + l * Math.sin(th)) * PX, y: 1150 - a * PX })
   const quad: P3 = o.agacha ? [mix(0, -0.35, u), mix(0.86, 0.44, u), 0] : [mix(0, -0.32, u), mix(0.86, 0.66, u), 0]
@@ -33,13 +33,18 @@ function quadro(t: number, u: number, ang: number, o: { deita?: number; longe?: 
   pinta(g, w, 1)
   return { F: { t, W, H, lm, wl: null } as Fr, g, c }
 }
-function video(ang: number, id: string, o: Parameters<typeof quadro>[3] = {}, reps = 3) {
+/** Tremor inventado e repetível (sempre o mesmo para a mesma semente). */
+const sorte = (s: number) => () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296 }
+const treme = (F: Fr, px: number, rnd: () => number) => { for (const p of F.lm) { const g = () => (rnd() + rnd() + rnd() + rnd() - 2) * 1.73 * px; p.x += g() / W; p.y += g() / H } }
+function video(ang: number, id: string, o: Parameters<typeof quadro>[3] = {}, reps = 3, semente = 1) {
+  const DT = o.dt ?? 1 / 12, rnd = sorte(semente)
   const p = new Perna(), cam = ang < 15 ? 'lado' : ang < 42 ? 'diagonal' : 'frente', Fs: Fr[] = [], cz: Uint8Array[] = [], cs: { x: number; y: number }[] = []
   p.zera(cam)
   const baixo = id === 'terra' // terra começa com a barra no chão
   for (let t = 0; t < 1.5 + reps * 3; t += DT) {
     const f = t < 1 ? 0 : ((t - 1) % 3) / 3, s = (1 - Math.cos(2 * Math.PI * f)) / 2
     const q = quadro(t, t < 1 || t > 1 + reps * 3 ? (baixo ? 1 : 0) : baixo ? 1 - s : s, ang, o)
+    if (o.ruido) treme(q.F, o.ruido, rnd)
     Fs.push(p.push(q.F, q.g, w, h, 1, id)); cz.push(q.g); cs.push(q.c)
   }
   const c = preparaVista(Fs, id, 1, cam === 'frente' ? null : cz, w, h), ex = getExercise(id)
@@ -84,6 +89,12 @@ describe('ângulo da câmera', { timeout: 60000 }, () => {
   })
   it('sumô: conta na diagonal e de frente', () => {
     for (const a of [30, 90]) { const v = video(a, 'terra', {}), id = 'sumo'; const c = preparaVista(v.Fs, id, 1), S = new Session(getExercise(id), { diag: c.vista === 'diagonal', frente: c.vista === 'frente' }); for (const F of v.Fs) S.push(F); S.flush(); expect([a, S.reps.length]).toEqual([a, 3]) }
+  })
+  it('com tremor na leitura, o tronco deitando na saída continua sendo pego e a saída junta continua passando', () => {
+    for (const dt of [1 / 10, 1 / 15, 1 / 30]) for (const a of [0, 30]) for (const sem of [1, 2]) {
+      const m = (deita: number) => { const v = video(a, 'terra', { deita, ruido: 5, dt }, 3, sem); return aplicaSaida(v.S.reps, v.Fs, 'terra', 1).map((x: { v: number }) => x.v > 6) }
+      expect([dt, a, sem, m(0)]).toEqual([dt, a, sem, [false, false, false]]); expect([dt, a, sem, m(14)]).toEqual([dt, a, sem, [true, true, true]])
+    }
   })
   it('dicas: no máximo 3 e nada quando está tudo certo', () => {
     const ex = getExercise('stiff'), rep = (n: number, ecc: number, ok = true) => ({ n, ecc, conT: 1, rom: 80, complete: true, checks: [{ id: 'close', measured: true, ok }] })
