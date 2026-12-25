@@ -95,6 +95,12 @@ function anilhasDeFrente(frames, cz, w, h) {
   const kx = w / frames[0].W, ky = h / frames[0].H, mao = frames.map((F) => (F.peso && !F.oculto ? { x: F.peso.x * kx, y: F.peso.y * ky } : null)), T = percentile(frames.filter((F) => F.lm).map((F) => torsoPx(F, 'both')), 0.9) * ky
   const L = [-1, 1].map((l) => anilhaDoLado(cz, w, h, frames, mao, T, l))
   if (!L[0] || !L[1]) return
+  // a barra é reta: anilha, mãos e anilha ficam na mesma linha. A mais nítida e as mãos (a barra passa 1/4 de tronco abaixo do punho) acertam a altura
+  // da menos nítida (contra a luz, só um pedaço dela aparece)
+  const [bom, fraco] = L[0].pontos >= L[1].pontos ? L : [L[1], L[0]], e = []
+  mao.forEach((m, i) => { const p = bom[i], q = fraco[i]; if (m && p && q && Math.abs(p.x - m.x) > 0.5 * T) { const y = m.y + 0.27 * T; e.push(y + ((p.y - y) * (q.x - m.x)) / (p.x - m.x) - q.y) } })
+  const d = e.length ? med(e) : 0
+  if (fraco.pontos < 0.7 * bom.pontos && Math.abs(d) < 0.5 * T) for (const q of fraco) if (q) q.y += d
   frames.forEach((F, i) => { if (L[0][i] && L[1][i]) F.pesos = L.map((p) => ({ x: p[i].x / kx, y: p[i].y / ky })) })
 }
 

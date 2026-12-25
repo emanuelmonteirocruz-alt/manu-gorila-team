@@ -377,12 +377,14 @@ export function anilhaDoLado(cz, w, h, frames, mao, T, lado) {
   const cx = med(gr.map((g) => g.x)), cy = med(gr.map((g) => g.y)), c0 = gr.reduce((a, b) => (Math.hypot(a.x - cx, a.y - cy) <= Math.hypot(b.x - cx, b.y - cy) ? a : b))
   const A = [{ j: jt, x: c0.x, y: c0.y, n: 1 }, ...c0.A.filter((c) => c.n > 0.5)], r = (Math.max(...gr.map((g) => g.y)) - Math.min(...gr.map((g) => g.y))) / 2 + 0.6 * L
   if (A.length < 5) return null
-  const o = centro(cz, w, h, A, Math.max(0.3 * T, Math.min(0.65 * T, r)))
+  // centro = meio do que se move junto (a pilha vista em perspectiva); a borda redonda só acerta de leve
+  const b0 = centro(cz, w, h, A.map((c) => ({ ...c, x: c.x + Math.round(cx - c0.x), y: c.y + Math.round(cy - c0.y) })), Math.max(0.3 * T, Math.min(0.65 * T, r)))
+  const o = Math.hypot(b0.x, b0.y) <= 0.12 * T ? { x: cx - c0.x + b0.x, y: cy - c0.y + b0.y } : { x: cx - c0.x, y: cy - c0.y }
   const sem = A.map((c) => ({ j: c.j, x: Math.round(c.x + o.x), y: Math.round(c.y + o.y) })).map((c) => ({ ...c, q: recorte(cz[c.j], w, h, c.x, c.y, L, p) })).filter((c) => c.q).sort((a, b) => a.j - b.j)
   if (sem.length < 4) return null
   const out = segue(sem, cz, w, h, frames, L, p, T), n = cz.length
   if (out.filter(Boolean).length < 0.6 * n) return null
   const xs = preenche(limpa(out.map((q) => q?.x ?? NaN), 0.15 * T, 3)), ys = preenche(limpa(out.map((q) => q?.y ?? NaN), 0.3 * T, 3)), i0 = out.findIndex(Boolean), i1 = n - 1 - [...out].reverse().findIndex(Boolean)
   const m3 = (v, i) => (v[Math.max(0, i - 1)] + v[i] + v[Math.min(n - 1, i + 1)]) / 3
-  return xs.map((_, i) => (i < i0 || i > i1 ? null : { x: m3(xs, i), y: m3(ys, i) }))
+  return Object.assign(xs.map((_, i) => (i < i0 || i > i1 ? null : { x: m3(xs, i), y: m3(ys, i) })), { pontos: gr.length })
 }
