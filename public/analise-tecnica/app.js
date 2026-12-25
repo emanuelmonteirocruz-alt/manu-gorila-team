@@ -1072,7 +1072,7 @@ function skeleton(ctx, F, bad, k = 1, cores = {}) {
   }
   // de frente: a barra é a linha entre as mãos
   if (S.frente && ex.id !== 'agachamento') {
-    const bf = F.barraF, e = (p) => ({ x: p.x * k, y: p.y * k }), A = bf ? e(bf.a) : P('wrist', 0), B = bf ? e(bf.b) : P('wrist', 1), c = bad.has('wrist-wrist') ? 2 : cores['wrist-wrist']
+    const A = P('wrist', 0), B = P('wrist', 1), c = bad.has('wrist-wrist') ? 2 : cores['wrist-wrist']
     if (A && B) { ctx.strokeStyle = c == null ? AZUL : COR[c]; ctx.lineWidth = (c === 2 ? 10 : 5) * u; ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke() }
   }
   for (const p of dots) {
@@ -1131,7 +1131,7 @@ const OSSOS = {
   hipfirst: [['shoulder', 'hip'], ['hip', 'knee']], hipline: [['shoulder', 'hip'], ['hip', 'knee']],
   heel: [['ankle', 'heel'], ['heel', 'foot']], knees: [['hip', 'knee'], ['knee', 'ankle']], kneefix: [['hip', 'knee'], ['knee', 'ankle']],
   kneeflex: [['hip', 'knee'], ['knee', 'ankle']], stance: [['knee', 'ankle']],
-  path: [['elbow', 'wrist']], close: [['elbow', 'wrist']], level: [['elbow', 'wrist']],
+  path: [['elbow', 'wrist']], close: [['elbow', 'wrist']],
   height: [['shoulder', 'elbow']], cap: [['shoulder', 'elbow']], flare: [['shoulder', 'elbow']],
 }
 /** Osso que fica vermelho quando a repetição fecha fora do padrão; amplitude e extensão usam a articulação do exercício. */
@@ -1139,7 +1139,7 @@ const OSSOS = {
 const CURTO = {
   hipfirst: 'Quadril baixo, cabeça acima do quadril', together: 'Quadril baixo, cabeça acima do quadril', hipline: 'Quadril na vertical do calcanhar', sway: 'Tronco mexendo', hinge: 'Incline o tronco',
   trunk: 'Peito pra cima', shift: 'Tronco torto', arch: 'Não jogue pra trás', heel: 'Calcanhar no chão', knees: 'Joelhos pra fora',
-  kneefix: 'Trave o joelho', kneeflex: 'Dobre o joelho', stance: 'Abra a base', path: 'Barra reta', close: 'Barra colada', level: 'Barra torta',
+  kneefix: 'Trave o joelho', kneeflex: 'Dobre o joelho', stance: 'Abra a base', path: 'Barra reta', close: 'Barra colada',
   depth: 'Amplitude curta', extend: 'Estique o braço', lockout: 'Estenda tudo', height: 'Suba mais', cap: 'Subiu demais', flare: 'Feche o cotovelo',
 }
 const curto = (c, ex) => (c.id === 'depth' && ['agachamento', 'hack', 'bulgaro'].includes(ex.id) ? 'Desça mais' : c.id === 'extend' && ex.joint[1] === 'knee' ? 'Estique a perna' : CURTO[c.id] ?? c.cue ?? c.label)
@@ -1309,7 +1309,7 @@ const CHECK_BONES = {
   trunk: [['shoulder', 'hip']], sway: [['shoulder', 'hip']], arch: [['shoulder', 'hip']], dipTrunk: [['shoulder', 'hip']], shift: [['shoulder', 'hip']], together: [['shoulder', 'hip']],
   arm: [['shoulder', 'elbow']], elbow: [['shoulder', 'elbow'], ['elbow', 'wrist']], knees: [['hip', 'knee'], ['knee', 'ankle']], heel: [['ankle', 'heel'], ['heel', 'foot']],
   hinge: [['shoulder', 'hip'], ['hip', 'knee']], kneefix: [['hip', 'knee'], ['knee', 'ankle']], kneetop: [['hip', 'knee'], ['knee', 'ankle']], feet: [['knee', 'ankle']], chin: [['shoulder', 'elbow']], lean: [['shoulder', 'hip']], open: [['shoulder', 'elbow']], back: [['shoulder', 'hip']],
-  close: [['elbow', 'wrist']], path: [['elbow', 'wrist']], level: [['elbow', 'wrist']], hips: [['shoulder', 'hip']], shrug: [['shoulder', 'elbow']],
+  close: [['elbow', 'wrist']], path: [['elbow', 'wrist']], hips: [['shoulder', 'hip']], shrug: [['shoulder', 'elbow']],
 }
 function failedBones(rep, ex) {
   const s = new Set()
@@ -1500,7 +1500,7 @@ async function finish() {
 function entre(a, b, t) {
   if (!b?.lm || !a.lm || b.t - a.t > 0.8 || t <= a.t) return a
   const k = Math.min(1, (t - a.t) / (b.t - a.t)), m = (p, q) => p + (q - p) * k, pt = (p, q) => (p && q ? { ...p, x: m(p.x, q.x), y: m(p.y, q.y) } : p)
-  return { ...a, t, lm: a.lm.map((p, i) => ({ ...pt(p, b.lm[i]) })), peso: pt(a.peso, b.peso), prumo: a.prumo && b.prumo ? { ...pt(a.prumo, b.prumo), y0: m(a.prumo.y0, b.prumo.y0), y1: m(a.prumo.y1, b.prumo.y1) } : a.prumo, barraF: a.barraF && b.barraF ? { ...a.barraF, a: pt(a.barraF.a, b.barraF.a), b: pt(a.barraF.b, b.barraF.b) } : a.barraF, barra: a.barra && b.barra ? { ...pt(a.barra, b.barra), frente: m(a.barra.frente, b.barra.frente) } : a.barra }
+  return { ...a, t, lm: a.lm.map((p, i) => ({ ...pt(p, b.lm[i]) })), peso: pt(a.peso, b.peso), prumo: a.prumo && b.prumo ? { ...pt(a.prumo, b.prumo), y0: m(a.prumo.y0, b.prumo.y0), y1: m(a.prumo.y1, b.prumo.y1) } : a.prumo, barra: a.barra && b.barra ? { ...pt(a.barra, b.barra), frente: m(a.barra.frente, b.barra.frente) } : a.barra }
 }
 /** Gera o vídeo anotado do vídeo enviado (reproduz em tempo normal sobre o canvas e grava), com guias opcionais fixas no vídeo. */
 async function renderExport(opts) {

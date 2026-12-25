@@ -1,15 +1,17 @@
 import { describe, expect, it } from 'vitest'
 // @ts-expect-error módulo JS sem tipos
-import { suaviza, prumo, barraDeFrente } from '../../public/analise-tecnica/estavel.js'
+import { suaviza, prumo } from '../../public/analise-tecnica/estavel.js'
 // @ts-expect-error módulo JS sem tipos
 import { preparaVista } from '../../public/analise-tecnica/vista.js'
 // @ts-expect-error módulo JS sem tipos
 import { Session, getExercise } from '../../public/analise-tecnica/engine.js'
+// @ts-expect-error módulo JS sem tipos
+import { Corretor } from '../../public/analise-tecnica/bank.js'
 
 const W = 1280, H = 720, w = 320, h = 180
 type L = { x: number; y: number; visibility: number }
 type P2 = { x: number; y: number }
-type Fr = { t: number; W: number; H: number; lm: L[] | null; wl: null; peso?: P2; prumo?: { x: number }; cam?: P2; barraF?: { a: P2; b: P2 } }
+type Fr = { t: number; W: number; H: number; lm: L[] | null; wl: null; peso?: P2; prumo?: { x: number }; cam?: P2 }
 const sorte = (s: number) => () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296 }
 /** Aluno inventado de frente no terra: 280 px por metro. torto: desnível real em metros de uma anilha à outra, no alto. */
 function frente(o: { torto?: number; anilhas?: number; ruido?: number; dt?: number; escuro?: boolean }) {
@@ -32,31 +34,18 @@ function frente(o: { torto?: number; anilhas?: number; ruido?: number; dt?: numb
   }
   return { Fs, cz, real }
 }
-const nivel = (o: Parameters<typeof frente>[0], semImagem = false) => {
-  const v = frente(o), c = preparaVista(v.Fs, 'terra', 0, semImagem ? null : v.cz, w, h), S = new Session(getExercise('terra'), { side: 0, frente: true })
-  for (const F of v.Fs) S.push(F)
-  S.flush()
-  return { ...v, c, reps: S.reps.length, ruins: S.reps.filter((r: { checks: { id: string; measured: boolean; ok: boolean }[] }) => r.checks.some((k) => k.id === 'level' && k.measured && !k.ok)).length }
-}
-
-describe('barra de frente pelas duas anilhas', { timeout: 60000 }, () => {
-  it('acha a altura das duas anilhas, com erro menor que 2 cm', () => {
-    for (const torto of [0, 0.12, 0.25]) {
-      const { Fs, c, real } = nivel({ torto, ruido: 4 })
-      expect(c.vista).toBe('frente'); expect([torto, c.anilhas]).toEqual([torto, true])
-      const e = Fs.flatMap((F, i) => [Math.abs(F.barraF!.a.y - real[i].a), Math.abs(F.barraF!.b.y - real[i].b)]).sort((a, b) => a - b)
-      expect(e[Math.floor(0.9 * e.length)]).toBeLessThan(0.02 * 280)
+describe('barra torta saiu', { timeout: 60000 }, () => {
+  it('de frente, barra inclinada não vira erro nem medida em nenhum exercício', () => {
+    for (const id of ['terra', 'sumo', 'stiff', 'remada', 'agachamento']) {
+      const v = frente({ torto: 0.3 }), c = preparaVista(v.Fs, id, 0, v.cz, w, h), ex = getExercise(id), S = new Session(ex, { side: 0, frente: true }), C = new Corretor(ex, { frente: true })
+      expect(c.vista).toBe('frente')
+      for (const F of v.Fs) { S.push(F); C.push(F, S) }
+      S.flush()
+      if (id === 'terra') expect(S.reps.length).toBe(3)
+      expect(ex.checks.some((k: { id: string }) => k.id === 'level')).toBe(false)
+      expect(C.log.some((l: { id: string }) => l.id === 'level')).toBe(false)
     }
   })
-  it('barra reta passa mesmo com a mão tremendo; barra torta é erro nas 3 repetições', () => {
-    const reta = nivel({ ruido: 6 }), torta = nivel({ torto: 0.3, ruido: 6 })
-    expect([reta.reps, reta.ruins]).toEqual([3, 0]); expect([torta.reps, torta.ruins]).toEqual([3, 3])
-  })
-  it('sem as duas anilhas na imagem, continua pela mão', () => {
-    for (const anilhas of [0, 1]) { const v = nivel({ anilhas, torto: 0.3 }); expect([anilhas, v.c.anilhas]).toEqual([anilhas, false]); expect(v.Fs.some((F) => F.barraF)).toBe(false); expect(v.ruins).toBe(3) }
-    expect(nivel({ torto: 0.3 }, true).ruins).toBe(3)
-  })
-  it('nada se mexe: não inventa anilha', () => { const v = frente({}); for (const F of v.Fs) F.lm = v.Fs[0].lm; expect(barraDeFrente(v.Fs, v.cz, w, h)).toBe(false) })
 })
 
 describe('pontos firmes e linha do meio do pé', () => {

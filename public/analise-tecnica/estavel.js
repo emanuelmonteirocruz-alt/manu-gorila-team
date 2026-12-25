@@ -1,6 +1,6 @@
-// Pontos firmes, linha do meio do pé e barra de frente pelas duas anilhas. Sem DOM: testável em Node.
+// Pontos firmes e linha do meio do pé. Sem DOM: testável em Node.
 // Roda depois da leitura, com o vídeo inteiro na mão: cada quadro usa os vizinhos de antes E de depois, então o traço não atrasa.
-import { mid, pt, percentile, torsoPx } from './engine.js'
+import { mid, percentile, torsoPx } from './engine.js'
 import { camera, limpa, preenche } from './anilhaVideo.js'
 
 const med = (v) => percentile(v, 0.5)
@@ -56,68 +56,6 @@ export function prumo(frames, s, frente = false) {
   const x = med(perto.map((p) => p.x)), topo = percentile(frames.map((F) => { const o = F.lm && mid(F, 'shoulder', frente ? 'both' : s); return o ? o.y - cy(F) : NaN }), 0.05)
   const xs = limpa(preenche(pe.map((p) => p?.x ?? NaN)), 0.3 * T)
   frames.forEach((F, i) => { if (F.lm && !(Math.abs(xs[i] - x) > 0.3 * T)) F.prumo = { x: x + cx(F), y0: topo + cy(F), y1: Y + cy(F) } })
-  return true
-}
-
-/** De frente: as duas anilhas aparecem de quina, uma de cada lado, e sobem e descem com as mãos. Alinha todos os quadros pela altura das mãos:
- *  o que está parado borra, e sobram a borda de cima e a de baixo de cada anilha. O meio entre as duas bordas é a altura da barra daquele lado.
- *  Preenche F.barraF = { a, b } (a: lado da mão esquerda do aluno). Sem as DUAS anilhas, não preenche nada e continua valendo a mão. */
-export function barraDeFrente(frames, cz, w, h) {
-  for (const F of frames) delete F.barraF
-  const n = frames.length, kx = w / frames[0].W, ky = h / frames[0].H
-  const T = percentile(frames.map((F) => (F.lm ? torsoPx(F, 'both') ?? NaN : NaN)), 0.9) * ky
-  if (!(T > 16) || n < 15) return false
-  const mao = (l, e) => { const D = e === 'x' ? 'W' : 'H', k = e === 'x' ? kx : ky; return preenche(limpa(frames.map((F) => { const p = F.lm && pt(F, 'wrist', l); return p ? (p[e] * k) : NaN }), 0.35 * T, 5)) }
-  const mx = [mao(0, 'x'), mao(1, 'x')], my = [mao(0, 'y'), mao(1, 'y')], by = my[0].map((y, i) => (y + my[1][i]) / 2)
-  if (by.some((y) => !Number.isFinite(y)) || percentile(by, 0.95) - percentile(by, 0.05) < 0.4 * T) return false
-  const usa = []; for (let i = 0; i < 60; i++) { const j = Math.floor(((i + 0.5) * n) / 60); if (cz[j] && !usa.includes(j)) usa.push(j) }
-  if (usa.length < 12) return false
-  // borda horizontal (claro/escuro na vertical), média de 5 colunas
-  const borda = (g, x, y) => { if (y < 1 || y >= h - 1) return NaN; let v = 0; for (let a = -2; a <= 2; a++) v += g[(y + 1) * w + x + a] - g[(y - 1) * w + x + a]; return v / 5 }
-  const A = Math.round(0.9 * T), R0 = Math.max(5, Math.round(0.18 * T)), R1 = Math.round(0.6 * T), C = Math.round(0.35 * T)
-  const acha = (l) => {
-    const dir = Math.sign(med(mx[l]) - med(mx[1 - l])) || 1, x0 = med(mx[l])
-    let best = null
-    for (let q = 0.25 * T; q <= 2 * T; q += 2) {
-      const x = Math.round(x0 + dir * q)
-      if (x < 3 || x > w - 4) break
-      const G = new Float32Array(2 * A + 1)
-      for (let d = -A; d <= A; d++) { let v = 0, k = 0; for (const j of usa) { const b = borda(cz[j], x, Math.round(by[j]) + d); if (Number.isFinite(b)) { v += Math.max(-40, Math.min(40, b)); k++ } } G[d + A] = k >= 0.6 * usa.length ? v / k : 0 }
-      for (let R = R0; R <= R1; R++) for (let c = -C; c <= C; c++) {
-        if (c - R < -A || c + R > A) continue
-        const u = G[c - R + A], d = G[c + R + A]
-        if (u * d >= 0) continue // de um lado entra na anilha, do outro sai
-        const v = Math.min(Math.abs(u), Math.abs(d))
-        if (!best || v > best.v) best = { v, x, R, c, su: Math.sign(u), sd: Math.sign(d) }
-      }
-    }
-    return best && best.v >= 6 ? best : null
-  }
-  const L = [acha(0), acha(1)]
-  if (!L[0] || !L[1] || Math.abs(L[0].R - L[1].R) > Math.max(2, 0.2 * Math.max(L[0].R, L[1].R))) return false // as duas anilhas têm o mesmo tamanho
-  const segue = (P) => {
-    let bons = 0, vistos = 0
-    const y = by.map((b, j) => {
-      const g = cz[j]
-      if (!g) return NaN
-      let m = 0, r = NaN
-      const nota = (Y) => { const u = borda(g, P.x, Y - P.R) * P.su, d = borda(g, P.x, Y + P.R) * P.sd; return Number.isFinite(u) && Number.isFinite(d) ? Math.min(40, u, d) : -1 }
-      const Y0 = Math.round(b + P.c), F = Math.round(0.2 * T)
-      for (let e = -F; e <= F; e++) { const v = nota(Y0 + e) - (4 * Math.abs(e)) / F; if (v > m) { m = v; r = Y0 + e } }
-      vistos++
-      if (m < 0.35 * P.v) return NaN
-      bons++
-      const p = nota(r - 1), q = nota(r + 1), z = nota(r), D = p - 2 * z + q
-      return r + (D < -1e-6 ? Math.max(-0.5, Math.min(0.5, (0.5 * (p - q)) / D)) : 0)
-    })
-    return bons >= 0.7 * vistos ? preenche(limpa(y, 0.12 * T, 3)) : null
-  }
-  const Y = L.map(segue)
-  if (!Y[0] || !Y[1]) return false
-  const m3 = (v, i) => (v[Math.max(0, i - 1)] + v[i] + v[Math.min(n - 1, i + 1)]) / 3
-  // o limite de "barra torta" foi feito para a distância entre as mãos; as anilhas ficam mais longe e o desnível cresce junto
-  const razao = Math.abs(med(mx[0]) - med(mx[1])) / Math.abs(L[0].x - L[1].x)
-  frames.forEach((F, i) => { if (F.lm) F.barraF = { a: { x: L[0].x / kx, y: m3(Y[0], i) / ky }, b: { x: L[1].x / kx, y: m3(Y[1], i) / ky }, r: L[0].R / ky, razao } })
   return true
 }
 

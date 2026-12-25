@@ -1,8 +1,8 @@
 // Ângulo da câmera (lado, diagonal, frente) e o que muda em cada um. Sem DOM: testável em Node.
 // Roda depois da leitura do vídeo, com todos os quadros na mão: a referência é o próprio aluno em pé, mesmo que ele só fique em pé no fim da 1ª repetição.
-import { pt, mid, torsoPx, percentile, desnivel } from './engine.js'
+import { pt, mid, torsoPx, percentile } from './engine.js'
 import { achaAnilha, limpa, preenche } from './anilhaVideo.js'
-import { barraDeFrente, poeCamera, prumo, suaviza } from './estavel.js'
+import { poeCamera, prumo, suaviza } from './estavel.js'
 
 /** Exercícios lidos nos três ângulos. */
 export const TRES = ['agachamento', 'terra', 'stiff', 'remada', 'sumo']
@@ -64,7 +64,6 @@ export function preparaFrente(frames, id, r, soConta = false) {
   const torto = r < 0.75 // câmera ainda um pouco de lado: a barra reta já aparece inclinada
   const zero = {
     tronco: eT || m((F) => torsoPx(F, 'both')),
-    nivel: torto ? m((F) => desnivel(F) ?? NaN) || 0 : 0,
     centro: torto ? m((F) => mid(F, 'hip', 'both')?.x - mid(F, 'ankle', 'both')?.x) || 0 : 0,
   }
   for (const F of frames) {
@@ -85,9 +84,8 @@ export function preparaVista(frames, id, s, cz = null, w = 0, h = 0, reps = []) 
   if (c.vista === 'frente') {
     for (const l of [0, 1]) semSaltos(frames, l)
     suaviza(frames)
-    const cam = cz ? poeCamera(frames, cz, w, h) : null
-    c.anilhas = !!cam && !cam.anda && id !== 'agachamento' && barraDeFrente(frames, cz, w, h) // câmera na mão: continua pela mão
-    for (const F of frames) { const p = F.lm && (F.barraF ? [F.barraF.a, F.barraF.b] : [0, 1].map((l) => pt(F, id === 'agachamento' ? 'shoulder' : 'wrist', l))); if (F.peso && p?.[0] && p[1]) F.peso = { ...F.peso, x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2 } }
+    if (cz) poeCamera(frames, cz, w, h)
+    for (const F of frames) { const p = F.lm && [0, 1].map((l) => pt(F, id === 'agachamento' ? 'shoulder' : 'wrist', l)); if (F.peso && p?.[0] && p[1]) F.peso = { ...F.peso, x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2 } }
     preparaFrente(frames, id, c.r)
     prumo(frames, s, true)
     return c

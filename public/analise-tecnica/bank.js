@@ -30,7 +30,6 @@ export const BANK = {
       E_('close', { diag: true, regra: { m: 'barraLonge', op: '>', v: 0.32 }, seg: BARRA, alvo: { p: 'wrist', d: 'tras' }, msg: 'Barra rente à canela' }),
       E_('arch', { regra: { m: 'troncoTrasTopo', op: '>', v: 15 }, seg: TR, alvo: { p: 'shoulder', d: 'frente' }, msg: 'Fique reto, sem inclinar para trás' }),
       E_('knees', { vista: 'frontal', fr: true, usa: 'knees', seg: PERNA, msg: 'Joelhos abertos, na linha dos pés' }),
-      E_('level', { vista: 'frontal', fr: true, usa: 'level', seg: [['wrist', 'wrist']], msg: 'Barra nivelada, dois lados iguais' }),
       E_('centro', { vista: 'frontal', fr: true, usa: 'centro', seg: [['shoulder', 'hip'], ['hip', 'knee']], msg: 'Quadril no meio dos pés' }),
     ] },
   sumo: { nome: 'Terra sumô', alias: ['sumô', 'sumo', 'terra sumo', 'deadlift sumo'], equip: 'Barra', cam: 'De lado ou de frente',
@@ -48,7 +47,6 @@ export const BANK = {
       E_('kneefix', { regra: { m: 'joelho', op: '<', v: 125 }, seg: PERNA, alvo: { p: 'knee', d: 'tras' }, msg: 'Menos joelho, quadril para trás' }),
       E_('close', { diag: true, regra: { m: 'barraLonge', op: '>', v: 0.2 }, seg: BARRA, alvo: { p: 'wrist', d: 'tras' }, msg: 'Barra rente à perna' }),
       E_('arch', { regra: { m: 'troncoTrasTopo', op: '>', v: 15 }, seg: TR, alvo: { p: 'shoulder', d: 'frente' }, msg: 'Fique reto, sem inclinar para trás' }),
-      E_('level', { vista: 'frontal', fr: true, usa: 'level', seg: [['wrist', 'wrist']], msg: 'Barra nivelada, dois lados iguais' }),
       E_('centro', { vista: 'frontal', fr: true, usa: 'centro', seg: [['shoulder', 'hip'], ['hip', 'knee']], msg: 'Quadril no meio dos pés' }),
     ] },
   supino: { vistaOk: 'lateral', conf: .8, nome: 'Supino', alias: ['supino reto', 'bench press'], equip: 'Barra e banco', cam: 'De lado', erros: [] },
@@ -74,7 +72,6 @@ export const BANK = {
     erros: [
       E_('hinge', { diag: true, usa: 'hinge', seg: TR, alvo: { p: 'shoulder', d: 'baixo' }, msg: 'Tronco inclinado, sem subir' }),
       E_('sway', { diag: true, usa: 'sway', seg: TR, alvo: { p: 'shoulder', d: 'baixo' }, msg: 'Tronco firme, sem impulso' }),
-      E_('level', { vista: 'frontal', fr: true, usa: 'level', seg: [['wrist', 'wrist']], msg: 'Barra nivelada, dois lados iguais' }),
     ] },
   remadamaq: { vistaOk: 'lateral', conf: .8, nome: 'Remada sentada (máquina / baixa)', alias: ['remada sentada', 'remada baixa', 'remada máquina', 'seated row'], equip: 'Máquina ou polia baixa', cam: 'De lado',
     erros: [E_('sway', { usa: 'sway', seg: TR, alvo: { p: 'shoulder', d: 'cima' }, msg: 'Tronco parado, puxe com as costas' })] },
