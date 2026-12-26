@@ -345,6 +345,11 @@ export class Corretor {
         st.on = false
         const l = this.log.findLast((x) => x.id === e.id && x.t1 == null); if (l) l.t1 = t
       }
+      if (v) st.ruim = t
+      if (st.on && e.n && !fz && v == null && t - Math.max(st.at, st.ruim ?? 0) >= MIN_ERRO) { // passou do topo: a medida acaba, o vermelho também
+        st.on = false; st.win = []
+        const l = this.log.findLast((x) => x.id === e.id && x.t1 == null); if (l) l.t1 = t
+      }
       // sem medida neste quadro o segmento fica branco: a cor só aparece quando há o que dizer
       if (st.on || (v != null && (this.ep || sess.cur) && this.dentro(t) && st.win.length >= 3)) {
         const c = st.on ? 2 : st.win.filter((x) => x.p).length >= M_ERRO ? 1 : 0
