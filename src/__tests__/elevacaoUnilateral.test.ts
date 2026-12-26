@@ -43,4 +43,25 @@ describe('elevação lateral unilateral', () => {
     expect(bracoQueSobe(serie({ outro: 'junto' }), true)).toBeNull()
     expect(bracoQueSobe(serie({ outro: 'solto' }), true)).toBeNull()
   })
+  it('de 100° a 104° é perto do limite, não erro; acima disso é erro', () => {
+    expect(falhas(serie({ topo: 13, mao: 10 }))[1]).toBe('')
+    expect(falhas(serie({ topo: 18, mao: 10 }))[1]).toBe('cap')
+  })
+})
+
+describe('elevação lateral com os dois braços', () => {
+  const conta = (fr: ReturnType<typeof serie>) => { const s = new Session(getExercise('elevacao'), {}); fr.forEach((F) => s.push(F)); s.flush(); return s }
+  for (const fps of [10, 30]) {
+    it(`subida curta conta, com ajuste de altura (${fps}/s)`, () => {
+      const s = conta(serie({ outro: 'junto', topo: -32, mao: -30, fps }))
+      expect(s.count).toBe(4)
+      expect(s.reps[1].lineFails.map((c: { id: string }) => c.id)).toEqual(['height'])
+    })
+    it(`a última conta mesmo largando o peso na descida (${fps}/s)`, () => {
+      // corta no meio da última descida e inclina o corpo para a frente, sem o braço voltar ao começo
+      const fr = serie({ outro: 'junto', fps }).filter((F) => F.t <= 12.4), z = fr[fr.length - 1]
+      for (let i = 1; i <= fps; i++) fr.push({ ...z, t: 12.4 + i / fps, lm: z.lm.map((p, j) => (j >= 11 && j <= 16 ? { ...p, x: p.x + 0.25 * (i / fps), y: p.y + 0.12 * (i / fps) } : p)) })
+      expect(conta(fr).count).toBe(4)
+    })
+  }
 })

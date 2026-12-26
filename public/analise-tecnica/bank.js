@@ -86,7 +86,7 @@ export const BANK = {
     erros: [E_('sway', { usa: 'sway', seg: TR, alvo: { p: 'shoulder', d: 'cima' }, msg: 'Tronco parado, sem impulso' })] },
   elevacao: { vistaOk: 'frontal', nome: 'Elevação lateral', alias: ['elevação lateral', 'lateral raise'], equip: 'Halteres', cam: 'De frente',
     erros: [
-      E_('cap', { usa: 'cap', seg: [['shoulder', 'elbow']], alvo: { p: 'elbow', d: 'baixo' }, msg: 'Pare na altura do ombro' }),
+      E_('cap', { n: 2, usa: 'cap', seg: [['shoulder', 'elbow']], alvo: { p: 'elbow', d: 'baixo' }, msg: 'Pare na altura do ombro' }),
       E_('sym', { usa: 'sym', seg: BRACO, alvo: { p: 'wrist', d: 'cima' }, msg: 'Suba os dois braços igual' }),
     ] },
   elevacaouni: { vistaOk: 'frontal', nome: 'Elevação lateral unilateral (cross)', alias: ['elevação lateral unilateral', 'cross unilateral', 'elevação lateral no cross', 'elevação lateral na polia', 'cable lateral raise'], equip: 'Polia', cam: 'De frente',
@@ -250,7 +250,7 @@ export class Corretor {
   }
 
   viol(e, F, sess) {
-    this.perto = false // dentro do limite, mas perto dele: amarelo
+    this.forte = false; this.perto = false // dentro do limite, mas perto dele: amarelo
     if (e.vista === 'frontal' && !this.frente && !deFrente(F)) return null
     if (e.fase === 'subida' && !(sess.state === 0 && sess.cur)) return null // fase 0 = subida de uma repetição em curso
     if (e.usa && !sess.cur) return null // checagem da repetição: só com uma repetição em curso (nada antes nem depois da série)
@@ -267,7 +267,7 @@ export class Corretor {
     if (!k?.live) return null
     const r0 = sess.ring[0]
     const cur = sess.cur ?? { samples: sess.ring, path: [], ref: { arm: r0 ? jointAngle(r0.F, ['hip', 'shoulder', 'elbow'], s) : null, trunk: r0 ? trunkLean(r0.F, s, true) : null } }
-    try { const r = k.live(F, sess.ctx(), cur); this.perto = !!r?.quase; return r ? r.ok === false : false } catch { return null }
+    try { const r = k.live(F, sess.ctx(), cur); this.perto = !!r?.quase; this.forte = !!r?.forte; return r ? r.ok === false : false } catch { return null }
   }
 
   /** Início e fim da execução pelo movimento do quadril (sem contar repetições). */
@@ -335,8 +335,10 @@ export class Corretor {
       if (v && this.ignorar.some((x) => x.id === e.id && t >= x.t0 - 0.3 && t <= (x.t1 ?? x.t0 + 1) + 0.3)) v = false
       if (v != null) this.ep?.meas.add(e.id)
       if (v != null) { st.win.push({ t, v, p: v || perto }); if (st.win.length > N_JANELA) st.win.shift() } // ponto oculto não entra na janela
+      if (v) st.ruim = t
+      const lento = e.n && v && this.forte && t - (this.tAnt ?? t) >= 0.09 // celular lento: o topo cabe em um quadro só
       const n = st.win.filter((x) => x.v).length
-      if (!st.on && n >= (this.diag ? M_ERRO + 1 : e.n ?? M_ERRO) && (!e.n || t - st.win.find((x) => x.v).t >= 0.1) && st.win.length >= (this.diag ? N_JANELA : 0) || (!st.on && fz && v)) { // trecho já medido na tabela: vermelho desde o primeiro quadro
+      if (!st.on && n >= (this.diag ? M_ERRO + 1 : e.n ?? M_ERRO) && (!e.n || t - st.win.find((x) => x.v).t >= 0.1) && st.win.length >= (this.diag ? N_JANELA : 0) || (!st.on && lento) || (!st.on && fz && v)) { // trecho já medido na tabela: vermelho desde o primeiro quadro
         if (!st.win.some((x) => x.v)) st.win.push({ t, v: true, p: true })
         // 4 dos últimos 6 quadros com o erro: confirma
         st.on = true; st.at = t; this.msgHold = { e, ate: t + MSG_S }
@@ -345,8 +347,7 @@ export class Corretor {
         st.on = false
         const l = this.log.findLast((x) => x.id === e.id && x.t1 == null); if (l) l.t1 = t
       }
-      if (v) st.ruim = t
-      if (st.on && e.n && !fz && v == null && t - Math.max(st.at, st.ruim ?? 0) >= MIN_ERRO) { // passou do topo: a medida acaba, o vermelho também
+      if (st.on && e.n && !fz && !v && t - st.at >= 0.4 && t - (st.ruim ?? 0) >= 0.3) { // passou do topo: o vermelho sai junto
         st.on = false; st.win = []
         const l = this.log.findLast((x) => x.id === e.id && x.t1 == null); if (l) l.t1 = t
       }
@@ -357,6 +358,7 @@ export class Corretor {
       }
       if (st.on) { ativos.push(e); this.ep?.errs.add(e.id); if (this.msgHold?.e === e) this.msgHold.ate = Math.max(this.msgHold.ate, t + 0.3) }
     }
+    this.tAnt = t
     if (this.ver && (t > this.ver.until || this.erradas?.some(([a, b]) => t >= a && t <= b + 1))) this.ver = null
     const verdes = this.ver?.segs ? this.def.erros.filter((e) => this.ver.segs.includes(e.id)) : []
     const msg = ativos[0] ?? (this.msgHold && t < this.msgHold.ate ? this.msgHold.e : null) // a frase fica lida na tela mesmo que o erro seja rápido

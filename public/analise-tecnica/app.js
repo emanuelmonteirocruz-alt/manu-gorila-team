@@ -919,7 +919,9 @@ function loop() {
       if (ev.includes('rep')) onRep()
     }
   }
+  const q = S.mode === 'running' && S.source === 'camera' ? guardaQuadro(F) : null
   draw(ctx, F)
+  if (q) { const o = S.cor?.out; q.cores = { ...o?.cores }; q.bad = new Set((o?.ativos ?? []).flatMap((e) => e.seg.map(([a, b]) => `${a}-${b}`))) }
   if (performance.now() - (S.lpT || 0) > 250) { S.lpT = performance.now(); updatePanel(F) }
   if (S.mode === 'countdown') countdownOverlay(ctx, W, H)
 }
@@ -1007,7 +1009,7 @@ function beginRun() {
     const h = [0, 1].map((s) => E.percentile(S.calib.map((F) => (F.lm ? E.alturaBraco(F, s) ?? NaN : NaN)), 0.5))
     if (Math.abs(h[0] - h[1]) > 25) side = h[1] < h[0] ? 1 : 0
   }
-  S.vivo = []; S.obliquo = false; S.diag = false; S.frente = false; S.vista = 'lado'; S.rastro = []; perna.zera()
+  S.vivo = []; S.fila = []; S.obliquo = false; S.diag = false; S.frente = false; S.vista = 'lado'; S.rastro = []; perna.zera()
   S.sess = new E.Session(S.ex, { side, heightCm: num('height') }); S.cor = new Corretor(S.ex)
   for (const F of S.calib) S.sess.calibrate(F)
   S.mode = 'running'
@@ -1033,12 +1035,45 @@ function captureKey(v, F) {
   const scale = Math.min(1, 1280 / Math.max(F.W, F.H))
   const c = cur.key?.canvas ?? document.createElement('canvas')
   c.width = Math.round(F.W * scale); c.height = Math.round(F.H * scale)
-  c.getContext('2d').drawImage(v, 0, 0, c.width, c.height)
+  c.getContext('2d').drawImage(S.source === 'camera' ? $('cv') : v, 0, 0, c.width, c.height) // ao vivo: o quadro que foi lido (a câmera já andou), ainda sem desenho
   cur.key = { canvas: c, F, scale }
+}
+
+/** Foto guardada como arquivo (JPEG): o Android apaga da memória os quadros soltos quando o app sai da tela, e a foto do relatório saía vazia. */
+const paraArquivo = (c) => new Promise((r) => { try { c.toBlob(r, 'image/jpeg', 0.9) } catch { r(null) } })
+function guardaFoto(key) { if (key?.canvas && !key.salva) key.salva = paraArquivo(key.canvas).then((b) => { key.blob = b }) }
+async function abreFoto(key) {
+  await key.salva
+  if (!key.blob) return key.canvas
+  try { const im = await createImageBitmap(key.blob), c = document.createElement('canvas'); c.width = im.width; c.height = im.height; c.getContext('2d').drawImage(im, 0, 0); im.close?.(); return c } catch { return key.canvas }
+}
+/** Gravação ao vivo: guarda 5 quadros por segundo dos últimos 8 s, com as cores da tela, para as 4 fotos das fases. */
+const FILA = 40
+function guardaQuadro(F) { // antes do desenho; devolve o quadro para receber as cores depois dele
+  const L = (S.fila ??= [])
+  if (!F.lm || (L.length && F.t - L[L.length - 1].F.t < 0.19)) return null
+  const q = L.length >= FILA ? L.shift() : { canvas: document.createElement('canvas') }, k = Math.min(1, 960 / Math.max(F.W, F.H))
+  q.canvas.width = Math.round(F.W * k); q.canvas.height = Math.round(F.H * k)
+  q.canvas.getContext('2d').drawImage($('cv'), 0, 0, q.canvas.width, q.canvas.height)
+  q.F = F; q.cores = {}; q.bad = new Set()
+  L.push(q)
+  return q
+}
+/** Fecha as fotos da repetição: a do ponto extremo e as quatro das fases. */
+function guardaFotosDaRep(r) {
+  guardaFoto(r.key)
+  if (S.source !== 'camera' || r.fotos || !S.fila?.length) return
+  const f = fasesDaRep(r, null, S.sess.ex)
+  if (!f) return
+  const L = instantes(f).map((t) => S.fila.reduce((a, b) => (Math.abs(b.F.t - t) < Math.abs(a.F.t - t) ? b : a)))
+  if (instantes(f).some((t, i) => Math.abs(L[i].F.t - t) > 0.35)) return
+  r.fotos = L.map((q) => { const x = { canvas: q.canvas, F: q.F, cores: q.cores, bad: q.bad, scale: q.canvas.width / q.F.W }; guardaFoto(x); x.salva = x.salva.then(() => { x.canvas = null }); return x })
+  r.key ??= r.fotos[2]
 }
 
 function onRep() {
   const r = S.sess.reps.at(-1)
+  guardaFotosDaRep(r)
   const out = (r.metrics || []).filter((m) => !m.inside).sort((x, y) => Math.abs(y.d) - Math.abs(x.d))
   const lf = (r.lineFails || [])[0]
   const kind = lf ? 'line' : out.length ? 'vary' : 'in'
@@ -1403,6 +1438,7 @@ function renderPhoto(rep) {
 }
 
 async function showPhoto(rep) {
+  if (rep?.key) rep.key.canvas = await abreFoto(rep.key)
   const c = renderPhoto(rep)
   const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.92))
   if (!blob) return toast('Não foi possível gerar a foto.')
@@ -1488,6 +1524,8 @@ async function finish() {
   keepAwake(false)
   S.mode = 'done'
   S.sess.flush()
+  for (const r of S.sess.reps) guardaFotosDaRep(r)
+  S.fila = null
   const v = $('vid')
   v.pause()
   await stopRecording()
@@ -1704,7 +1742,7 @@ function renderReport(cmpDays = null) {
     <div><span>Velocidade de pico</span><b style="font-size:17px">${vAvg}</b></div>
   </div>
   ${S.source === 'file' && S.revisao?.some((l) => l.keep) ? `<h2>Imagem para o aluno</h2><p class="note">Uma página com o quadro de cada erro mantido na revisão, o segmento vermelho e a frase de correção.</p><div class="actions"><button id="imgGen" class="primary">Gerar imagem para o aluno</button></div>` : ''}
-  ${S.source === 'file' && reps.length ? `<h2>Página do aluno</h2><p class="note">Tabela por repetição (só ✓ e ×), até 3 ajustes e o que está certo. Sem números.</p><div class="actions"><button id="pgGen">Gerar página do aluno</button></div>` : ''}
+  ${S.source === 'file' && reps.length ? `<h2>Página do aluno</h2><p class="note">Tabela por repetição (✓ certa, ! ajustar), até 3 ajustes e o que está certo. Sem números.</p><div class="actions"><button id="pgGen">Gerar página do aluno</button></div>` : ''}
 
   <p class="note">${[
     sum.partials ? `${sum.partials} repetição(ões) incompleta(s) não contada(s).` : '',
@@ -1828,7 +1866,7 @@ function renderObliquo(sum, sess, ex, reps) {
 }
 
 // ───────────────────────── imagem do relatório (para o aluno, sem PDF)
-const IMG = { bg: '#F5F6F7', ink: '#14181D', sub: '#454d52', mute: '#6b7479', card: '#fff', red: '#D63B2F', teal: '#0D6E68' }
+const IMG = { bg: '#F5F6F7', ink: '#14181D', sub: '#454d52', mute: '#6b7479', card: '#fff', red: '#D63B2F', teal: '#0D6E68', amb: '#C77700' }
 let logoImg = null
 const loadLogo = () => (logoImg ??= new Promise((res) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = '../pwa-192.png' }))
 const nomeCurto = (n) => { const p = String(n || '').trim().split(/\s+/).filter(Boolean); return p.length > 1 ? `${p[0]} ${p[p.length - 1][0].toUpperCase()}.` : p[0] || '' }
@@ -1865,7 +1903,7 @@ async function quadroDoErro(rep, id) {
     for (const x of S.frames) if (x.lm && Math.abs(x.t - t) < Math.abs(F.t - t)) F = x
     return { canvas: c, F, k: 1 }
   }
-  return rep?.key ? { canvas: rep.key.canvas, F: rep.key.F, k: rep.key.scale } : null
+  return rep?.key ? { canvas: await abreFoto(rep.key), F: rep.key.F, k: rep.key.scale } : null
 }
 /** Cores de cada segmento nos instantes pedidos: as mesmas do vídeo anotado (corrige de novo a série até cada quadro). */
 function coresEm(ts) {
@@ -1885,10 +1923,10 @@ function coresEm(ts) {
 }
 const repsErradas = (reps) => reps.filter((r) => r.semSaida || r.lineFails?.length || (S.revisao ?? []).some((l) => l.keep && l.t0 <= r.t1 && l.t1 >= r.t0)).map((r) => [r.t0 - 1.5, r.t1])
 /** Quadros das fases com o traço, todos com o mesmo recorte (dá para ver o corpo subir e descer). */
-async function fotosDasFases(f, ar) {
-  const v = $('vid')
-  if (S.source !== 'file' || !v.videoWidth || !f) return null
-  const est = coresEm(instantes(f)), W = v.videoWidth, H = v.videoHeight
+async function fotosDasFases(f, ar, rep) {
+  const v = $('vid'), vivo = S.source === 'camera' ? rep?.fotos : null
+  if (!f || (!vivo && (S.source !== 'file' || !v.videoWidth))) return null
+  const est = vivo ? vivo.map((q) => ({ ...q, q, cores: { ...q.cores }, bad: new Set(q.bad) })) : coresEm(instantes(f)), W = vivo ? vivo[0].F.W : v.videoWidth, H = vivo ? vivo[0].F.H : v.videoHeight
   if (est.some((e) => !e)) return null
   // recorte que pega o corpo e a carga nas quatro fotos
   const xs = [], ys = []
@@ -1904,10 +1942,14 @@ async function fotosDasFases(f, ar) {
   // vermelho só na fase em que o erro aconteceu (no vídeo ele fica na tela um pouco mais, para dar tempo de ler)
   const erros = [...(S.revisao ?? []).filter((l) => l.keep).map((l) => [l.t0, l.t1]), ...S.sess.reps.flatMap((r) => r.checks.filter((c) => c.pat && c.measured && !c.ok && c.win && !descartado(c.id)).map((c) => c.win))]
   for (const e of est) if (!erros.some(([a, b]) => e.F.t >= a - 0.15 && e.F.t <= b + 0.15)) { e.bad = new Set(); for (const k in e.cores) if (e.cores[k] === 2) delete e.cores[k] }
-  for (const { F, cores, bad } of est) {
-    await seek(v, F.t)
+  // ao vivo: o erro que a tabela mediu aparece em vermelho na foto do trecho dele
+  if (vivo) for (const c of rep.checks) if (c.pat && c.measured && !c.ok && c.win && !descartado(c.id)) for (const e of est) if (e.F.t >= c.win[0] - 0.1 && e.F.t <= c.win[1]) for (const [a, b] of BANK[S.ex.id]?.erros.find((x) => x.id === c.id)?.seg ?? []) e.bad.add(`${a}-${b}`)
+  for (const { F, cores, bad, q } of est) {
+    const im = q ? await abreFoto(q) : null
+    if (q && !im) return null
+    if (!q) await seek(v, F.t)
     const c = document.createElement('canvas'); c.width = W; c.height = H
-    const cx = c.getContext('2d'); cx.drawImage(v, 0, 0)
+    const cx = c.getContext('2d'); cx.drawImage(im ?? v, 0, 0, W, H)
     skeleton(cx, F, bad, 1, cores)
     const r = document.createElement('canvas'); r.width = 454; r.height = Math.round(454 / ar)
     r.getContext('2d').drawImage(c, sx, sy, sw, sh, 0, 0, r.width, r.height)
@@ -1926,7 +1968,7 @@ async function renderReportImage() {
   // fases de cada repetição (a da foto vai no gráfico; os tempos são a média)
   const lim = { a: S.trim?.a, b: S.trim?.b }, nome = nomesDasFases(ex), quadros = S.source === 'file' ? S.frames : null
   const fs = reps.map((r) => fasesDaRep(r, quadros, ex, lim)), fase = fs[reps.indexOf(repFoto)] ?? null, ok = fs.filter(Boolean)
-  const fotos = await fotosDasFases(fase, 227 / 426).catch(() => null)
+  const fotos = await fotosDasFases(fase, 227 / 426, repFoto).catch(() => null)
   // correção
   const titulo = main ? (bankErr?.msg ?? main.k.cue) : 'Sem correção nesta série'
   const expl = main ? main.k.fix : reps.some((r) => r.semSaida) ? 'Nenhum erro marcado nas repetições.' : 'Todas as repetições dentro da linha do exercício.'
@@ -2014,11 +2056,11 @@ async function renderReportImage() {
       const x = colX + 30 + Math.floor(i / nl) * cw, yy = y + (i % nl) * rowH
       // repetição com qualquer erro mantido na revisão não leva "Sem correção"
       const erro = r.lineFails.some((k) => !k.diagOff && !descartado(k.id)) || (S.revisao ?? []).some((l) => l.keep && l.t0 <= r.t1 && l.t1 >= r.t0)
-      if (duas) { ctx.fillStyle = erro ? IMG.red : IMG.teal; ctx.beginPath(); ctx.arc(x + 11, yy + 25, 11, 0, Math.PI * 2); ctx.fill(); txt(erro ? '×' : '✓', x + 11, yy + 32, `800 18px ${FT}`, '#fff', 'center'); txt(`Rep ${r.n}`, x + 34, yy + 33, `800 24px ${FT}`, IMG.ink); return }
+      if (duas) { ctx.fillStyle = erro ? IMG.amb : IMG.teal; ctx.beginPath(); ctx.arc(x + 11, yy + 25, 11, 0, Math.PI * 2); ctx.fill(); txt(erro ? '!' : '✓', x + 11, yy + 32, `800 18px ${FT}`, '#fff', 'center'); txt(`Rep ${r.n}`, x + 34, yy + 33, `800 24px ${FT}`, IMG.ink); return }
       txt(`Rep ${r.n}`, x, yy + 34, `800 26px ${FT}`, IMG.ink)
-      const lb = erro ? 'Corrigir' : 'Sem correção'
+      const lb = erro ? 'Ajustar' : 'Sem correção'
       ctx.font = `700 21px ${FT}`; const w = ctx.measureText(lb).width + 36, x1 = x + (r.n > 9 ? 102 : 88)
-      box(x1, yy + 6, w, 40, 20, erro ? IMG.red : IMG.teal); txt(lb, x1 + w / 2, yy + 34, `700 21px ${FT}`, '#fff', 'center')
+      box(x1, yy + 6, w, 40, 20, erro ? IMG.amb : IMG.teal); txt(lb, x1 + w / 2, yy + 34, `700 21px ${FT}`, '#fff', 'center')
     })
   }
   const sufixo = reps.length > 1 && repFoto ? ` · REP ${repFoto.n}` : ''
@@ -2059,7 +2101,7 @@ async function renderReportImage() {
     pausa >= 0.15 ? [nome.fim, seg(pausa), uma ? 'sustentando' : 'média'] : [nome.fim, '0 s', 'sem pausa'],
     [nome.volta, seg(media('volta')), uma ? nome.fecha : 'média'],
   ] : [['Descida', seg(reps.length ? E.MEAN(reps.map(desc)) : null), 'média'], ['Subida', seg(reps.length ? E.MEAN(reps.map(asc)) : null), 'média']]
-  tiles.unshift(['Repetições', `${sum.reps}`, sum.partials ? `+${sum.partials} incompleta${sum.partials > 1 ? 's' : ''}` : sum.reps === 1 ? 'completa' : 'completas'])
+  tiles.unshift(['Repetições', `${sum.reps}`, sum.reps === 1 ? 'feita' : 'feitas'])
   tiles.forEach(([l, v, s2], i) => {
     const x = PAD + i * (tw + 20)
     box(x, tilesY, tw, tilesH, 22, IMG.card)
@@ -2145,18 +2187,19 @@ async function paginaAluno() {
     r.st.forEach((s, i) => {
       const cx = x0 + cell * i + cell / 2, cy = ry + rowH / 2 + 1
       if (s == null) return txt('–', cx, cy + 9, '600 28px system-ui,sans-serif', IMG.mute, 'center')
-      ctx.fillStyle = s ? VERDE : IMG.red; ctx.beginPath(); ctx.arc(cx, cy, 17, 0, 7); ctx.fill()
+      ctx.fillStyle = s ? VERDE : IMG.amb; ctx.beginPath(); ctx.arc(cx, cy, 17, 0, 7); ctx.fill()
+      if (!s) return txt('!', cx, cy + 10, '800 28px system-ui,sans-serif', '#fff', 'center')
       ctx.strokeStyle = '#fff'; ctx.lineWidth = 4; ctx.lineCap = 'round'; ctx.beginPath()
-      if (s) { ctx.moveTo(cx - 8, cy); ctx.lineTo(cx - 2, cy + 6); ctx.lineTo(cx + 8, cy - 6) } else { ctx.moveTo(cx - 7, cy - 7); ctx.lineTo(cx + 7, cy + 7); ctx.moveTo(cx + 7, cy - 7); ctx.lineTo(cx - 7, cy + 7) }
+      ctx.moveTo(cx - 8, cy); ctx.lineTo(cx - 2, cy + 6); ctx.lineTo(cx + 8, cy - 6)
       ctx.stroke()
     })
   })
   y += tabH + 50
   if (ajustes.length) {
-    txt('PARA CORRIGIR', PAD, y + 20, '800 22px system-ui,sans-serif', IMG.red); y += 50
+    txt('PARA AJUSTAR', PAD, y + 20, '800 22px system-ui,sans-serif', IMG.amb); y += 50
     ajustes.forEach((r, i) => {
       const ls = adj[i]
-      ctx.fillStyle = IMG.red; ctx.beginPath(); ctx.arc(PAD + 22, y + 22, 22, 0, 7); ctx.fill()
+      ctx.fillStyle = IMG.amb; ctx.beginPath(); ctx.arc(PAD + 22, y + 22, 22, 0, 7); ctx.fill()
       txt(String(i + 1), PAD + 22, y + 32, '800 26px system-ui,sans-serif', '#fff', 'center')
       ls.forEach((l, j) => txt(l, PAD + 70, y + 32 + j * 40, '700 30px system-ui,sans-serif', IMG.ink))
       y += ls.length * 40 + 24
