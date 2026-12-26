@@ -1,6 +1,6 @@
 // Supino com halteres filmado torto, do lado dos pés: o halter tapa um braço e o corpo aparece inclinado na imagem.
 // Lê com a imagem girada até o tronco ficar de pé e avalia só o braço que aparece bem. Sem DOM: testável em Node.
-import { percentile } from './engine.js'
+import { percentile, alturaBraco } from './engine.js'
 import { limpa, preenche, segueMao, eixoAntebraco } from './anilhaVideo.js'
 
 const med = (v) => percentile(v, 0.5)
@@ -89,6 +89,15 @@ export function bracoQueTrabalha(frames) {
     return D({ x: percentile(xs, 0.9), y: percentile(ys, 0.9) }, { x: percentile(xs, 0.1), y: percentile(ys, 0.1) }) / T
   })
   return anda[1] > anda[0] ? 1 : 0
+}
+
+/** Elevação lateral: um braço sobe e o outro fica parado? Devolve o braço que sobe (0 ou 1) ou null.
+ *  apoiado: só vale se o outro braço está aberto, segurando a torre ou na cintura (dois braços alternados, com o outro solto, não é este exercício). */
+export function bracoQueSobe(frames, apoiado = false) {
+  const V = [0, 1].map((s) => frames.map((F) => (F.lm ? alturaBraco(F, s) : null)).filter((x) => x != null))
+  if (V.some((v) => v.length < 5 || v.length < 0.5 * frames.length)) return null
+  const anda = V.map((v) => percentile(v, 0.95) - percentile(v, 0.05)), s = anda[1] > anda[0] ? 1 : 0
+  return anda[s] >= 45 && anda[1 - s] <= 25 && (!apoiado || med(V[1 - s]) >= 25) ? s : null
 }
 
 /** Agachamento com ajudante: em pé, o modelo às vezes para a perna no meio da canela. O pé não sai do chão, então a leitura com o tornozelo

@@ -34,7 +34,7 @@ function curva(r, frames, ex, a, b) {
     const peso = F.filter(carga)
     const parte = PUNHO.includes(ex.id) ? 'wrist' : ex.key.part
     const p = peso.length >= 0.8 * F.length ? peso.map((f) => ({ t: f.t, h: cam(f) - carga(f).y }))
-      : F.map((f) => ({ t: f.t, h: cam(f) - (parte === 'nose' ? (f.lm[0] ? f.lm[0].y * f.H : NaN) : E.mid(f, parte, 'both')?.y ?? NaN) })).filter((x) => Number.isFinite(x.h))
+      : F.map((f) => ({ t: f.t, h: cam(f) - (parte === 'nose' ? (f.lm[0] ? f.lm[0].y * f.H : NaN) : E.mid(f, parte, ex.umLado ? r.side ?? 'both' : 'both')?.y ?? NaN) })).filter((x) => Number.isFinite(x.h))
     if (p.length >= 6) return p
   }
   return r.samples.filter((s) => s.a != null).map((s) => ({ t: s.t, h: s.a }))

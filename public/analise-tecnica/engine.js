@@ -277,6 +277,28 @@ const pressShow = (v) => ['Cotovelos', v >= 100 ? 'acima do ombro' : 'abaixo do 
 /** Sinal principal da contagem: ângulo da articulação, ou `sig` quando o exercício não tem uma articulação única (voador). */
 export function signal(F, ex, side) { return F.sigF !== undefined ? F.sigF : ex.sig ? ex.sig(F, side) : ang(F, ex.joint, side) }
 
+// ── elevação lateral de um braço só (cross): medida pela imagem, no braço que sobe. O outro fica apoiado na torre e não entra na conta.
+/** Altura do braço em graus: 0 = braço para baixo, 90 = cotovelo na linha do ombro. Vem da horizontal, não do tronco, que pode estar inclinado. */
+export const alturaBraco = (F, s) => { const o = pt(F, 'shoulder', s), c = pt(F, 'elbow', s); return o && c ? 90 + (Math.atan2(o.y - c.y, Math.abs(c.x - o.x)) * 180) / Math.PI : null }
+/** Quanto o antebraço aponta para cima (graus acima da horizontal, para fora do corpo): positivo = mão acima do cotovelo. */
+const maoAcima = (F, s) => {
+  const c = pt(F, 'elbow', s), m = pt(F, 'wrist', s), o = pt(F, 'shoulder', s)
+  return c && m && o ? (Math.atan2(c.y - m.y, (Math.sign(c.x - o.x) || 1) * (m.x - c.x)) * 180) / Math.PI : null
+}
+/** Abertura do cotovelo: a maior entre a leitura 3D e a da imagem (cada uma, sozinha, às vezes sai mais dobrada do que é). */
+const cotoveloAberto = (F, s) => {
+  const a = jointAngle(F, ELBOW, s), p = ELBOW.map((x) => pt(F, x, s))
+  return a == null || p.some((x) => !x) ? null : Math.max(a, angle3(p[0], p[1], p[2]))
+}
+/** Leituras no topo: até 8° do ponto mais alto, no máximo 0,4 s em volta dele (sem leitura bastante, os 3 quadros mais próximos). */
+const noTopo = (r) => {
+  const m = r.samples.reduce((a, b) => (b.raw > a.raw ? b : a)), T = r.samples.filter((x) => Math.abs(x.t - m.t) <= 0.4 && x.raw >= m.raw - 8)
+  return T.length >= 3 ? T : r.samples.slice().sort((a, b) => Math.abs(a.t - m.t) - Math.abs(b.t - m.t)).slice(0, 3).sort((a, b) => a.t - b.t)
+}
+const UNI = { baixo: 75, alto: 100, mao: 20, cot: 130, de: 50 }
+/** Valor sustentado no topo (um quadro solto não decide) e o trecho que fica marcado no vídeo. */
+const topoUni = (r, fn, ok) => { const T = noTopo(r), v = over(T, fn); if (!v.length) return null; const x = percentile(v, 0.5); return { ...R(x, ok(Math.round(x)), deg(x)), win: [T[0].t, Math.max(T[T.length - 1].t, T[0].t + 0.5)] } }
+
 /**
  * rest: posição de repouso do ângulo principal ('high' = começa estendido).
  * lo/hi: limiares com histerese. Fora do repouso = passou de `lo` (rest high) ou de `hi` (rest low); volta ao repouso só cruzando o outro limiar.
@@ -501,6 +523,37 @@ export const EXERCISES = [
       eccCheck(1, 15, 'Desce devagar'),
       chk('elbow', 'Cotovelo fixo', 10, 'cotovelo varia ≤ 20°', 'Cotovelo travado', 'Manter o mesmo ângulo de cotovelo a repetição inteira',
         (r) => { const v = measure(r.samples, (F) => ang(F, ELBOW, 'both'), RANGE); return v == null ? null : R(v, Math.round(v) <= 20, deg(v)) }),
+    ],
+  },
+  {
+    // braço que trabalha: descoberto pelo movimento (o outro segura a torre)
+    id: 'elevacaouni', name: 'Elevação lateral unilateral (cross)', hud: 'Elevação unilateral', view: 'frontal', joint: ABD, sig: alturaBraco, sigShow: (v) => ['Altura do braço', `${Math.round(v)}°`], rest: 'low', lo: 35, hi: 60, alpha: 0.6, holdMs: 90, minRepMs: 600, still: { trunk: 30, hip: 0.35 },
+    umLado: true, phases: ['Subida', 'Topo', 'Descida', 'Início'], ecc: 'return', conDir: 1,
+    key: { part: 'wrist', label: 'punho' }, ref: { part: 'shoulder', label: 'ombro' }, keyFrame: 'topo',
+    required: ['shoulder', 'elbow', 'wrist', 'hip'],
+    tip: { angle: 'De frente para o aluno, com a torre e o braço aberto dentro do quadro', dist: '2,5 a 3,5 m', height: 'Na altura do peito (~1,2 m), celular na vertical e apoiado' },
+    note: 'O app descobre sozinho qual braço sobe. Polia perto da altura da mão com o braço embaixo: a carga pesa mais no começo, com o deltoide alongado. A câmera não mede a altura da polia nem a rotação da mão: confira olhando.',
+    checks: [
+      chk('height', 'Altura do cotovelo no topo', 25, `braço ≥ ${UNI.baixo}° (linha do ombro = 90°)`, 'Cotovelo até a altura do ombro', 'Subir até o cotovelo chegar perto da linha do ombro',
+        (r, c) => topoUni(r, (F) => alturaBraco(F, c.side), (v) => v >= UNI.baixo)),
+      chk('cap', 'Altura máxima do cotovelo', 20, `braço ≤ ${UNI.alto}°`, 'Pare na altura do ombro', 'Parar quando o cotovelo chegar na linha do ombro; acima disso o trapézio assume mais o movimento',
+        (r, c) => topoUni(r, (F) => alturaBraco(F, c.side), (v) => v <= UNI.alto),
+        (F, c) => { const v = alturaBraco(F, c.side); return v == null || v < UNI.baixo ? null : v <= UNI.alto + 4 ? { ok: true, quase: v > UNI.alto - 4 } : { ok: false, bones: [['shoulder', 'elbow']], msg: `Acima do ombro: ${deg(v)}` } }),
+      chk('mao', 'Posição da mão no topo', 20, `antebraço ≤ ${UNI.mao}° acima da horizontal`, 'Mão na linha do cotovelo', 'Conduzir pelo cotovelo e deixar a mão na mesma linha dele, sem jogar a mão para cima no final',
+        (r, c) => topoUni(r, (F) => maoAcima(F, c.side), (v) => v <= UNI.mao),
+        (F, c) => { const a = alturaBraco(F, c.side), v = maoAcima(F, c.side); return a == null || v == null || a < UNI.baixo ? null : v <= UNI.mao ? { ok: true, quase: v > UNI.mao - 5 } : { ok: false, bones: [['elbow', 'wrist']], msg: 'Mão acima do cotovelo' } }),
+      chk('alavanca', 'Abertura do cotovelo (alavanca)', 20, `cotovelo ≥ ${UNI.cot}°`, 'Braço longo, cotovelo firme', 'Manter o braço longo, com o cotovelo só levemente dobrado e fixo; dobrar encurta a alavanca e tira carga do deltoide',
+        (r, c) => {
+          const z = r.samples.filter((x) => x.raw >= UNI.de), v = over(z, (F) => cotoveloAberto(F, c.side))
+          if (v.length < 3) return null
+          const x = percentile(v, 0.25), ruim = z.filter((q) => (cotoveloAberto(q.F, c.side) ?? 180) < UNI.cot), w = ruim.length ? ruim : z
+          return { ...R(x, Math.round(x) >= UNI.cot, deg(x)), win: [w[0].t, Math.max(w[w.length - 1].t, w[0].t + 0.5)] }
+        },
+        (F, c) => { const a = alturaBraco(F, c.side), v = cotoveloAberto(F, c.side); return a == null || v == null || a < UNI.de ? null : v >= UNI.cot ? { ok: true, quase: v < UNI.cot + 5 } : { ok: false, bones: [['shoulder', 'elbow'], ['elbow', 'wrist']], msg: 'Cotovelo dobrando' } }),
+      chk('sway', 'Tronco parado', 20, 'oscilação ≤ 12°', 'Tronco parado', 'Subir sem balançar o tronco (ficar inclinado, segurando a torre, pode); se precisar balançar, reduzir a carga',
+        (r) => { const v = measure(r.samples, (F) => trunkLean(F, 'both', false), RANGE); return v == null ? null : R(v, Math.round(v) <= 12, deg(v)) },
+        (F, c, cur) => { const v = over([...cur.samples, { F }], (G) => trunkLean(G, 'both', false)); return v.length < 3 ? null : RANGE(v) <= 12 ? { ok: true } : { ok: false, bones: [['shoulder', 'hip']], msg: 'Tronco balançando' } }),
+      eccCheck(1, 15, 'Desce devagar'),
     ],
   },
   {
@@ -814,7 +867,7 @@ export const EXERCISES = [
   },
 ]
 
-const GROUP = { agachamento: 'Pernas', supinohalter: 'Peito', legpress: 'Pernas', hack: 'Pernas', bulgaro: 'Pernas', stiff: 'Pernas', terra: 'Pernas', sumo: 'Pernas', pelvica: 'Pernas', supino: 'Peito', inclinado: 'Peito', paralelas: 'Peito', voador: 'Peito', puxada: 'Costas', barrafixa: 'Costas', remada: 'Costas', elevacao: 'Ombros', frontal: 'Ombros', desenvolvimento: 'Ombros', pushpress: 'Ombros', rosca: 'Braços', remadamaq: 'Costas', remadauni: 'Costas', extensora: 'Pernas', flexora: 'Pernas', tricepspolia: 'Braços' }
+const GROUP = { agachamento: 'Pernas', supinohalter: 'Peito', legpress: 'Pernas', hack: 'Pernas', bulgaro: 'Pernas', stiff: 'Pernas', terra: 'Pernas', sumo: 'Pernas', pelvica: 'Pernas', supino: 'Peito', inclinado: 'Peito', paralelas: 'Peito', voador: 'Peito', puxada: 'Costas', barrafixa: 'Costas', remada: 'Costas', elevacao: 'Ombros', elevacaouni: 'Ombros', frontal: 'Ombros', desenvolvimento: 'Ombros', pushpress: 'Ombros', rosca: 'Braços', remadamaq: 'Costas', remadauni: 'Costas', extensora: 'Pernas', flexora: 'Pernas', tricepspolia: 'Braços' }
 for (const e of EXERCISES) e.group = GROUP[e.id] ?? 'Outros'
 
 /**
@@ -855,6 +908,7 @@ const LINE = {
   supino: ['depth', 'lockout'],
   supinohalter: ['depth', 'lockout', 'descida1', 'antebraco', 'subida1'],
   elevacao: ['height', 'cap', 'sway'],
+  elevacaouni: ['height', 'cap', 'mao', 'alavanca', 'sway'],
   remada: ['depth', 'hinge', 'sway'],
   terra: ['together', 'lockout', 'knees', 'centro'],
   remadamaq: ['depth', 'sway'],
@@ -870,6 +924,7 @@ const LINE_NOTE = {
   supino: 'Linha do exercício: a barra desce até o cotovelo passar de ~95° e sobe até estender. Largura de pegada e arco variam por pessoa. A abertura do cotovelo só se mede com câmera de frente (use "Supino com halteres (de frente)").',
   supinohalter: 'Linha do exercício: cotovelos passam da linha do ombro na descida e o cotovelo estende no topo. Gravado do pé do banco, a abertura do cotovelo não é medida (o antebraço aponta para a câmera): confira olhando o vídeo.',
   elevacao: 'Linha do exercício: braço sobe de ~70° até a linha do ombro (até 100°, margem de medida), sem impulso do tronco. Acima de 90° houve associação com sinais de impacto no ombro em treinados (estudo observacional, não prova causa).',
+  elevacaouni: 'Linha do exercício: cotovelo sobe até a linha do ombro (75° a 100°), mão na linha do cotovelo, braço longo e tronco sem balançar. Limites de altura, mão e cotovelo são convenção de treino com margem para o erro da câmera.',
   remada: 'Linha do exercício: tronco inclinado (25° ou mais da vertical, senão vira outro movimento), cotovelo fechando até 100° e sem impulso do tronco. O ângulo exato do tronco é do aluno; não achei estudo que fixe um valor. Limites são convenção de treino.',
 }
 // Medidas que valem com a câmera na diagonal: alturas, tempos, e inclinações com a horizontal corrigida pelo ângulo da câmera (F.fx).
@@ -921,7 +976,7 @@ export function sideScore(F, parts) {
 
 /** Pontos obrigatórios visíveis (≥ 0,5) e dentro do quadro com margem. */
 export function framingOk(F, ex, side) {
-  const sides = ex.view === 'frontal' ? [0, 1] : [side]
+  const sides = ex.view === 'frontal' && !ex.umLado ? [0, 1] : [side]
   const miss = []
   for (const p of ex.required) {
     for (const s of sides) {
@@ -940,7 +995,7 @@ export class Session {
     this.braco = braco // supino com halteres torto: só o braço que aparece (0 ou 1)
     this.frente = frente // câmera de frente: só as checagens marcadas com frente
     this.diag = diag // câmera na diagonal: só as checagens marcadas com diag
-    this.side = braco ?? (ex.view === 'frontal' ? 'both' : side)
+    this.side = braco ?? (ex.view === 'frontal' && !ex.umLado ? 'both' : side)
     this.heightCm = heightCm > 0 ? heightCm : null
     this.state = 'wait'
     this.ema = null
@@ -1189,7 +1244,7 @@ export class Session {
     const top = inRep.filter((x) => Math.abs(x.t - cur.tx) <= 0.2)
     const end = all.filter((x) => x.t >= cur.t1 - 0.25)
     const r = {
-      n: cur.n, t0: cur.t0, tx: cur.tx, t1: cur.t1, samples: inRep, pre: cur.pre, rise: cur.rise ?? [], con: conS, top, end,
+      side: this.side, n: cur.n, t0: cur.t0, tx: cur.tx, t1: cur.t1, samples: inRep, pre: cur.pre, rise: cur.rise ?? [], con: conS, top, end,
       ecc, conT: con, startA: inRep[0]?.a, extremeA: cur.extremeA,
       rom: Math.abs(cur.extremeA - (inRep[0]?.a ?? cur.extremeA)),
       path: cur.path, kpStart: cur.kpStart, kpExt: cur.kpExt, kpEnd: inRep[inRep.length - 1]?.kp ?? null,

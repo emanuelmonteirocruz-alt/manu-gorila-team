@@ -1,7 +1,7 @@
 import * as E from './engine.js'
 import { Corretor, deFrente, vistaCamera, BANK } from './bank.js'
 import { Perna, COM_BARRA, COM_PESO } from './perna.js'
-import { giroDoTronco, preparaBraco, bracoQueTrabalha, firmaPernas, sinalAltura } from './deitado.js'
+import { giroDoTronco, preparaBraco, bracoQueTrabalha, bracoQueSobe, firmaPernas, sinalAltura } from './deitado.js'
 import { recorte, anilhaPresa } from './anilhaVideo.js'
 import { nomesDasFases, fasesDaRep, instantes, alturaEm } from './fases.js'
 import { TRES, anguloCamera, preparaVista, aplicaSaida, ladoVisto, dicas } from './vista.js'
@@ -644,8 +644,30 @@ function guardarRevisao() {
 }
 const mmss = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`
 
+/** Ponto azul na mão do braço que trabalha. */
+function pesoNaMao(F, s) { if (F.lm) F.peso = { x: (F.lm[17 + s].x + F.lm[19 + s].x) / 2 * F.W, y: (F.lm[17 + s].y + F.lm[19 + s].y) / 2 * F.H, anilha: false } }
+/** Escolheu "Elevação lateral" e fez com um braço só, segurando a torre: passa para a unilateral. */
+function viraUnilateral() { S.ex = E.getExercise('elevacaouni'); $('ex').value = S.ex.id; showTip() }
+/** Ao vivo: descobre pelo movimento qual braço sobe (últimos 4 s) e recomeça a conta nele. Depois da 1ª repetição não muda mais. */
+function acertaBraco(F) {
+  const uni = S.ex.id === 'elevacaouni'
+  if (S.source === 'file' || (!uni && S.ex.id !== 'elevacao')) return
+  if (S.sess.count === 0) {
+    S.vivo.push(F); while (S.vivo[0].t < F.t - 4) S.vivo.shift()
+    const s = bracoQueSobe(S.vivo, !uni)
+    if (s != null && (!uni || s !== S.sess.side)) {
+      if (!uni) viraUnilateral()
+      S.sess = new E.Session(S.ex, { side: s, heightCm: num('height') }); S.cor = new Corretor(S.ex); S.sideUsed = s; S.rastro = []
+      for (const G of S.calib) S.sess.calibrate(G)
+      for (const G of S.vivo) if (G !== F) { S.sess.push(G); S.cor.push(G, S.sess) }
+    }
+  }
+  if (S.ex.umLado) pesoNaMao(F, S.sess.side)
+}
+
 /** Com o vídeo inteiro lido, acerta o ângulo da câmera e refaz a contagem e a correção para ele (sem rodar o modelo de novo). */
 async function ajustaVista(v, oks, side) {
+  if (S.ex.id === 'elevacao' && bracoQueSobe(S.frames, true) != null) viraUnilateral()
   const ex = S.ex
   if (S.inclina) {
     uploadStage('Seguindo o halter…', 0.97); await idle()
@@ -659,10 +681,9 @@ async function ajustaVista(v, oks, side) {
     return
   }
   if (ex.umLado) {
-    S.sideUsed = S.ladoCam = bracoQueTrabalha(S.frames)
-    // ponto azul na mão que puxa
+    S.sideUsed = S.ladoCam = (ex.id === 'elevacaouni' ? bracoQueSobe(S.frames) : null) ?? bracoQueTrabalha(S.frames)
     const s = S.ladoCam
-    for (const F of S.frames) if (F.lm) F.peso = { x: (F.lm[17 + s].x + F.lm[19 + s].x) / 2 * F.W, y: (F.lm[17 + s].y + F.lm[19 + s].y) / 2 * F.H, anilha: false }
+    for (const F of S.frames) pesoNaMao(F, s)
     S.sess = new E.Session(ex, { side: s, heightCm: num('height') }); S.cor = new Corretor(ex, {})
     await refazSessao(v, oks)
     return
@@ -892,6 +913,7 @@ function loop() {
     if (S.source === 'camera' && (performance.now() - S.runT0) / 1000 >= MAX_S) { toast('Limite de 1 minuto: série encerrada.'); finish() }
     if (S.source !== 'file' || t !== S.lastVT) {
       S.lastVT = t
+      acertaBraco(F)
       const ev = S.sess.push(F)
       if (ev.includes('extreme')) captureKey(v, F)
       if (ev.includes('rep')) onRep()
@@ -980,8 +1002,12 @@ function start() {
 }
 
 function beginRun() {
-  const side = S.sideSc[1] > S.sideSc[0] ? 1 : 0
-  S.obliquo = false; S.diag = false; S.frente = false; S.vista = 'lado'; S.rastro = []; perna.zera()
+  let side = S.sideSc[1] > S.sideSc[0] ? 1 : 0
+  if (S.ex.id === 'elevacaouni') { // palpite até o movimento mostrar: trabalha o braço que está mais baixo
+    const h = [0, 1].map((s) => E.percentile(S.calib.map((F) => (F.lm ? E.alturaBraco(F, s) ?? NaN : NaN)), 0.5))
+    if (Math.abs(h[0] - h[1]) > 25) side = h[1] < h[0] ? 1 : 0
+  }
+  S.vivo = []; S.obliquo = false; S.diag = false; S.frente = false; S.vista = 'lado'; S.rastro = []; perna.zera()
   S.sess = new E.Session(S.ex, { side, heightCm: num('height') }); S.cor = new Corretor(S.ex)
   for (const F of S.calib) S.sess.calibrate(F)
   S.mode = 'running'
@@ -1052,7 +1078,7 @@ function skeleton(ctx, F, bad, k = 1, cores = {}) {
   const u = U(F.W, F.H) * k
   const ex = S.ex
   const sd0 = sessSide()
-  const both = S.umBraco != null ? false : S.frente || (!(S.source === 'file' && S.vista && TRES.includes(ex.id)) && (sd0 === 'both' || ex.view === 'frontal') && deFrente(F))
+  const both = S.umBraco != null || (ex.umLado && ex.view === 'frontal') ? false : S.frente || (!(S.source === 'file' && S.vista && TRES.includes(ex.id)) && (sd0 === 'both' || ex.view === 'frontal') && deFrente(F))
   const sd = S.source === 'file' && S.ladoCam != null ? S.ladoCam : sd0 === 'both' ? ladoEstavel(F) : sd0
   const sides = both ? [0, 1] : [sd]
   const arm = ['elbow', 'wrist'].some((p) => ex.joint.includes(p)) || ex.key.part === 'wrist'
@@ -1142,7 +1168,7 @@ const OSSOS = {
   heel: [['ankle', 'heel'], ['heel', 'foot']], knees: [['hip', 'knee'], ['knee', 'ankle']], kneefix: [['hip', 'knee'], ['knee', 'ankle']],
   kneeflex: [['hip', 'knee'], ['knee', 'ankle']], stance: [['knee', 'ankle']],
   path: [['elbow', 'wrist']], close: [['elbow', 'wrist']],
-  height: [['shoulder', 'elbow']], cap: [['shoulder', 'elbow']], flare: [['shoulder', 'elbow']],
+  height: [['shoulder', 'elbow']], cap: [['shoulder', 'elbow']], mao: [['elbow', 'wrist']], alavanca: [['shoulder', 'elbow'], ['elbow', 'wrist']], flare: [['shoulder', 'elbow']],
 }
 /** Osso que fica vermelho quando a repetição fecha fora do padrão; amplitude e extensão usam a articulação do exercício. */
 /** Comando curto na tela: o aluno lê de uma vez. */
@@ -1150,7 +1176,7 @@ const CURTO = {
   hipfirst: 'Quadril baixo, cabeça acima do quadril', together: 'Quadril baixo, cabeça acima do quadril', hipline: 'Quadril na vertical do calcanhar', sway: 'Tronco mexendo', hinge: 'Incline o tronco',
   trunk: 'Peito pra cima', shift: 'Tronco torto', arch: 'Não jogue pra trás', heel: 'Calcanhar no chão', knees: 'Joelhos pra fora',
   kneefix: 'Trave o joelho', kneeflex: 'Dobre o joelho', stance: 'Abra a base', path: 'Barra reta', close: 'Barra colada',
-  depth: 'Amplitude curta', extend: 'Estique o braço', lockout: 'Estenda tudo', height: 'Suba mais', cap: 'Subiu demais', flare: 'Feche o cotovelo',
+  depth: 'Amplitude curta', extend: 'Estique o braço', lockout: 'Estenda tudo', height: 'Suba mais', cap: 'Subiu demais', mao: 'Mão na linha do cotovelo', alavanca: 'Braço longo, cotovelo firme', flare: 'Feche o cotovelo',
 }
 const curto = (c, ex) => (c.id === 'depth' && ['agachamento', 'hack', 'bulgaro'].includes(ex.id) ? 'Desça mais' : c.id === 'extend' && ex.joint[1] === 'knee' ? 'Estique a perna' : CURTO[c.id] ?? c.cue ?? c.label)
 const bonesOf = (id, ex) => OSSOS[id] ?? (ex.joint.includes('elbow') ? [['shoulder', 'elbow'], ['elbow', 'wrist']] : [['hip', 'knee'], ['knee', 'ankle']])
@@ -1187,7 +1213,7 @@ function draw(ctx, F, G = F) {
   if (G.lm && !G.oculto) skeleton(ctx, G, seg(est.ativos), 1, est.cores)
   if (!sess || S.mode === 'framing') return
   // topo: só exercício e fase
-  const nome = S.ex.name.toUpperCase(), fase = est.exec ? 'Executando' : 'Preparando'
+  const nome = (S.ex.hud ?? S.ex.name).toUpperCase(), fase = est.exec ? 'Executando' : 'Preparando'
   ctx.font = `600 ${12 * u}px system-ui,sans-serif`; const w1 = ctx.measureText(nome).width
   ctx.font = `700 ${15 * u}px system-ui,sans-serif`; const w2 = ctx.measureText(fase).width
   const pw = Math.min(W - 16 * u, Math.max(w1, w2) + 28 * u)
@@ -1309,7 +1335,7 @@ const CHECK_BONES = {
   trunk: [['shoulder', 'hip']], sway: [['shoulder', 'hip']], arch: [['shoulder', 'hip']], dipTrunk: [['shoulder', 'hip']], shift: [['shoulder', 'hip']], together: [['shoulder', 'hip']],
   arm: [['shoulder', 'elbow']], elbow: [['shoulder', 'elbow'], ['elbow', 'wrist']], knees: [['hip', 'knee'], ['knee', 'ankle']], heel: [['ankle', 'heel'], ['heel', 'foot']],
   hinge: [['shoulder', 'hip'], ['hip', 'knee']], kneefix: [['hip', 'knee'], ['knee', 'ankle']], kneetop: [['hip', 'knee'], ['knee', 'ankle']], feet: [['knee', 'ankle']], chin: [['shoulder', 'elbow']], lean: [['shoulder', 'hip']], open: [['shoulder', 'elbow']], back: [['shoulder', 'hip']],
-  close: [['elbow', 'wrist']], path: [['elbow', 'wrist']], hips: [['shoulder', 'hip']], shrug: [['shoulder', 'elbow']],
+  close: [['elbow', 'wrist']], path: [['elbow', 'wrist']], hips: [['shoulder', 'hip']], mao: [['elbow', 'wrist']], alavanca: [['shoulder', 'elbow'], ['elbow', 'wrist']], shrug: [['shoulder', 'elbow']],
 }
 function failedBones(rep, ex) {
   const s = new Set()
@@ -1341,9 +1367,9 @@ function renderPhoto(rep) {
   dotted(ctx, rep.path, YEL, u, k)
   marker(ctx, rep.kpStart, 1, u, k); marker(ctx, rep.kpExt, 2, u, k); marker(ctx, rep.kpEnd, 3, u, k)
   // ângulos medidos
-  const sides = S.diag ? [] : ex.sig ? [0] : side === 'both' ? [0, 1] : [side] // na diagonal o ângulo da articulação não vale
+  const sides = S.diag ? [] : ex.sig && !ex.umLado ? [0] : side === 'both' ? [0, 1] : [side] // na diagonal o ângulo da articulação não vale
   for (const s of sides) {
-    const a = ex.sig ? E.signal(F, ex, 'both') : E.jointAngle(F, ex.joint, s), vx = ex.sig ? E.mid(F, 'shoulder', 'both') : E.pt(F, ex.joint[1], s)
+    const a = ex.sig ? E.signal(F, ex, ex.umLado ? s : 'both') : E.jointAngle(F, ex.joint, s), vx = ex.sig && !ex.umLado ? E.mid(F, 'shoulder', 'both') : E.pt(F, ex.joint[1], s)
     if (a != null && vx) tag(ctx, `${jointName(ex.joint[1])} ${Math.round(a)}°`, vx.x * k + 14 * u, vx.y * k - 8 * u, u, '#fff', 'rgba(15,110,122,.92)', 15)
   }
   if (S.diag) { /* sem ângulo do tronco na diagonal */ } else if (ex.view === 'lateral') {

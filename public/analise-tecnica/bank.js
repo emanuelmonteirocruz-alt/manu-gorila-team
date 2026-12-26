@@ -89,6 +89,13 @@ export const BANK = {
       E_('cap', { usa: 'cap', seg: [['shoulder', 'elbow']], alvo: { p: 'elbow', d: 'baixo' }, msg: 'Pare na altura do ombro' }),
       E_('sym', { usa: 'sym', seg: BRACO, alvo: { p: 'wrist', d: 'cima' }, msg: 'Suba os dois braços igual' }),
     ] },
+  elevacaouni: { vistaOk: 'frontal', nome: 'Elevação lateral unilateral (cross)', alias: ['elevação lateral unilateral', 'cross unilateral', 'elevação lateral no cross', 'elevação lateral na polia', 'cable lateral raise'], equip: 'Polia', cam: 'De frente',
+    erros: [ // n: quadros com o erro para confirmar (o topo dura pouco: menos de 0,5 s), com pelo menos 0,1 s
+      E_('alavanca', { n: 3, usa: 'alavanca', seg: BRACO, msg: 'Braço longo, cotovelo firme' }),
+      E_('cap', { n: 2, usa: 'cap', seg: [['shoulder', 'elbow']], msg: 'Pare na altura do ombro' }),
+      E_('mao', { n: 2, usa: 'mao', seg: [['elbow', 'wrist']], msg: 'Mão na linha do cotovelo' }),
+      E_('sway', { usa: 'sway', seg: TR, msg: 'Tronco parado, sem impulso' }),
+    ] },
   frontal: { vistaOk: 'lateral', nome: 'Elevação frontal', alias: ['elevação frontal', 'front raise'], equip: 'Halteres', cam: 'De lado',
     erros: [E_('sway', { usa: 'sway', seg: TR, alvo: { p: 'shoulder', d: 'cima' }, msg: 'Tronco parado, sem impulso' })] },
   voador: { vistaOk: 'frontal', nome: 'Voador / crucifixo', alias: ['voador', 'crucifixo', 'peck deck', 'fly'], equip: 'Máquina ou halteres', cam: 'De frente',
@@ -329,7 +336,7 @@ export class Corretor {
       if (v != null) this.ep?.meas.add(e.id)
       if (v != null) { st.win.push({ t, v, p: v || perto }); if (st.win.length > N_JANELA) st.win.shift() } // ponto oculto não entra na janela
       const n = st.win.filter((x) => x.v).length
-      if (!st.on && n >= (this.diag ? M_ERRO + 1 : M_ERRO) && st.win.length >= (this.diag ? N_JANELA : 0) || (!st.on && fz && v)) { // trecho já medido na tabela: vermelho desde o primeiro quadro
+      if (!st.on && n >= (this.diag ? M_ERRO + 1 : e.n ?? M_ERRO) && (!e.n || t - st.win.find((x) => x.v).t >= 0.1) && st.win.length >= (this.diag ? N_JANELA : 0) || (!st.on && fz && v)) { // trecho já medido na tabela: vermelho desde o primeiro quadro
         if (!st.win.some((x) => x.v)) st.win.push({ t, v: true, p: true })
         // 4 dos últimos 6 quadros com o erro: confirma
         st.on = true; st.at = t; this.msgHold = { e, ate: t + MSG_S }
