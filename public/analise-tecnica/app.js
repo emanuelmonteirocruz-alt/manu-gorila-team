@@ -98,10 +98,11 @@ function fillExercises() {
   $('ex').innerHTML = groups.map((g) => `<optgroup label="${esc(g)}">${E.EXERCISES.filter((e) => e.group === g).map((e) => `<option value="${e.id}">${esc(e.name)}</option>`).join('')}</optgroup>`).join('')
   $('ex').insertAdjacentHTML('afterbegin', '<option value="auto">Escolha o exercício</option>')
   $('ex').value = 'auto'; S.autoEx = true
-  $('ex').onchange = () => { S.autoEx = $('ex').value === 'auto'; if (!S.autoEx) S.ex = E.getExercise($('ex').value); showTip() }
+  $('ex').onchange = () => { S.autoEx = $('ex').value === 'auto'; if (!S.autoEx) S.ex = E.getExercise($('ex').value); showTip(); if (!S.autoEx && S.arquivo) openFile(S.arquivo) }
   showTip()
 }
 function showTip() {
+  if (S.autoEx && S.arquivo) { $('exTip').innerHTML = '<b>Vídeo carregado.</b> Escolha o exercício para começar a análise.'; return }
   if (S.autoEx) { $('exTip').innerHTML = 'Escolha o exercício na lista e envie o vídeo (corpo inteiro, 1 aluno em destaque).'; return }
   const t = S.ex.tip
   $('exTip').innerHTML = `<b>${S.ex.view === 'lateral' ? 'Vista lateral' : 'Vista frontal'}</b> · ${esc(t.angle)} · distância ${esc(t.dist)} · ${esc(t.height)}.${S.ex.note ? `<br><small>${esc(S.ex.note)}</small>` : ''}`
@@ -154,6 +155,7 @@ function stopStream() { S.stream?.getTracks().forEach((t) => t.stop()); S.stream
 
 async function openCamera() {
   if (S.autoEx) { toast('Escolha o exercício na lista.'); return }
+  S.arquivo = null
   $('camHelp').hidden = true
   if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) return camHelp()
   try {
@@ -569,9 +571,24 @@ function askTrim(v) {
   })
 }
 
+/** Vídeo enviado sem exercício escolhido: o vídeo fica guardado e o app só pede o exercício. */
+function pedeExercicio(f) {
+  S.arquivo = f; showTip()
+  const url = URL.createObjectURL(f)
+  openSheet(`<h3 style="margin:4px 0 8px">Qual é o exercício?</h3>
+    <video src="${url}" controls playsinline muted style="width:100%;max-height:44vh;border-radius:10px;background:#000"></video>
+    <select id="peEx" aria-label="Exercício" style="margin-top:10px">${$('ex').innerHTML}</select>
+    <div class="actions"><button id="peX">Descartar vídeo</button></div>`, (r) => {
+    const sel = r.querySelector('#peEx')
+    sel.value = 'auto'
+    sel.onchange = () => { if (sel.value === 'auto') return; const id = sel.value; URL.revokeObjectURL(url); closeSheet(); $('ex').value = id; $('ex').onchange() }
+    r.querySelector('#peX').onclick = () => { URL.revokeObjectURL(url); S.arquivo = null; closeSheet(); showTip() }
+  })
+}
 async function openFile(f) {
   if (!f) return
-  if (S.autoEx) { toast('Escolha o exercício na lista.'); return }
+  if (S.autoEx) return pedeExercicio(f)
+  S.arquivo = null
   stopStream(); stopRecording()
   cancelAnimationFrame(S.raf)
   const v = $('vid')
@@ -1502,7 +1519,7 @@ async function renderExport(opts) {
   show('stage'); $('framing').hidden = false
   for (const id of ['start', 'flip', 'stop', 'snap']) $(id).hidden = true
   $('fTitle').textContent = `${S.ex.name} — gerando o vídeo anotado`
-  $('fTips').innerHTML = '<li>Roda em tempo normal, sem pular. Não troque de aba até terminar.</li>'
+  $('fTips').innerHTML = '<li>Roda em tempo normal, sem pular. Se sair do app, continua de onde parou quando você voltar.</li>'
   v.muted = true; v.pause(); v.playbackRate = 1
   await seek(v, T0)
   ctx.drawImage(v, 0, 0, W, H)
@@ -1510,6 +1527,11 @@ async function renderExport(opts) {
   S.recT0 = performance.now() / 1000
   const frames = S.frames
   let fi = 0, lastF = null
+  // saiu do app no meio: pausa o vídeo e a gravação, e continua do mesmo ponto na volta
+  const saiu = () => {
+    if (document.visibilityState === 'hidden') { v.pause(); try { if (S.rec?.state === 'recording') S.rec.pause() } catch {} } else { keepAwake(true); try { if (S.rec?.state === 'paused') S.rec.resume() } catch {} v.play().catch(() => {}) }
+  }
+  document.addEventListener('visibilitychange', saiu)
   try {
     await v.play()
     await new Promise((done) => {
@@ -1526,6 +1548,7 @@ async function renderExport(opts) {
       tick()
     })
   } catch {}
+  document.removeEventListener('visibilitychange', saiu)
   v.pause()
   await stopRecording()
   S.sess = report; S.mode = 'done'; S.auto = false
@@ -1536,6 +1559,9 @@ async function renderExport(opts) {
   S.vidSaved = false
   try { await vPut(sum.id, S.recBlob); S.vidSaved = true; sum.hasVideo = true; await vPrune() } catch { sum.hasVideo = false }
   saveHistory(history().map((h) => (h.id === sum.id ? { ...h, hasVideo: sum.hasVideo, repRows: sum.repRows, baked: sum.baked, vw: W, vh: H } : h)))
+  // salva sozinho no celular; no iPhone o download abre outra tela, então lá fica no histórico
+  S.baixado = !IOS
+  if (S.baixado) { download(S.recBlob, vname(sum.id, S.recBlob)); toast('Vídeo salvo no celular.') }
   renderReport(); show('report')
 }
 
@@ -1592,6 +1618,7 @@ async function shareVideo(blob, name) {
   if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], title: 'Análise de técnica' }) } catch (e) { if (e?.name !== 'AbortError') toast('Compartilhamento recusado: use Baixar.') } }
   else { download(blob, name); toast('Este navegador não compartilha vídeo direto: baixei o arquivo para você enviar.') }
 }
+const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
 const vname = (id, blob) => `tecnica-${id}.${(blob.type || '').includes('mp4') ? 'mp4' : 'webm'}`
 
 async function reviewSaved(x) {
@@ -1639,7 +1666,7 @@ function renderReport(cmpDays = null) {
   ${tips.length ? `<h2>Dicas para você</h2><ul>${tips.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
   ${S.source === 'file' && !S.recBlob && (reps.length || S.revisao?.length) ? `<h2>Vídeo para o aluno</h2><p class="note">Gera o vídeo só com a correção (segmento vermelho e uma frase), em tempo normal, ${esc(n1(document.getElementById('vid').duration || 0, 0))} s.</p>
   <div class="actions"><button id="exGen" class="primary">Gerar vídeo anotado</button><button id="rImg">Imagem do relatório</button></div>` : ''}
-  ${S.recBlob && reps.length ? `<h2>Vídeo da série</h2>${reviewHtml(sum.repRows, !sum.baked)}<div class="actions"><button id="rvSh" class="primary">Compartilhar vídeo</button><button id="rvDl">Baixar vídeo</button><button id="rImg">Imagem do relatório</button></div>${S.vidSaved ? '<p class="note">Vídeo salvo neste aparelho: fica no histórico em "Rever vídeo".</p>' : '<p class="note">Não foi possível guardar o vídeo no aparelho (sem espaço ou armazenamento bloqueado): baixe agora.</p>'}` : ''}
+  ${S.recBlob && reps.length ? `<h2>Vídeo da série</h2>${reviewHtml(sum.repRows, !sum.baked)}<div class="actions"><button id="rvSh" class="primary">Compartilhar vídeo</button><button id="rvDl">Baixar vídeo</button><button id="rImg">Imagem do relatório</button></div>${S.vidSaved ? '<p class="note">' + (S.source === 'file' && S.baixado ? 'Já foi para os downloads do celular. ' : '') + 'Vídeo salvo neste aparelho: fica no histórico em "Rever vídeo".</p>' : '<p class="note">Não foi possível guardar o vídeo no aparelho (sem espaço ou armazenamento bloqueado): baixe agora.</p>'}` : ''}
   ${!reps.length ? `<div class="warn"><b>Nenhuma repetição completa contada.</b>Confira o enquadramento (corpo inteiro, ângulo indicado) e se o movimento passou dos limiares do exercício.${S.source === 'camera' && S.recBlob ? '<div class="actions" style="margin-top:10px"><button id="rawDl">Baixar a gravação</button></div>' : ''}</div>` : ''}
   <div class="kpis">
     <div><span>Repetições</span><b>${sum.reps}</b></div>
@@ -2131,7 +2158,7 @@ function download(blob, name) {
   const a = document.createElement('a')
   a.href = URL.createObjectURL(blob); a.download = name
   document.body.appendChild(a); a.click(); a.remove()
-  setTimeout(() => URL.revokeObjectURL(a.href), 4000)
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000)
 }
 async function copy(text) {
   try { await navigator.clipboard.writeText(text); return toast('Copiado.') } catch {}
@@ -2160,6 +2187,7 @@ function back() {
 fillExercises()
 renderHistory()
 loadModel().catch(() => {})
+navigator.storage?.persist?.().catch(() => {}) // o navegador não apaga os vídeos salvos quando falta espaço
 $('openCam').onclick = openCamera
 $('file').onchange = (e) => { openFile(e.target.files?.[0]); e.target.value = '' }
 $('start').onclick = start
