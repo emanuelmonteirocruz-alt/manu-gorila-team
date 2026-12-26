@@ -3,6 +3,7 @@ import { Corretor, deFrente, vistaCamera, BANK } from './bank.js'
 import { Perna, COM_BARRA, COM_PESO } from './perna.js'
 import { giroDoTronco, preparaBraco, bracoQueTrabalha, firmaPernas, sinalAltura } from './deitado.js'
 import { recorte, anilhaPresa } from './anilhaVideo.js'
+import { nomesDasFases, fasesDaRep, instantes, alturaEm } from './fases.js'
 import { TRES, anguloCamera, preparaVista, aplicaSaida, ladoVisto, dicas } from './vista.js'
 
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0'
@@ -1494,7 +1495,7 @@ async function renderExport(opts) {
   const rows = report.reps.map((r) => packRep(r, 0))
   const fresh = new E.Session(S.ex, { side: S.sideUsed, heightCm: num('height'), diag: S.diag, frente: S.frente, braco: S.umBraco, ajuda: !!S.ajuda })
   S.cor = S.obliquo ? null : new Corretor(S.ex, { diag: S.diag, frente: S.frente, braco: S.umBraco, ajuda: !!S.ajuda, ignorar: (S.revisao || []).filter((x) => !x.keep) })
-  if (S.cor) { S.cor.janelas = report.reps.map((r) => [r.t0, r.t1]); S.cor.forcar = trechosDaTabela(report.reps); S.cor.erradas = report.reps.filter((r) => r.semSaida || r.lineFails?.length || (S.revisao ?? []).some((l) => l.keep && l.t0 <= r.t1 && l.t1 >= r.t0)).map((r) => [r.t0 - 1.5, r.t1]) }
+  if (S.cor) { S.cor.janelas = report.reps.map((r) => [r.t0, r.t1]); S.cor.forcar = trechosDaTabela(report.reps); S.cor.erradas = repsErradas(report.reps) }
   for (const F of S.calibFrames || []) fresh.calibrate(F)
   S.abort = false; S.auto = true; S.source = 'file'; S.mode = 'running'; S.flash = null; S.live = null; S.plumbBuf = []; S.sess = fresh; S.showPath = false
   cv.width = W; cv.height = H
@@ -1813,28 +1814,83 @@ async function quadroDoErro(rep, id) {
   }
   return rep?.key ? { canvas: rep.key.canvas, F: rep.key.F, k: rep.key.scale } : null
 }
+/** Cores de cada segmento nos instantes pedidos: as mesmas do vídeo anotado (corrige de novo a série até cada quadro). */
+function coresEm(ts) {
+  if (S.obliquo || !S.frames?.length) return ts.map(() => null)
+  const reps = S.sess.reps, op = { diag: S.diag, frente: S.frente, braco: S.umBraco, ajuda: !!S.ajuda }
+  const sess = new E.Session(S.ex, { side: S.sideUsed, heightCm: num('height'), ...op })
+  const cor = new Corretor(S.ex, { ...op, ignorar: (S.revisao || []).filter((x) => !x.keep) })
+  cor.janelas = reps.map((r) => [r.t0, r.t1]); cor.forcar = trechosDaTabela(reps); cor.erradas = repsErradas(reps)
+  for (const F of S.calibFrames || []) sess.calibrate(F)
+  const out = ts.map(() => null)
+  for (const F of S.frames) {
+    sess.push(F)
+    const est = cor.push(F, sess)
+    ts.forEach((t, i) => { if (F.lm && !F.oculto && (!out[i] || Math.abs(F.t - t) < Math.abs(out[i].F.t - t))) out[i] = { F, cores: { ...est.cores }, bad: new Set(est.ativos.flatMap((e) => e.seg.map(([a, b]) => `${a}-${b}`))) } })
+  }
+  return out
+}
+const repsErradas = (reps) => reps.filter((r) => r.semSaida || r.lineFails?.length || (S.revisao ?? []).some((l) => l.keep && l.t0 <= r.t1 && l.t1 >= r.t0)).map((r) => [r.t0 - 1.5, r.t1])
+/** Quadros das fases com o traço, todos com o mesmo recorte (dá para ver o corpo subir e descer). */
+async function fotosDasFases(f, ar) {
+  const v = $('vid')
+  if (S.source !== 'file' || !v.videoWidth || !f) return null
+  const est = coresEm(instantes(f)), W = v.videoWidth, H = v.videoHeight
+  if (est.some((e) => !e)) return null
+  // recorte que pega o corpo e a carga nas quatro fotos
+  const xs = [], ys = []
+  for (const { F } of est) for (const q of F.lm) if ((q.visibility ?? 0) >= 0.5) { xs.push(q.x * W); ys.push(q.y * H) }
+  const alt = ys.length ? Math.max(...ys) - Math.min(...ys) : 0
+  for (const { F } of est) for (const q of F.pesos?.length === 2 ? [] : F.pesos ?? [F.peso]) if (q) { const m = q.anilha === false ? 0.03 * alt : 0.1 * alt; xs.push(q.x - m, q.x + m); ys.push(q.y - m, q.y + m) }
+  if (!xs.length) return null
+  const x0 = Math.max(0, Math.min(...xs)), x1 = Math.min(W, Math.max(...xs)), y0 = Math.max(0, Math.min(...ys)), y1 = Math.min(H, Math.max(...ys))
+  let sh = Math.max((y1 - y0) * 1.22, ((x1 - x0) * 1.15) / ar), sw = sh * ar
+  const k = Math.min(1, W / sw, H / sh); sw *= k; sh *= k
+  const sx = Math.max(0, Math.min(W - sw, (x0 + x1 - sw) / 2)), sy = Math.max(0, Math.min(H - sh, (y0 + y1 - sh) / 2 - 0.03 * sh))
+  const out = []
+  // vermelho só na fase em que o erro aconteceu (no vídeo ele fica na tela um pouco mais, para dar tempo de ler)
+  const erros = [...(S.revisao ?? []).filter((l) => l.keep).map((l) => [l.t0, l.t1]), ...S.sess.reps.flatMap((r) => r.checks.filter((c) => c.pat && c.measured && !c.ok && c.win && !descartado(c.id)).map((c) => c.win))]
+  for (const e of est) if (!erros.some(([a, b]) => e.F.t >= a - 0.15 && e.F.t <= b + 0.15)) { e.bad = new Set(); for (const k in e.cores) if (e.cores[k] === 2) delete e.cores[k] }
+  for (const { F, cores, bad } of est) {
+    await seek(v, F.t)
+    const c = document.createElement('canvas'); c.width = W; c.height = H
+    const cx = c.getContext('2d'); cx.drawImage(v, 0, 0)
+    skeleton(cx, F, bad, 1, cores)
+    const r = document.createElement('canvas'); r.width = 454; r.height = Math.round(454 / ar)
+    r.getContext('2d').drawImage(c, sx, sy, sw, sh, 0, 0, r.width, r.height)
+    out.push(r)
+  }
+  return out
+}
 async function renderReportImage() {
   const sum = S.entry, ex = S.sess.ex, reps = S.sess.reps
-  const asc = (r) => (ex.conDir > 0 ? r.conT : r.ecc), desc = (r) => (ex.conDir > 0 ? r.ecc : r.conT)
   const main = erroPrincipal(reps, ex, sum)
   const bankErr = main ? BANK[ex.id]?.erros.find((e) => e.id === main.k.id) : null
-  const W = 1080, PAD = 56, colX = 522, colW = W - PAD - colX
+  const W = 1080, PAD = 56, GAP = 24, FT = 'system-ui,sans-serif'
+  const photoY = 186, photoW = 473, colX = PAD + photoW + GAP, colW = W - PAD - colX
   const meas = document.createElement('canvas').getContext('2d')
+  const repFoto = main ? main.falhas.reduce((a, r) => { const va = a.checks.find((x) => x.id === main.k.id)?.v ?? 0, vr = r.checks.find((x) => x.id === main.k.id)?.v ?? 0; return vr > va ? r : a }) : reps.find((r) => r.n === sum.bestRep) ?? reps[0]
+  // fases de cada repetição (a da foto vai no gráfico; os tempos são a média)
+  const lim = { a: S.trim?.a, b: S.trim?.b }, nome = nomesDasFases(ex), quadros = S.source === 'file' ? S.frames : null
+  const fs = reps.map((r) => fasesDaRep(r, quadros, ex, lim)), fase = fs[reps.indexOf(repFoto)] ?? null, ok = fs.filter(Boolean)
+  const fotos = await fotosDasFases(fase, 227 / 426).catch(() => null)
   // correção
   const titulo = main ? (bankErr?.msg ?? main.k.cue) : 'Sem correção nesta série'
-  const expl = main ? main.k.fix : 'Todas as repetições dentro da linha do exercício.'
-  meas.font = '800 40px system-ui,sans-serif'; const tL = linhas(meas, titulo.replace(/\.$/, ''), colW - 70)
-  meas.font = '500 25px system-ui,sans-serif'; const eL = linhas(meas, expl, colW - 70)
-  const corrH = 72 + tL.length * 46 + 14 + eL.length * 34 + 26
+  const expl = main ? main.k.fix : reps.some((r) => r.semSaida) ? 'Nenhum erro marcado nas repetições.' : 'Todas as repetições dentro da linha do exercício.'
+  meas.font = `800 46px ${FT}`; const tL = linhas(meas, titulo.replace(/\.$/, ''), colW - 70)
+  meas.font = `500 27px ${FT}`; const eL = linhas(meas, expl, colW - 70)
+  const corrT = 34 + tL.length * 53 + 12 + eL.length * 37 // altura do texto
   // quadro por repetição
   const barras = main?.k.id === 'together' && main.falhas.length
-  const rowH = Math.max(30, Math.min(48, 260 / Math.max(1, reps.length)))
-  meas.font = '700 24px system-ui,sans-serif'; const sL = barras ? linhas(meas, 'O certo é quadril e peito subirem juntos', colW - 60) : []
-  const chartH = 30 + 34 + sL.length * 30 + 16 + reps.length * rowH + (barras ? 44 : 10)
-  const photoY = 190, photoH = 523
-  const corrY = photoY, chartY = corrY + corrH + 22
-  const tilesY = Math.max(photoY + photoH, chartY + chartH) + 32
-  const H = tilesY + 160 + 84 // altura pelo conteúdo, sem espaço vazio
+  const duas = !barras && reps.length > 5, nl = duas ? Math.ceil(reps.length / 2) : reps.length
+  const rowH = barras ? Math.max(30, Math.min(48, 260 / Math.max(1, nl))) : 50
+  meas.font = `700 24px ${FT}`; const sL = barras ? linhas(meas, 'O certo é quadril e peito subirem juntos', colW - 60) : []
+  const chartH = 54 + sL.length * 30 + 12 + nl * rowH + (barras ? 48 : 22)
+  const photoH = Math.max(575, corrT + 76 + GAP + chartH), corrH = photoH - GAP - chartH // a foto acompanha a altura da coluna ao lado
+  const chartY = photoY + corrH + GAP
+  const pathY = photoY + photoH + 26, pathH = fase ? 418 : 0
+  const tilesY = pathY + (fase ? pathH + 26 : 0), tilesH = 173
+  const fotosY = tilesY + tilesH + 52, H = (fotos ? fotosY + 24 + 488 : tilesY + tilesH) + 84
   const c = document.createElement('canvas'); c.width = W; c.height = H
   const ctx = c.getContext('2d')
   const txt = (s, x, y, font, color, align = 'left', sp = 0) => { ctx.font = font; ctx.fillStyle = color; ctx.textAlign = align; try { ctx.letterSpacing = `${sp}px` } catch {} ctx.fillText(s, x, y); try { ctx.letterSpacing = '0px' } catch {} }
@@ -1844,17 +1900,16 @@ async function renderReportImage() {
   ctx.fillStyle = IMG.ink; ctx.fillRect(0, 0, W, 150)
   const logo = await loadLogo()
   if (logo) { ctx.save(); roundRect(ctx, PAD, 36, 78, 78, 12); ctx.clip(); ctx.drawImage(logo, PAD, 36, 78, 78); ctx.restore() }
-  txt('ANÁLISE DE EXECUÇÃO', 162, 66, '700 20px system-ui,sans-serif', '#9fb8b5', 'left', 3)
-  ctx.font = '800 46px system-ui,sans-serif'
-  txt(linhas(ctx, ex.name.replace(/\s*\(.*\)\s*$/, ''), 560)[0], 162, 116, '800 46px system-ui,sans-serif', '#fff')
+  txt('ANÁLISE DE EXECUÇÃO', 162, 58, `700 20px ${FT}`, '#9fb8b5', 'left', 3)
+  ctx.font = `800 46px ${FT}`
+  txt(linhas(ctx, ex.name.replace(/\s*\(.*\)\s*$/, ''), 560)[0], 162, 106, `800 46px ${FT}`, '#fff')
   const quem = nomeCurto(sum.student), quando = [new Date(sum.date).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }), sum.load ? `${n1(sum.load)} kg` : ''].filter(Boolean).join(' · ')
-  if (quem) txt(quem, W - PAD, 80, '600 26px system-ui,sans-serif', '#cfd6d9', 'right')
-  txt(quando, W - PAD, quem ? 116 : 98, '600 26px system-ui,sans-serif', '#cfd6d9', 'right')
+  if (quem) txt(quem, W - PAD, 72, `600 26px ${FT}`, '#cfd6d9', 'right')
+  txt(quando, W - PAD, quem ? 108 : 98, `600 26px ${FT}`, '#cfd6d9', 'right')
   // foto do momento do erro (ou da melhor repetição), com o traço vermelho
-  const repFoto = main ? main.falhas.reduce((a, r) => { const va = a.checks.find((x) => x.id === main.k.id)?.v ?? 0, vr = r.checks.find((x) => x.id === main.k.id)?.v ?? 0; return vr > va ? r : a }) : reps.find((r) => r.n === sum.bestRep) ?? reps[0]
   const q = await quadroDoErro(repFoto, main?.k.id)
-  ctx.save(); roundRect(ctx, PAD, photoY, 430, photoH, 24); ctx.clip()
-  ctx.fillStyle = '#20262b'; ctx.fillRect(PAD, photoY, 430, photoH)
+  ctx.save(); roundRect(ctx, PAD, photoY, photoW, photoH, 24); ctx.clip()
+  ctx.fillStyle = '#20262b'; ctx.fillRect(PAD, photoY, photoW, photoH)
   if (q) {
     const src = document.createElement('canvas'); src.width = q.canvas.width; src.height = q.canvas.height
     const sx = src.getContext('2d'); sx.drawImage(q.canvas, 0, 0)
@@ -1862,66 +1917,116 @@ async function renderReportImage() {
     for (const [a, z] of bankErr?.seg ?? [...failedBones(repFoto, ex)].map((k) => k.split('-'))) { bad.add(`${a}-${z}`); bad.add(`${z}-${a}`) }
     if (q.F?.lm) skeleton(sx, q.F, main ? bad : new Set(), q.k)
     // recorte no corpo (centro no quadril), proporção da moldura
-    const ar = 430 / photoH, sw = Math.min(src.width, src.height * ar), sh = sw / ar
+    const ar = photoW / photoH, sw = Math.min(src.width, src.height * ar), sh = sw / ar
     const hp = q.F?.lm ? E.mid(q.F, 'hip', 'both') : null
     const cx = hp ? hp.x * q.k : src.width / 2, cy = hp ? hp.y * q.k : src.height / 2
     const x0 = Math.max(0, Math.min(src.width - sw, cx - sw / 2)), y0 = Math.max(0, Math.min(src.height - sh, cy - sh / 2))
-    ctx.drawImage(src, x0, y0, sw, sh, PAD, photoY, 430, photoH)
+    ctx.drawImage(src, x0, y0, sw, sh, PAD, photoY, photoW, photoH)
   }
   ctx.restore()
-  if (repFoto) { box(PAD + 16, photoY + 16, 96, 44, 10, 'rgba(20,24,29,.82)'); txt(`Rep ${repFoto.n}`, PAD + 64, photoY + 46, '700 22px system-ui,sans-serif', '#fff', 'center') }
+  if (repFoto) { box(PAD + 18, photoY + 18, 106, 48, 10, 'rgba(20,24,29,.86)'); txt(`Rep ${repFoto.n}`, PAD + 71, photoY + 51, `700 24px ${FT}`, '#fff', 'center') }
   // correção
-  box(colX, corrY, colW, corrH, 24, IMG.card)
-  ctx.fillStyle = main ? IMG.red : IMG.teal; ctx.save(); roundRect(ctx, colX, corrY, colW, corrH, 24); ctx.clip(); ctx.fillRect(colX, corrY, 10, corrH); ctx.restore()
-  txt(main ? 'CORREÇÃO' : 'EXECUÇÃO', colX + 40, corrY + 52, '800 20px system-ui,sans-serif', main ? IMG.red : IMG.teal, 'left', 3)
-  tL.forEach((l, i) => txt(l, colX + 40, corrY + 104 + i * 46, '800 40px system-ui,sans-serif', IMG.ink))
-  eL.forEach((l, i) => txt(l, colX + 40, corrY + 104 + tL.length * 46 + 8 + i * 34, '500 25px system-ui,sans-serif', IMG.sub))
+  const cor = main ? IMG.red : IMG.teal
+  box(colX, photoY, colW, corrH, 24, IMG.card)
+  ctx.fillStyle = cor; ctx.save(); roundRect(ctx, colX, photoY, colW, corrH, 24); ctx.clip(); ctx.fillRect(colX, photoY, 10, corrH); ctx.restore()
+  const cy0 = photoY + (corrH - corrT) / 2
+  txt(main ? 'CORREÇÃO' : 'EXECUÇÃO', colX + 40, cy0 + 18, `800 20px ${FT}`, cor, 'left', 3)
+  tL.forEach((l, i) => txt(l, colX + 40, cy0 + 76 + i * 53, `800 46px ${FT}`, IMG.ink))
+  eL.forEach((l, i) => txt(l, colX + 40, cy0 + 76 + tL.length * 53 + 2 + i * 37, `500 27px ${FT}`, IMG.sub))
   // quadro por repetição
   box(colX, chartY, colW, chartH, 24, IMG.card)
-  let y = chartY + 52
-  txt(barras ? 'NA SAÍDA DO CHÃO' : 'POR REPETIÇÃO', colX + 30, y, '800 20px system-ui,sans-serif', IMG.mute, 'left', 3)
-  y += 8
-  sL.forEach((l) => { y += 30; txt(l, colX + 30, y, '700 24px system-ui,sans-serif', IMG.ink) })
-  y += 22
-  const bx = colX + 122, bw = colW - 152
-  const top = barras ? Math.max(0.05, ...reps.map((r) => { const k = r.checks.find((x) => x.id === 'together'); return Math.max(k?.hr ?? 0, k?.sr ?? 0) })) : 1
-  for (const r of reps) {
-    const k = main ? r.checks.find((x) => x.id === main.k.id) : null
-    txt(`Rep ${r.n}`, colX + 30, y + rowH / 2 + 6, '800 22px system-ui,sans-serif', IMG.ink)
-    if (barras && k?.measured) {
-      const bh = Math.min(16, rowH / 3)
-      box(bx, y + rowH / 2 - bh - 3, Math.max(bh, (bw * Math.max(0, k.hr)) / top), bh, bh / 2, IMG.red)
-      box(bx, y + rowH / 2 + 3, Math.max(bh, (bw * Math.max(0, k.sr)) / top), bh, bh / 2, IMG.teal)
-    } else {
-      if (!k || !k.measured) txt('–', bx, y + rowH / 2 + 6, '600 22px system-ui,sans-serif', IMG.mute) // sem medição, sem "certo"
-      else { const ok = k.ok || descartado(k.id); txt(ok ? '✓ certo' : `✗ ${k.label.toLowerCase()}`, bx, y + rowH / 2 + 6, '700 22px system-ui,sans-serif', ok ? IMG.teal : IMG.red) }
-    }
-    y += rowH
-  }
+  let y = chartY + 46
+  txt(barras ? 'NA SAÍDA DO CHÃO' : 'POR REPETIÇÃO', colX + 30, y, `700 20px ${FT}`, IMG.mute, 'left', 3)
+  sL.forEach((l) => { y += 32; txt(l, colX + 30, y, `700 24px ${FT}`, IMG.ink) })
+  y += 20
   if (barras) {
+    const bx = colX + 122, bw = colW - 152
+    const top = Math.max(0.05, ...reps.map((r) => { const k = r.checks.find((x) => x.id === 'together'); return Math.max(k?.hr ?? 0, k?.sr ?? 0) }))
+    for (const r of reps) {
+      const k = r.checks.find((x) => x.id === 'together')
+      txt(`Rep ${r.n}`, colX + 30, y + rowH / 2 + 6, `800 22px ${FT}`, IMG.ink)
+      if (k?.measured) {
+        const bh = Math.min(16, rowH / 3)
+        box(bx, y + rowH / 2 - bh - 3, Math.max(bh, (bw * Math.max(0, k.hr)) / top), bh, bh / 2, IMG.red)
+        box(bx, y + rowH / 2 + 3, Math.max(bh, (bw * Math.max(0, k.sr)) / top), bh, bh / 2, IMG.teal)
+      }
+      y += rowH
+    }
     y += 22
-    box(colX + 30, y - 12, 18, 12, 6, IMG.red); txt('quadril subiu', colX + 56, y, '600 19px system-ui,sans-serif', IMG.sub)
-    box(colX + 220, y - 12, 18, 12, 6, IMG.teal); txt('peito subiu', colX + 246, y, '600 19px system-ui,sans-serif', IMG.sub)
+    box(colX + 30, y - 12, 18, 12, 6, IMG.red); txt('quadril subiu', colX + 56, y, `600 19px ${FT}`, IMG.sub)
+    box(colX + 220, y - 12, 18, 12, 6, IMG.teal); txt('peito subiu', colX + 246, y, `600 19px ${FT}`, IMG.sub)
+  } else {
+    const cw = duas ? (colW - 50) / 2 : colW - 60
+    reps.forEach((r, i) => {
+      const x = colX + 30 + Math.floor(i / nl) * cw, yy = y + (i % nl) * rowH
+      // repetição com qualquer erro mantido na revisão não leva "Sem correção"
+      const erro = r.lineFails.some((k) => !k.diagOff && !descartado(k.id)) || (S.revisao ?? []).some((l) => l.keep && l.t0 <= r.t1 && l.t1 >= r.t0)
+      if (duas) { ctx.fillStyle = erro ? IMG.red : IMG.teal; ctx.beginPath(); ctx.arc(x + 11, yy + 25, 11, 0, Math.PI * 2); ctx.fill(); txt(erro ? '×' : '✓', x + 11, yy + 32, `800 18px ${FT}`, '#fff', 'center'); txt(`Rep ${r.n}`, x + 34, yy + 33, `800 24px ${FT}`, IMG.ink); return }
+      txt(`Rep ${r.n}`, x, yy + 34, `800 26px ${FT}`, IMG.ink)
+      const lb = erro ? 'Corrigir' : 'Sem correção'
+      ctx.font = `700 21px ${FT}`; const w = ctx.measureText(lb).width + 36, x1 = x + (r.n > 9 ? 102 : 88)
+      box(x1, yy + 6, w, 40, 20, erro ? IMG.red : IMG.teal); txt(lb, x1 + w / 2, yy + 34, `700 21px ${FT}`, '#fff', 'center')
+    })
   }
-  // números
-  const tw = (W - 2 * PAD - 60) / 4
-  const ascs = reps.map(asc).filter((v) => v > 0)
-  const queda = ascs.length >= 2 ? Math.max(0, 1 - ascs[0] / ascs[ascs.length - 1]) : null
-  const tiles = [
-    ['REPETIÇÕES', `${sum.reps}`, sum.partials ? `+${sum.partials} incompleta(s)` : 'completas', IMG.ink],
-    ['DESCIDA', `${n1(reps.length ? E.MEAN(reps.map(desc)) : null)} s`, 'média', IMG.ink],
-    ['SUBIDA', `${n1(reps.length ? E.MEAN(reps.map(asc)) : null)} s`, 'média', IMG.ink],
-    ['VELOCIDADE', queda == null ? '—' : `${Math.round(queda * 100)}%`, `de queda 1ª → ${reps.length}ª`, queda != null && queda >= 0.2 ? IMG.red : IMG.teal],
-  ]
-  tiles.forEach(([l, v, s2, col], i) => {
+  const sufixo = reps.length > 1 && repFoto ? ` · REP ${repFoto.n}` : ''
+  // caminho da carga, com as fases
+  if (fase) {
+    box(PAD, pathY, W - 2 * PAD, pathH, 24, IMG.card)
+    txt(nome.titulo + sufixo, PAD + 30, pathY + 47, `700 20px ${FT}`, IMG.mute, 'left', 3)
+    const gx = PAD + 64, gw = W - PAD - 44 - gx, gy = pathY + 97, gh = 250, P = fase.pts, ta = P[0].t, tz = P[P.length - 1].t
+    const X = (t) => gx + (gw * (t - ta)) / Math.max(1e-6, tz - ta), Y = (v) => gy + gh - 8 - (gh - 30) * Math.max(-0.02, Math.min(1.06, v))
+    const faixas = [[fase.t0, fase.a, '#DCEAF4', nome.ida], [fase.a, fase.b, '#D5EBE4', nome.pausa], [fase.b, fase.t1, '#ECEEF1', nome.volta]]
+    let livre = -1
+    for (const [t0, t1, cor, lb] of faixas) {
+      const x = X(t0), w = X(t1) - x
+      if (w < 2) continue
+      ctx.fillStyle = cor; ctx.fillRect(x, gy, w, gh)
+      ctx.font = `600 25px ${FT}`
+      let s = lb, tw = ctx.measureText(s).width
+      if (tw > w - 8 && lb === nome.pausa) { s = 'Pausa'; tw = ctx.measureText(s).width }
+      const lx = Math.max(gx, Math.min(gx + gw - tw, x + w / 2 - tw / 2))
+      if (lx > livre + 14) { txt(s, lx, gy + gh + 42, `600 25px ${FT}`, '#30373d'); livre = lx + tw }
+    }
+    ctx.strokeStyle = '#c3c9cd'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(gx, gy + gh); ctx.lineTo(gx + gw, gy + gh); ctx.stroke()
+    const traco = (l, cor, lw) => { ctx.strokeStyle = cor; ctx.lineWidth = lw; ctx.lineCap = ctx.lineJoin = 'round'; ctx.beginPath(); l.forEach((p, i) => (i ? ctx.lineTo(X(p.t), Y(p.y)) : ctx.moveTo(X(p.t), Y(p.y)))); ctx.stroke() }
+    traco(P, '#1F9BDB', 8)
+    // onde aconteceu o erro, no próprio caminho
+    const win = main ? repFoto.checks.find((x) => x.id === main.k.id)?.win : null
+    const a = win ? Math.max(ta, win[0]) : 0, z = win ? Math.min(tz, win[1]) : 0
+    const dot = (t, cor) => { ctx.fillStyle = '#fff'; ctx.strokeStyle = cor; ctx.lineWidth = 7; ctx.beginPath(); ctx.arc(X(t), Y(alturaEm(P, t)), 12, 0, Math.PI * 2); ctx.fill(); ctx.stroke() }
+    if (win && z > a && z - a < 0.7 * (tz - ta)) traco([{ t: a, y: alturaEm(P, a) }, ...P.filter((p) => p.t > a && p.t < z), { t: z, y: alturaEm(P, z) }], IMG.red, 10)
+    dot(fase.a, IMG.teal)
+  }
+  // números: média das repetições
+  const tw = (W - 2 * PAD - 60) / 4, media = (k) => (ok.length ? E.MEAN(ok.map((f) => f[k])) : null), uma = reps.length === 1
+  const asc = (r) => (ex.conDir > 0 ? r.conT : r.ecc), desc = (r) => (ex.conDir > 0 ? r.ecc : r.conT)
+  const seg = (v) => (v == null ? '—' : `${n1(v)} s`), pausa = media('pausa')
+  const tiles = ok.length ? [
+    [nome.ida, seg(media('ida')), uma ? nome.ate : 'média'],
+    pausa >= 0.15 ? [nome.fim, seg(pausa), uma ? 'sustentando' : 'média'] : [nome.fim, '0 s', 'sem pausa'],
+    [nome.volta, seg(media('volta')), uma ? nome.fecha : 'média'],
+  ] : [['Descida', seg(reps.length ? E.MEAN(reps.map(desc)) : null), 'média'], ['Subida', seg(reps.length ? E.MEAN(reps.map(asc)) : null), 'média']]
+  tiles.unshift(['Repetições', `${sum.reps}`, sum.partials ? `+${sum.partials} incompleta${sum.partials > 1 ? 's' : ''}` : sum.reps === 1 ? 'completa' : 'completas'])
+  tiles.forEach(([l, v, s2], i) => {
     const x = PAD + i * (tw + 20)
-    box(x, tilesY, tw, 160, 22, IMG.card)
-    txt(l, x + 24, tilesY + 40, '700 17px system-ui,sans-serif', IMG.mute, 'left', 3)
-    txt(v, x + 24, tilesY + 104, '800 52px system-ui,sans-serif', col)
-    txt(s2, x + 24, tilesY + 138, '600 21px system-ui,sans-serif', IMG.mute)
+    box(x, tilesY, tw, tilesH, 22, IMG.card)
+    txt(l.toUpperCase(), x + 24, tilesY + 45, `700 20px ${FT}`, IMG.mute, 'left', l.length > 9 ? 2 : 3)
+    txt(v, x + 24, tilesY + 105, `800 56px ${FT}`, IMG.ink)
+    txt(s2, x + 24, tilesY + 141, `500 23px ${FT}`, IMG.mute)
   })
-  txt(`Medido por vídeo${sum.diag ? ' · câmera na diagonal' : ''}`, PAD, H - 30, '500 19px system-ui,sans-serif', '#8a9397')
-  txt('@emanuelcruzz', W - PAD, H - 30, '500 19px system-ui,sans-serif', '#8a9397', 'right')
+  // fases do movimento
+  if (fotos) {
+    txt('FASES DO MOVIMENTO' + sufixo, PAD, fotosY, `700 20px ${FT}`, IMG.mute, 'left', 3)
+    fotos.forEach((f, i) => {
+      const x = PAD + i * (tw + 20), y0 = fotosY + 24
+      ctx.save(); roundRect(ctx, x, y0, tw, 488, 24); ctx.clip()
+      ctx.fillStyle = IMG.card; ctx.fillRect(x, y0, tw, 488); ctx.drawImage(f, x, y0, tw, 426); ctx.restore()
+      box(x + 14, y0 + 14, 41, 40, 9, 'rgba(20,24,29,.9)'); txt(`${i + 1}`, x + 34.5, y0 + 42, `700 22px ${FT}`, '#fff', 'center')
+      txt(nome.fotos[i], x + 18, y0 + 465, `700 23px ${FT}`, IMG.ink)
+    })
+  }
+  txt(`Medido por vídeo${sum.diag ? ' · câmera na diagonal' : ''}`, PAD, H - 36, `500 21px ${FT}`, '#8a9397')
+  txt('@emanuelcruzz', W - PAD, H - 36, `500 21px ${FT}`, '#8a9397', 'right')
   return c
 }
 async function showReportImage() {

@@ -84,8 +84,10 @@ function centro(cz, w, h, A, r) {
 }
 
 /** esc: tamanho da anilha procurada (menor que 1 = a do lado de longe, na diagonal).
+ *  naMao: a barra está na mão (terra, stiff, remada): anilha longe da altura da mão é outra coisa (porta, quadro, parede).
+ *  fase: quais quadros são olhados na busca (0 a 1).
  *  cz: imagens em cinza (uma por quadro ou null), w×h. Devolve por quadro { x, y, r } em pixels do cinza, ou null se nenhuma anilha acompanha o aluno. */
-export function achaAnilha(cz, w, h, frames, parte = 'shoulder', cam = null, reps = [], esc = 1) {
+export function achaAnilha(cz, w, h, frames, parte = 'shoulder', cam = null, reps = [], esc = 1, fase = 0.5, naMao = false) {
   const kx = w / frames[0].W, ky = h / frames[0].H
   const P = (F, p) => { const q = F.lm && mid(F, p, 'both'); return q ? { x: q.x * kx, y: q.y * ky } : null }
   const Ts = frames.map((F) => { const o = P(F, 'shoulder'), q = P(F, 'hip'); return o && q ? Math.hypot(o.x - q.x, o.y - q.y) : NaN }), T = percentile(Ts, 0.9)
@@ -99,7 +101,7 @@ export function achaAnilha(cz, w, h, frames, parte = 'shoulder', cam = null, rep
   // com a câmera andando, só o trecho das repetições: antes e depois o aluno se ajeita e a câmera procura o quadro
   const util = frames.map((_, i) => i).filter((i) => !cam?.anda || !reps.length || (frames[i].t >= reps[0].t0 - 1 && frames[i].t <= reps[reps.length - 1].t1 + 0.3))
   const N = Math.min(26, util.length), ks = []
-  for (let i = 0; i < N; i++) { let j = util[Math.min(util.length - 1, Math.round(((i + 0.5) * util.length) / N))]; while (j < frames.length && !cz[j]) j++; if (j < frames.length && !ks.includes(j)) ks.push(j) }
+  for (let i = 0; i < N; i++) { let j = util[Math.min(util.length - 1, Math.round(((i + fase) * util.length) / N))]; while (j < frames.length && !cz[j]) j++; if (j < frames.length && !ks.includes(j)) ks.push(j) }
   const C = []
   for (const j of ks) {
     const cy = h / 2
@@ -146,6 +148,7 @@ export function achaAnilha(cz, w, h, frames, parte = 'shoulder', cam = null, rep
       let sxy = 0, sxx = 0, syy = 0
       for (const d of A) { sxy += (ry[d.j] - mx) * (d.Y - my); sxx += (ry[d.j] - mx) ** 2; syy += (d.Y - my) ** 2 }
       const cor = sxy / (Math.sqrt(sxx * syy) || 1), anda = Math.max(...A.map((d) => d.Y)) - Math.min(...A.map((d) => d.Y))
+      if (naMao) { const v = A.map((d) => { const q = P(frames[d.j], 'wrist'); return q ? d.y - q.y : NaN }).filter(Number.isFinite); if (v.length && (med(v) > 0.95 * T || med(v) < -0.35 * T)) continue }
       if (cor < 0.7 || anda < 0.25 * T || sxy / sxx < 0.3) continue
       const s = A.reduce((t, d) => t + d.n, 0) * cor
       if (!fica || s > fica.s) fica = { s, A, r, L, p }

@@ -65,3 +65,5 @@ O usuário escreve em português: responda em português, de forma curta.
 - Supino novo está só na branch `previa-supino`, aguardando decisão.
 - **Não medir nem acusar barra torta/desnível da barra** (decisão do Emanuel, 25/12: de frente, o ângulo da câmera já inclina a barra e gera alarme falso).
 - De frente: o ponto azul vai no centro das **duas anilhas** (`anilhaDoLado`), sem desenhar o começo enquanto o corpo está embolado (`escondeInicio`). Na diagonal com a anilha de perto cortada, vale a do outro lado (`achaAnilha` com `esc`), só para mostrar. Terra/sumô: corpo "dobrado" por leitura ruim é refeito entre leituras boas (`desdobra`) e não serve para acusar nem para dizer "Certo".
+- **Imagem do relatório** (modelo aprovado pelo Emanuel em 25/12): foto + correção, por repetição, caminho da barra com as fases (trecho do erro em vermelho), tempos (ida, pausa, volta) e 4 fotos das fases. Fases em `fases.js` (altura da carga; ângulo quando ela não sobe e desce); as cores das fotos são as mesmas do vídeo anotado.
+- Na diagonal, escolha apertada da anilha (`nota` < 0,6) é conferida em outros quadros, para não pegar a anilha do outro lado.

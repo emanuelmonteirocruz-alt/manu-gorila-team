@@ -151,13 +151,17 @@ export function preparaVista(frames, id, s, cz = null, w = 0, h = 0, reps = []) 
   if (cz) {
     const cam = camera(cz, w, h, frames)
     if (cam.anda) frames.forEach((F, i) => { F.cam = { x: (cam.dx[i] * F.W) / w, y: (cam.dy[i] * F.H) / h } })
-    c.anilha = achaAnilha(cz, w, h, frames, id === 'remada' ? 'wrist' : 'shoulder', cam, reps)
+    const parte0 = id === 'remada' ? 'wrist' : 'shoulder', naMao = id !== 'agachamento'
+    c.anilha = achaAnilha(cz, w, h, frames, parte0, cam, reps, 1, 0.5, naMao)
     // na diagonal, a anilha de perto pode estar cortada ou de topo: aí vale a do outro lado da barra (menor na imagem), só para mostrar o caminho
     const visto = (A) => (A ? A.pos.filter(Boolean).length / A.pos.length : 0)
+    // na diagonal as duas anilhas aparecem: sem escolha firme, procura de novo em outros quadros, e fica a que mais se repete
+    const vale = (A) => (A ? A.nota * (visto(A) >= 0.8 ? 1 : 0.5) : 0)
+    if (c.vista === 'diagonal') for (const f of c.anilha ? [0.1, 0.9, 0.3] : [0.1]) { if (vale(c.anilha) >= 0.6) break; const q = achaAnilha(cz, w, h, frames, parte0, cam, reps, 1, f, naMao); if (vale(q) > vale(c.anilha)) c.anilha = q }
     let B = null
     if (c.vista === 'diagonal' && id !== 'agachamento' && !(visto(c.anilha) >= 0.8 && c.anilha.nota >= 0.5)) {
       // o vídeo todo: a contagem de antes pode ter sido estragada pelas leituras ruins
-      for (const [e, parte] of [[0.6, 'shoulder'], [0.5, 'shoulder'], [0.55, 'wrist'], [0.7, 'wrist']]) if (!B) { const q = achaAnilha(cz, w, h, frames, parte, cam, [], e); if (q && visto(q) >= 0.8 && q.nota > (c.anilha ? c.anilha.nota + 0.05 : 0)) B = q }
+      for (const [e, parte] of [[0.6, 'shoulder'], [0.5, 'shoulder'], [0.55, 'wrist'], [0.7, 'wrist']]) if (!B) { const q = achaAnilha(cz, w, h, frames, parte, cam, [], e, 0.5, naMao); if (q && visto(q) >= 0.8 && q.nota > (c.anilha ? c.anilha.nota + 0.05 : 0)) B = q }
       if (B) c.anilha = null
     }
     c.longe = !!B;
