@@ -20,7 +20,15 @@ export const BANK = {
       E_('centro', { vista: 'frontal', fr: true, usa: 'centro', seg: [['shoulder', 'hip'], ['hip', 'knee']], msg: 'Quadril no meio dos pés' })] },
   hack: { nome: 'Agachamento no Hack / Smith', alias: ['hack', 'smith', 'agachamento smith'], equip: 'Máquina', cam: 'De lado',
     erros: [E_('trunk', { usa: 'trunk', seg: TR, alvo: { p: 'shoulder', d: 'cima' }, msg: 'Peito pro alto' })] },
-  bulgaro: { nome: 'Búlgaro / afundo', alias: ['búlgaro', 'bulgaro', 'afundo', 'passada'], equip: 'Halteres ou barra', cam: 'De lado',
+  hackinv: { nome: 'Hack invertido', alias: ['hack invertido', 'hack inverso', 'hack de frente'], equip: 'Máquina', cam: 'De lado',
+    erros: [E_('quadril', { n: 2, usa: 'quadril', seg: TR, msg: 'Suba peito e quadril juntos' })] },
+  afundo: { nome: 'Afundo', alias: ['afundo', 'afundo parado', 'passada parada', 'split squat'], equip: 'Halteres ou anilha', cam: 'De lado',
+    erros: [
+      E_('trunk', { usa: 'trunk', seg: TR, msg: 'Peito pra cima' }),
+      E_('depth', { usa: 'depth', seg: [['hip', 'knee']], msg: 'Desça mais' }),
+      E_('heel', { usa: 'heel', seg: [['ankle', 'heel'], ['heel', 'foot']], msg: 'Calcanhar no chão' }),
+    ] },
+  bulgaro: { nome: 'Búlgaro', alias: ['búlgaro', 'bulgaro'], equip: 'Halteres ou barra', cam: 'De lado',
     erros: [
       E_('trunk', { usa: 'trunk', seg: TR, alvo: { p: 'shoulder', d: 'cima' }, msg: 'Peito pro alto' }),
     ] },

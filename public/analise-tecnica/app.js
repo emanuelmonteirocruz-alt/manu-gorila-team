@@ -4,7 +4,7 @@ import { Perna, COM_BARRA, COM_PESO } from './perna.js'
 import { giroDoTronco, preparaBraco, bracoQueTrabalha, bracoQueSobe, firmaPernas, sinalAltura } from './deitado.js'
 import { recorte, anilhaPresa } from './anilhaVideo.js'
 import { nomesDasFases, fasesDaRep, instantes, alturaEm } from './fases.js'
-import { TRES, anguloCamera, preparaVista, aplicaSaida, ladoVisto, dicas } from './vista.js'
+import { TRES, anguloCamera, preparaVista, aplicaSaida, ladoVisto, dicas, semSaltos } from './vista.js'
 
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0'
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task'
@@ -334,7 +334,7 @@ let pertoCv = null
 function detectPerto(v, W, H) {
   const C = S.caixa
   if (S.ajuda) return detectAluno(v, W, H, S.ajuda)
-  if (S.source !== 'file' || S.rot || !C || !lmkImg || !TRES.includes(S.ex.id)) return null
+  if (S.source !== 'file' || S.rot || !C || !lmkImg || !(TRES.includes(S.ex.id) || S.ex.perto)) return null
   const l = Math.min(C.l, Math.max(W, H)), x = Math.max(-l * 0.1, Math.min(W - l * 0.9, C.cx - l / 2)), y = Math.max(-l * 0.1, Math.min(H - l * 0.9, C.cy - l / 2)), n = 448
   pertoCv ??= Object.assign(document.createElement('canvas'), { width: n, height: n })
   const c = pertoCv.getContext('2d')
@@ -650,6 +650,16 @@ function pesoNaMao(F, s) { if (F.lm) F.peso = { x: (F.lm[17 + s].x + F.lm[19 + s
 function viraUnilateral() { S.ex = E.getExercise('elevacaouni'); $('ex').value = S.ex.id; showTip() }
 /** Ao vivo: descobre pelo movimento qual braço sobe (últimos 4 s) e recomeça a conta nele. Depois da 1ª repetição não muda mais. */
 function acertaBraco(F) {
+  if (S.source !== 'file' && S.ex.pernaFrente && S.sess.count === 0) { // afundo ao vivo: mede a perna que está na frente
+    S.vivo.push(F); while (S.vivo[0].t < F.t - 4) S.vivo.shift()
+    const s = E.pernaDaFrente(S.vivo)
+    if (s != null && s !== S.sess.side) {
+      S.sess = new E.Session(S.ex, { side: s, heightCm: num('height') }); S.cor = new Corretor(S.ex); S.sideUsed = s
+      for (const G of S.calib) S.sess.calibrate(G)
+      for (const G of S.vivo) if (G !== F) { S.sess.push(G); S.cor.push(G, S.sess) }
+    }
+    return
+  }
   const uni = S.ex.id === 'elevacaouni'
   if (S.source === 'file' || (!uni && S.ex.id !== 'elevacao')) return
   if (S.sess.count === 0) {
@@ -684,6 +694,14 @@ async function ajustaVista(v, oks, side) {
     S.sideUsed = S.ladoCam = (ex.id === 'elevacaouni' ? bracoQueSobe(S.frames) : null) ?? bracoQueTrabalha(S.frames)
     const s = S.ladoCam
     for (const F of S.frames) pesoNaMao(F, s)
+    S.sess = new E.Session(ex, { side: s, heightCm: num('height') }); S.cor = new Corretor(ex, {})
+    await refazSessao(v, oks)
+    return
+  }
+  if (ex.perto && S.cor) { // afundo e hack invertido: tira os saltos da leitura e conta de novo; no afundo, na perna da frente
+    const s = (ex.pernaFrente ? E.pernaDaFrente(S.frames) : null) ?? side
+    semSaltos(S.frames, s)
+    S.sideUsed = s
     S.sess = new E.Session(ex, { side: s, heightCm: num('height') }); S.cor = new Corretor(ex, {})
     await refazSessao(v, oks)
     return
@@ -1198,7 +1216,7 @@ function hudText(ctx, W, H, txt) { tag(ctx, txt, 16 * U(W, H), 40 * U(W, H), U(W
 
 const TRONCO = [['shoulder', 'hip']]
 const OSSOS = {
-  sway: TRONCO, hinge: TRONCO, shift: TRONCO, arch: TRONCO, trunk: TRONCO,
+  quadril: TRONCO, sway: TRONCO, hinge: TRONCO, shift: TRONCO, arch: TRONCO, trunk: TRONCO,
   hipfirst: [['shoulder', 'hip'], ['hip', 'knee']], hipline: [['shoulder', 'hip'], ['hip', 'knee']],
   heel: [['ankle', 'heel'], ['heel', 'foot']], knees: [['hip', 'knee'], ['knee', 'ankle']], kneefix: [['hip', 'knee'], ['knee', 'ankle']],
   kneeflex: [['hip', 'knee'], ['knee', 'ankle']], stance: [['knee', 'ankle']],
@@ -1208,12 +1226,12 @@ const OSSOS = {
 /** Osso que fica vermelho quando a repetição fecha fora do padrão; amplitude e extensão usam a articulação do exercício. */
 /** Comando curto na tela: o aluno lê de uma vez. */
 const CURTO = {
-  hipfirst: 'Quadril baixo, cabeça acima do quadril', together: 'Quadril baixo, cabeça acima do quadril', hipline: 'Quadril na vertical do calcanhar', sway: 'Tronco mexendo', hinge: 'Incline o tronco',
+  quadril: 'Suba peito e quadril juntos', hipfirst: 'Quadril baixo, cabeça acima do quadril', together: 'Quadril baixo, cabeça acima do quadril', hipline: 'Quadril na vertical do calcanhar', sway: 'Tronco mexendo', hinge: 'Incline o tronco',
   trunk: 'Peito pra cima', shift: 'Tronco torto', arch: 'Não jogue pra trás', heel: 'Calcanhar no chão', knees: 'Joelhos pra fora',
   kneefix: 'Trave o joelho', kneeflex: 'Dobre o joelho', stance: 'Abra a base', path: 'Barra reta', close: 'Barra colada',
   depth: 'Amplitude curta', extend: 'Estique o braço', lockout: 'Estenda tudo', height: 'Suba mais', cap: 'Subiu demais', mao: 'Mão na linha do cotovelo', alavanca: 'Braço longo, cotovelo firme', flare: 'Feche o cotovelo',
 }
-const curto = (c, ex) => (c.id === 'depth' && ['agachamento', 'hack', 'bulgaro'].includes(ex.id) ? 'Desça mais' : c.id === 'extend' && ex.joint[1] === 'knee' ? 'Estique a perna' : CURTO[c.id] ?? c.cue ?? c.label)
+const curto = (c, ex) => (c.id === 'depth' && ['agachamento', 'hack', 'hackinv', 'afundo', 'bulgaro'].includes(ex.id) ? 'Desça mais' : c.id === 'extend' && ex.joint[1] === 'knee' ? 'Estique a perna' : CURTO[c.id] ?? c.cue ?? c.label)
 const bonesOf = (id, ex) => OSSOS[id] ?? (ex.joint.includes('elbow') ? [['shoulder', 'elbow'], ['elbow', 'wrist']] : [['hip', 'knee'], ['knee', 'ankle']])
 function badBones(issues) {
   const s = new Set()
@@ -1247,8 +1265,8 @@ function draw(ctx, F, G = F) {
   if (S.source !== 'file' && F.peso) { (S.rastro ??= []).push(F); if (S.rastro.length > 90) S.rastro.shift() }
   if (G.lm && !G.oculto) skeleton(ctx, G, seg(est.ativos), 1, est.cores)
   if (!sess || S.mode === 'framing') return
-  // topo: só exercício e fase
-  const nome = (S.ex.hud ?? S.ex.name).toUpperCase(), fase = est.exec ? 'Executando' : 'Preparando'
+  // topo: só exercício e repetições feitas
+  const nome = (S.ex.hud ?? S.ex.name).toUpperCase(), n = S.cor?.janelas ? S.cor.janelas.filter((j) => F.t >= j[1] - 0.25).length : sess.count, fase = n ? `${n} ${n > 1 ? 'feitas' : 'feita'}` : est.exec ? 'Executando' : 'Preparando'
   ctx.font = `600 ${12 * u}px system-ui,sans-serif`; const w1 = ctx.measureText(nome).width
   ctx.font = `700 ${15 * u}px system-ui,sans-serif`; const w2 = ctx.measureText(fase).width
   const pw = Math.min(W - 16 * u, Math.max(w1, w2) + 28 * u)
@@ -1261,7 +1279,7 @@ function draw(ctx, F, G = F) {
 function flashBanner(ctx, W, H, u, est, sess) {
   if (S.source === 'camera' && S.mode === 'running') {
     const el = Math.min(MAX_S, (performance.now() - S.runT0) / 1000)
-    const txt = `${Math.floor(el / 60)}:${String(Math.floor(el % 60)).padStart(2, '0')} / 1:00`
+    const txt = `${Math.floor(el / 60)}:${String(Math.floor(el % 60)).padStart(2, '0')}${el > MAX_S - 10 ? ' / 1:00' : ''}` // o limite só aparece nos 10 s finais
     ctx.font = `700 ${14 * u}px system-ui,sans-serif`
     const wdt = ctx.measureText(txt).width + 16 * u
     ctx.fillStyle = 'rgba(8,12,14,.6)'; roundRect(ctx, W - wdt - 8 * u, 8 * u, wdt, 28 * u, 8 * u); ctx.fill()

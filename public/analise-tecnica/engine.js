@@ -298,13 +298,13 @@ const noTopo = (r) => {
 /** Acima da linha do ombro: até 100° certo, até 104° perto do limite (erro normal da câmera), depois disso erro. */
 const ALTO = 100, ALTO_ERRO = 104
 /** Maior altura mantida por 0,1 s, ligando os quadros por reta: em celular rápido um quadro solto não reprova; em celular lento o topo não se perde entre dois quadros. */
-const altoSustentado = (r, fn) => {
+const altoSustentado = (r, fn, d = 0.05) => {
   const q = r.samples.map((x) => ({ t: x.t, v: fn(x.F) })).filter((x) => x.v != null)
   if (q.length < 3) return null
   const em = (t) => { const i = q.findIndex((x) => x.t >= t), b = q[i], p = q[i - 1]; return i <= 0 ? null : p.v + ((b.v - p.v) * (t - p.t)) / Math.max(1e-6, b.t - p.t) }
   let m = null
-  for (let t = q[0].t + 0.05; t <= q[q.length - 1].t - 0.05; t += 0.0125) {
-    const v = Math.min(em(t - 0.05) ?? 999, em(t + 0.05) ?? 999, ...q.filter((x) => Math.abs(x.t - t) < 0.05).map((x) => x.v))
+  for (let t = q[0].t + d; t <= q[q.length - 1].t - d; t += 0.0125) {
+    const v = Math.min(em(t - d) ?? 999, em(t + d) ?? 999, ...q.filter((x) => Math.abs(x.t - t) < d).map((x) => x.v))
     if (v < 999 && (!m || v > m.v)) m = { v, t }
   }
   return m && { v: m.v, win: [m.t - 0.15, m.t + 0.35] }
@@ -340,6 +340,50 @@ const deFr = (id, label, w, m, op, lim, crit, cue, fix, bones, msg) => {
 }
 const frJoelhos = () => deFr('knees', 'Abertura dos joelhos', 25, 'joelhos', '>=', 0.85, 'distância joelhos/tornozelos ≥ 0,85', 'Joelhos para fora', 'Empurrar os joelhos para fora, na direção dos pés', [['hip', 'knee'], ['knee', 'ankle']], 'Joelhos fechando')
 const frCentro = () => deFr('centro', 'Desvio lateral do quadril', 15, 'centro', '<=', 0.12, 'desvio ≤ 12% do tronco', 'Peso igual nas duas pernas', 'Manter o quadril no meio dos dois pés, sem fugir para um lado', [['shoulder', 'hip'], ['hip', 'knee']], 'Quadril para um lado')
+
+// ── afundo e hack invertido: contam pelo joelho. No afundo a coxa da frente já sai inclinada em pé, e no hack invertido o corpo inteiro sai inclinado:
+// pela coxa (como no agachamento) o topo nunca chegava ao limite e a repetição se perdia.
+/** Joelho pela imagem de lado (a leitura 3D sai mais dobrada no topo); de frente, a 3D. */
+const joelhoLado = (F, side) => { const p = KNEE.map((x) => pt(F, x, side)); return p.some((x) => !x) ? null : isLateral(F) === false ? jointAngle(F, KNEE, side) : angle3(p[0], p[1], p[2]) }
+const joelhoShow = (v) => ['Joelho', `${Math.round(v)}°`]
+/** Tronco deitando na subida: graus a mais que no fundo da própria repetição, enquanto o joelho abre (de 10° até 85% do caminho).
+ *  Um pico solto não vale: tem que durar 0,05 s e se repetir em 2 de 3 repetições (confirmaSeguidas). Leitura tremendo no fundo (mais de 12° parado) não é medida. */
+export const DEITA_HACK = 4
+export function troncoSubindo(r, side) {
+  const fundo = over(r.samples.filter((x) => Math.abs(x.t - r.tx) <= 0.2), (F) => trunkLean(F, side, false))
+  const e = r.extremeA, fim = r.con.length ? Math.max(...r.con.map((x) => x.raw)) : e
+  const W = r.con.filter((x) => x.raw >= e + 10 && x.raw <= e + 0.85 * (fim - e))
+  if (fundo.length < 2 || W.length < 2 || RANGE(fundo) > 12) return null
+  const m = altoSustentado({ samples: r.con.filter((x) => x.t >= W[0].t - 0.12 && x.t <= W[W.length - 1].t + 0.12) }, (F) => trunkLean(F, side, false), 0.025)
+  return m && { v: m.v - percentile(fundo, 0.5), win: [W[0].t, Math.max(W[W.length - 1].t, W[0].t + 0.7)] }
+}
+/** Erro que só vale quando se repete: 2 vezes em 3 repetições seguidas (uma sozinha pode ser tremor da leitura). Refeito a cada repetição. */
+export function confirmaSeguidas(reps, ex) {
+  for (const k of ex.checks) {
+    if (!k.seguidas) continue
+    const C = reps.map((r) => r.checks.find((c) => c.id === k.id)), ruim = C.map((c) => !!c?.measured && !!c.bruto)
+    C.forEach((c, i) => { if (c?.measured) c.ok = !(ruim[i] && [1, 2].some((d) => ruim[i - d] || ruim[i + d])) })
+  }
+  for (const r of reps) { r.lineChecks = r.checks.filter((c) => c.pat && c.measured); r.lineFails = r.lineChecks.filter((c) => !c.ok) }
+}
+/** Tronco no começo da série (topo da 1ª repetição): a referência é o próprio aluno. */
+const troncoInicio = (r, c) => { const v = over((c.reps?.[0] ?? r).samples.slice(0, 5), (F) => trunkLean(F, c.side, true)); return v.length ? percentile(v, 0.5) : null }
+/** Calcanhar em relação à ponta do mesmo pé, em canelas (positivo = calcanhar mais alto): não muda com a câmera na mão. */
+const calcAlto = (F, s) => { const h = pt(F, 'heel', s), f = pt(F, 'foot', s), k = pt(F, 'knee', s), a = pt(F, 'ankle', s); return h && f && k && a ? (f.y - h.y) / (dist(k, a) || 1) : null }
+const CAI = 15, COXA = 25, CALC = 0.15
+const coxaDaParalela = (F, s) => { const v = thighSignal(F, s); return v == null ? null : v - 90 }
+/** Afundo: qual perna está na frente (para onde o rosto aponta). null enquanto os pés estão juntos. */
+export function pernaDaFrente(frames) {
+  const v = []
+  for (const F of frames) {
+    if (!F.lm) continue
+    const a = pt(F, 'ankle', 0), b = pt(F, 'ankle', 1), h = mid(F, 'hip', 'both'), n = pt(F, 'nose', 0), o = mid(F, 'shoulder', 'both'), T = torsoPx(F, 'both')
+    if (a && b && h && n && o && T && Math.abs(a.x - b.x) > 0.6 * T) v.push((b.x - a.x) * (Math.sign(n.x - o.x) || 1) > 0 ? 1 : 0)
+  }
+  if (v.length < 5) return null
+  const um = MEAN(v)
+  return um >= 0.7 ? 1 : um <= 0.3 ? 0 : null
+}
 
 export const EXERCISES = [
   {
@@ -623,7 +667,63 @@ export const EXERCISES = [
     ],
   },
   {
-    id: 'bulgaro', name: 'Búlgaro / afundo (estacionário)', view: 'lateral', joint: KNEE, sig: thighSignal, sigShow: thighShow, rest: 'high', lo: 140, hi: 160, alpha: 0.4, holdMs: 90, minRepMs: 800,
+    id: 'hackinv', name: 'Hack invertido (de frente para a máquina)', hud: 'Hack invertido', view: 'lateral', joint: KNEE, sig: joelhoLado, sigShow: joelhoShow, rest: 'high', lo: 128, hi: 145, alpha: 0.4, holdMs: 90, minRepMs: 800, perto: true,
+    phases: ['Descida', 'Fundo', 'Subida', 'Topo'], ecc: 'leave', conDir: 1,
+    key: { part: 'shoulder', label: 'ombros' }, ref: { part: 'hip', label: 'quadril' }, keyFrame: 'fundo',
+    required: ['shoulder', 'hip', 'knee', 'ankle'],
+    tip: { angle: 'De lado (perfil), câmera a 90° do aluno', dist: '2,5 a 3,5 m', height: 'Na altura do quadril (~1 m), celular na vertical e apoiado' },
+    note: 'Tronco inclinado é normal aqui: o app só acusa quando ele deita mais na subida. Limites são convenção de treino.',
+    checks: [
+      Object.assign(chk('quadril', 'Quadril e peito juntos', 30, `tronco deita ≤ ${DEITA_HACK}° na subida (erro quando passa em 2 de 3 repetições)`, 'Suba peito e quadril juntos', 'Empurrar o ombro contra o apoio e subir peito e quadril juntos',
+        (r, c) => { const m = troncoSubindo(r, c.side); if (!m) return null; const ok = Math.round(m.v) < DEITA_HACK; return { ...R(m.v, ok, `${m.v > 0 ? '+' : ''}${Math.round(m.v)}°`), bruto: !ok, win: m.win } },
+        (F, c, cur) => {
+          if (!cur || F.t <= cur.tx + 0.1) return null
+          const a = joelhoLado(F, c.side), b = over(cur.samples.filter((x) => Math.abs(x.t - cur.tx) <= 0.2), (G) => trunkLean(G, c.side, false)), v = trunkLean(F, c.side, false)
+          if (a == null || v == null || b.length < 2 || a < cur.extremeA + 10 || a > 155) return null
+          const g = v - percentile(b, 0.5), alem = Math.round(g) >= DEITA_HACK, antes = !!c.reps?.slice(-2).some((q) => q.checks.find((x) => x.id === 'quadril')?.bruto)
+          return alem && antes ? { ok: false, forte: g >= DEITA_HACK + 1, bones: [['shoulder', 'hip']], msg: 'Suba peito e quadril juntos' } : { ok: true, quase: alem }
+        }), { seguidas: true }),
+      angLE('depth', 'Profundidade', 25, 'joelho', KNEE, 100, 'Desce mais', 'Descer até o joelho chegar a 100° ou menos'),
+      eccCheck(1, 15, 'Desce em 2 tempos'),
+      angGE('lockout', 'Extensão no topo', 10, 'joelho', KNEE, 155, 'Estende em cima', 'Terminar com o joelho quase estendido (155° ou mais)', (r) => r.end),
+    ],
+  },
+  {
+    id: 'afundo', name: 'Afundo (parado)', hud: 'Afundo', view: 'lateral', joint: KNEE, sig: joelhoLado, sigShow: joelhoShow, rest: 'high', lo: 128, hi: 145, alpha: 0.4, holdMs: 90, minRepMs: 700, perto: true, pernaFrente: true,
+    phases: ['Descida', 'Fundo', 'Subida', 'Topo'], ecc: 'leave', conDir: 1,
+    key: { part: 'shoulder', label: 'ombros' }, ref: { part: 'hip', label: 'quadril' }, keyFrame: 'fundo',
+    required: ['shoulder', 'hip', 'knee', 'ankle'],
+    tip: { angle: 'De lado, com a perna da FRENTE no lado da câmera', dist: '2,5 a 3,5 m', height: 'Na altura do quadril (~1 m), celular na vertical e apoiado' },
+    note: 'Medido na perna da frente. Limites de profundidade e tronco são convenção de treino (não há estudo que fixe valores).',
+    checks: [
+      chk('depth', 'Coxa até a paralela', 30, `coxa da frente a até ${COXA}° da paralela`, 'Desça mais', 'Descer até a coxa da frente chegar perto da paralela',
+        (r, c) => { const v = over(r.top, (F) => coxaDaParalela(F, c.side)); if (v.length < 2) return null; const x = percentile(v, 0.25); return { ...R(x, Math.round(x) <= COXA, deg(Math.max(0, x))), win: [r.tx, r.tx + 0.7] } },
+        (F, c, cur) => {
+          const a = joelhoLado(F, c.side)
+          if (!cur || a == null || F.t <= cur.tx + 0.1 || a < cur.extremeA + 12) return null // só depois que já começou a subir
+          const v = over(cur.samples.filter((x) => Math.abs(x.t - cur.tx) <= 0.2), (G) => coxaDaParalela(G, c.side))
+          return v.length < 2 ? null : Math.round(percentile(v, 0.25)) <= COXA ? { ok: true } : { ok: false, bones: [['hip', 'knee']], msg: 'Desça mais' }
+        }),
+      chk('trunk', 'Tronco firme', 25, `inclina ≤ ${CAI}° a mais que no começo da série`, 'Peito pra cima', 'Manter o peito alto do começo ao fim, sem deixar o tronco cair para a frente',
+        (r, c) => {
+          const b = troncoInicio(r, c), P = r.samples.map((x) => ({ t: x.t, v: trunkLean(x.F, c.side, true) })).filter((x) => x.v != null)
+          if (b == null || P.length < 4) return null
+          const x = percentile(P.map((p) => p.v), 0.85) - b, W = P.filter((p) => p.v - b > CAI)
+          return { ...R(x, Math.round(x) <= CAI, `${x > 0 ? '+' : ''}${Math.round(x)}°`), win: W.length ? [W[0].t, Math.max(W[W.length - 1].t, W[0].t + 0.7)] : [r.t0, r.t1] }
+        },
+        (F, c, cur) => { const b = cur ? troncoInicio(cur, c) : null, v = trunkLean(F, c.side, true); return b == null || v == null ? null : Math.round(v - b) <= CAI ? { ok: true, quase: v - b > 0.75 * CAI } : { ok: false, bones: [['shoulder', 'hip']], msg: 'Peito pra cima' } }),
+      chk('heel', 'Calcanhar no chão', 20, 'calcanhar da frente apoiado', 'Calcanhar no chão', 'Manter o calcanhar da frente apoiado: empurrar o chão com ele',
+        (r, c) => {
+          const b = over((c.reps?.[0] ?? r).samples.slice(0, 5), (F) => calcAlto(F, c.side)), P = r.samples.map((x) => ({ t: x.t, v: calcAlto(x.F, c.side) })).filter((x) => x.v != null)
+          if (!b.length || P.length < 4) return null
+          const b0 = percentile(b, 0.5), x = percentile(P.map((p) => p.v), 0.85) - b0, W = P.filter((p) => p.v - b0 > CALC)
+          return { ...R(x, x <= CALC, pct(Math.max(0, x))), win: W.length ? [W[0].t, Math.max(W[W.length - 1].t, W[0].t + 0.7)] : [r.t0, r.t1] }
+        }),
+      eccCheck(1, 15, 'Desce em 2 tempos'),
+    ],
+  },
+  {
+    id: 'bulgaro', name: 'Búlgaro', view: 'lateral', joint: KNEE, sig: thighSignal, sigShow: thighShow, rest: 'high', lo: 140, hi: 160, alpha: 0.4, holdMs: 90, minRepMs: 800,
     phases: ['Descida', 'Fundo', 'Subida', 'Topo'], ecc: 'leave', conDir: 1,
     key: { part: 'shoulder', label: 'ombros' }, ref: { part: 'hip', label: 'quadril' }, keyFrame: 'fundo',
     required: ['shoulder', 'hip', 'knee', 'ankle'],
@@ -881,7 +981,7 @@ export const EXERCISES = [
   },
 ]
 
-const GROUP = { agachamento: 'Pernas', supinohalter: 'Peito', legpress: 'Pernas', hack: 'Pernas', bulgaro: 'Pernas', stiff: 'Pernas', terra: 'Pernas', sumo: 'Pernas', pelvica: 'Pernas', supino: 'Peito', inclinado: 'Peito', paralelas: 'Peito', voador: 'Peito', puxada: 'Costas', barrafixa: 'Costas', remada: 'Costas', elevacao: 'Ombros', elevacaouni: 'Ombros', frontal: 'Ombros', desenvolvimento: 'Ombros', pushpress: 'Ombros', rosca: 'Braços', remadamaq: 'Costas', remadauni: 'Costas', extensora: 'Pernas', flexora: 'Pernas', tricepspolia: 'Braços' }
+const GROUP = { agachamento: 'Pernas', supinohalter: 'Peito', legpress: 'Pernas', hack: 'Pernas', hackinv: 'Pernas', afundo: 'Pernas', bulgaro: 'Pernas', stiff: 'Pernas', terra: 'Pernas', sumo: 'Pernas', pelvica: 'Pernas', supino: 'Peito', inclinado: 'Peito', paralelas: 'Peito', voador: 'Peito', puxada: 'Costas', barrafixa: 'Costas', remada: 'Costas', elevacao: 'Ombros', elevacaouni: 'Ombros', frontal: 'Ombros', desenvolvimento: 'Ombros', pushpress: 'Ombros', rosca: 'Braços', remadamaq: 'Costas', remadauni: 'Costas', extensora: 'Pernas', flexora: 'Pernas', tricepspolia: 'Braços' }
 for (const e of EXERCISES) e.group = GROUP[e.id] ?? 'Outros'
 
 /**
@@ -916,6 +1016,8 @@ for (const ex of EXERCISES) {
 for (const [id, l] of Object.entries({ agachamento: [frJoelhos, frCentro], terra: [frJoelhos, frCentro], stiff: [frCentro] }))
   EXERCISES.find((e) => e.id === id).checks.push(...l.map((f) => f()))
 const LINE = {
+  hackinv: ['quadril'],
+  afundo: ['depth', 'trunk', 'heel'],
   agachamento: ['depth', 'heel', 'path', 'knees', 'centro'],
   sumo: ['knees', 'lockout', 'stance', 'kneeflex', 'hipfirst', 'hipline', 'heel'],
   stiff: ['hinge', 'kneefix', 'close', 'lockout', 'arch', 'centro'],
@@ -932,6 +1034,8 @@ const LINE = {
   tricepspolia: ['lockout', 'sway'],
 }
 const LINE_NOTE = {
+  hackinv: 'Linha do exercício: na subida, peito e quadril sobem juntos. O tronco inclinado é da máquina e não é erro; erro é ele deitar 4° ou mais em relação ao fundo, em 2 de 3 repetições. Limite é convenção de treino.',
+  afundo: 'Linha do exercício: coxa da frente perto da paralela, tronco firme e calcanhar da frente apoiado. A referência do tronco é o começo da série do próprio aluno. Limites são convenção de treino.',
   agachamento: 'Linha do exercício: coxa perto do paralelo, calcanhar apoiado e barra sobre o meio do pé. A inclinação do tronco e a posição do quadril variam com fêmur, tronco e mobilidade de tornozelo, por isso só são comparadas com o padrão do aluno. Profundidade parcial vs total deu hipertrofia de quadríceps semelhante em estudos de leg press; aqui a linha é convenção do agachamento.',
   sumo: 'Linha do exercício: quadril conduzido na vertical do calcanhar (só de lado, limite provisório de 35% do tronco), quadril e ombro sobem juntos (se o quadril sobe antes, vira stiff), calcanhar no chão, base bem mais larga que a do convencional (~70 cm contra ~32 cm em Escamilla 2000, ou seja, mais de 1,25× a largura dos ombros), joelhos abertos na direção dos pés, saída com joelho dobrado. As medidas de base, joelhos e barra só valem com a câmera de frente.',
   stiff: 'Linha do exercício: joelho quase fixo, movimento no quadril, barra rente às pernas e sem hiperextensão no topo. A profundidade exata depende da flexibilidade do posterior. Limites são convenção de treino.',
@@ -1040,7 +1144,7 @@ export class Session {
     return H > 0 ? this.heightCm / 100 / H : null
   }
 
-  ctx() { return { side: this.side, torso: this.torso, ex: this.ex } }
+  ctx() { return { side: this.side, torso: this.torso, ex: this.ex, reps: this.reps } }
 
   calibrate(F) {
     const sides = this.side === 'both' ? [0, 1] : [this.side]
@@ -1226,6 +1330,7 @@ export class Session {
     if (!r) { this.partials++; return false }
     r.n = this.reps.length + 1
     this.reps.push(r)
+    if (this.ex.checks.some((k) => k.seguidas)) confirmaSeguidas(this.reps, this.ex)
     applyPattern(this.reps) // padrão do próprio aluno, recalculado a cada repetição
     return true
   }
