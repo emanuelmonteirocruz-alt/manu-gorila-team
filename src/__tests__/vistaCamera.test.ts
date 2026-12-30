@@ -91,6 +91,19 @@ describe('ângulo da câmera', { timeout: 60000 }, () => {
     const d = dicas([rep(1, 2.1), rep(2, 2, false), rep(3, 1.2, false)], ex)
     expect(d[0]).toContain('nas 2ª e 3ª'); expect(d[1]).toBe('Descida acelerou: 2,1 s na 1ª, 1,2 s na 3ª.')
   })
+  it('dicas: descida rápida desde a 1ª repetição, só para o treinador', () => {
+    const rep = (n: number, ecc: number, solta = false) => ({ n, ecc, conT: 1, rom: 80, complete: true, solta, checks: [] })
+    const d = (id: string, ...e: number[]) => dicas(e.map((v, i) => rep(i + 1, v)), getExercise(id))
+    expect(d('agachamento', 0.6, 0.7, 0.5)).toEqual(['Descida rápida desde a 1ª repetição: média de 0,6 s. Referência: pelo menos 1 s.'])
+    expect(d('puxada', 0.6, 0.7, 0.5)[0]).toContain('Volta rápida')
+    for (const id of ['terra', 'sumo', 'pushpress']) expect(d(id, 0.5, 0.5, 0.5)).toEqual([])
+    expect(d('stiff', 0.96, 0.97, 0.98)).toEqual([]) // aparece como 1,0 s
+    expect(d('stiff', 1.2, 0.9, 0.9)).toEqual([]) // a 1ª foi controlada
+    expect(d('stiff', 0.9, 1.2, 1.3)).toEqual([]) // só a 1ª foi rápida
+    expect(d('stiff', 0.6, 0.6)).toEqual([]) // poucas repetições
+    expect(d('stiff', 0.94, 0.5, 0.5)).toEqual(['Descida acelerou: 0,9 s na 1ª, 0,5 s na 3ª.']) // uma dica de descida só
+    expect(dicas([rep(1, 0.6), rep(2, 0.6), rep(3, 0.3, true)], getExercise('elevacao'))).toEqual([]) // largou o peso na última
+  })
 })
 
 describe('câmera na mão', () => {

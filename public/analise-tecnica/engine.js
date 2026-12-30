@@ -1378,7 +1378,7 @@ export class Session {
     const end = all.filter((x) => x.t >= cur.t1 - 0.25)
     const r = {
       side: this.side, n: cur.n, t0: cur.t0, tx: cur.tx, t1: cur.t1, samples: inRep, pre: cur.pre, rise: cur.rise ?? [], con: conS, top, end,
-      ecc, conT: con, startA: inRep[0]?.a, extremeA: cur.extremeA,
+      ecc, conT: con, solta: !!cur.solta, startA: inRep[0]?.a, extremeA: cur.extremeA,
       rom: Math.abs(cur.extremeA - (inRep[0]?.a ?? cur.extremeA)),
       path: cur.path, kpStart: cur.kpStart, kpExt: cur.kpExt, kpEnd: inRep[inRep.length - 1]?.kp ?? null,
       key: cur.key ?? null,

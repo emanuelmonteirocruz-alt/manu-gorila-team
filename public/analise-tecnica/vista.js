@@ -178,6 +178,16 @@ export function preparaVista(frames, id, s, cz = null, w = 0, h = 0, reps = []) 
   return c
 }
 
+/** Fase de volta (excêntrica) já rápida desde a 1ª repetição e em pelo menos 2 de cada 3. Fora do terra e do sumô (soltar a barra costuma ser proposital)
+ *  e do push press. Conta o valor arredondado que aparece no relatório (0,96 s vira 1,0 s e não é acusado). A última repetição largando o peso não entra. */
+export function voltaRapida(reps, ex) {
+  if (['terra', 'sumo', 'pushpress'].includes(ex.id)) return null
+  const v = reps.filter((r) => !r.solta && Number.isFinite(r.ecc)), rapida = (r) => +r.ecc.toFixed(1) < 1
+  if (v.length < 3 || v[0].n !== reps[0].n || !rapida(v[0]) || v.filter(rapida).length * 3 < v.length * 2) return null
+  const media = v.reduce((t, r) => t + r.ecc, 0) / v.length
+  return +media.toFixed(1) < 1 ? { media, nome: ex.phases[ex.ecc === 'leave' ? 0 : 2] === 'Descida' ? 'Descida' : 'Volta' } : null
+}
+
 /** doVideo: ids que o vídeo também acusa (vêm primeiro). Dicas só para o treinador (relatório; nunca no vídeo nem na imagem do aluno). No máximo 3, a mais importante primeiro. */
 export function dicas(reps, ex, descartado = () => false, doVideo = []) {
   const out = [], n1 = (v) => v.toFixed(1).replace('.', ','), quais = (l) => (l.length === reps.length && l.length > 1 ? 'em todas as repetições' : `${l.length > 1 ? 'nas' : 'na'} ${l.map((n) => `${n}ª`).join(', ').replace(/, ([^,]*)$/, ' e $1')}`)
@@ -186,9 +196,12 @@ export function dicas(reps, ex, descartado = () => false, doVideo = []) {
   for (const { k, l } of fal.slice(0, 2)) out.push(`${k.label} fora ${quais(l.map((r) => r.n))}. ${k.fix}.`)
   if (reps.length >= 3) {
     const a = reps[0], z = reps[reps.length - 1], desc = (r) => (ex.conDir > 0 ? r.ecc : r.conT), sub = (r) => (ex.conDir > 0 ? r.conT : r.ecc)
-    if (desc(a) - desc(z) >= 0.4 && desc(z) < 0.75 * desc(a)) out.push(`Descida acelerou: ${n1(desc(a))} s na 1ª, ${n1(desc(z))} s na ${z.n}ª.`)
+    const acelerou = desc(a) - desc(z) >= 0.4 && desc(z) < 0.75 * desc(a)
+    if (acelerou) out.push(`Descida acelerou: ${n1(desc(a))} s na 1ª, ${n1(desc(z))} s na ${z.n}ª.`)
     if (sub(z) - sub(a) >= 0.4 && sub(z) > 1.3 * sub(a)) out.push(`Subida ficou mais lenta: ${n1(sub(a))} s na 1ª, ${n1(sub(z))} s na ${z.n}ª.`)
     if (ex.romDeg !== false && a.complete && a.rom > 0 && z.rom < 0.88 * a.rom) out.push(`Amplitude caiu ${Math.round((1 - z.rom / a.rom) * 100)}% da 1ª para a ${z.n}ª.`)
+    const rap = acelerou ? null : voltaRapida(reps, ex)
+    if (rap) out.push(`${rap.nome} rápida desde a 1ª repetição: média de ${n1(rap.media)} s. Referência: pelo menos 1 s.`)
   }
   return out.slice(0, 3)
 }
