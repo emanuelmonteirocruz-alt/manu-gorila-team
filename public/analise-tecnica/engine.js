@@ -398,7 +398,7 @@ export const EXERCISES = [
       chk('trunk', 'Inclinação do tronco', 20, '≤ 60° da vertical', 'Peito para cima', 'Manter o tronco mais vertical na descida e na subida (até 60°; a média com barra é de 44° a 49°)',
         (r, c) => { const v = measure(r.samples, (F) => trunkLean(F, c.side, true), MAX); return v == null ? null : R(v, Math.round(v) <= 60, deg(v)) },
         (F, c) => { const v = trunkLean(F, c.side, true); return v == null ? null : v <= 60 ? { ok: true, quase: v > 54 } : { ok: false, bones: [['shoulder', 'hip']], msg: `Tronco ${deg(v)} (máx. 60°)` } }),
-      eccCheck(1, 15, 'Desce em 2 tempos'),
+      eccCheck(1, 15, 'Desça mais devagar'),
       chk('lockout', 'Extensão no topo', 10, 'joelho ≥ 165°', 'Estende tudo em cima', 'Terminar cada repetição com o joelho estendido (165° ou mais)',
         (r, c) => { const v = measure(r.end, (F) => jointAngle(F, KNEE, c.side), MAX); return v == null ? null : R(v, Math.round(v) >= 165, deg(v)) }),
       chk('heel', 'Calcanhar no chão', 15, 'subida ≤ 15% da canela', 'Calcanhar no chão', 'Manter o calcanhar apoiado: peso no meio do pé',
@@ -507,7 +507,7 @@ export const EXERCISES = [
         (r, c) => { const v = measure(r.samples, (F) => jointAngle(F, ELBOW, c.side), MIN); return v == null ? null : R(v, Math.round(v) <= 95, deg(v)) }),
       chk('lockout', 'Cotovelo estendido no topo', 15, 'cotovelo ≥ 160°', 'Estende os braços em cima', 'Estender os cotovelos no topo (160° ou mais)',
         (r, c) => { const v = measure(r.end.concat(r.samples.slice(0, 3)), (F) => jointAngle(F, ELBOW, c.side), MAX); return v == null ? null : R(v, Math.round(v) >= 160, deg(v)) }),
-      eccCheck(1, 20, 'Desce em 2 tempos'),
+      eccCheck(1, 20, 'Desça mais devagar'),
       chk('path', 'Barra estável', 20, 'desvio horizontal ≤ 20% do tronco', 'Barra no mesmo trilho', 'Descer e subir a barra no mesmo trajeto, sem oscilar para frente e para trás',
         (r, c) => { const v = measure(r.samples, (F) => pt(F, 'wrist', c.side)?.x, RANGE); return v == null || !c.torso ? null : R(v / c.torso, v / c.torso <= 0.2, pct(v / c.torso)) }),
       chk('hips', 'Quadril no banco', 20, 'subida do quadril ≤ 5% do tronco', 'Quadril no banco', 'Manter o quadril apoiado no banco a repetição inteira',
@@ -560,7 +560,7 @@ export const EXERCISES = [
       chk('sway', 'Sem balanço do tronco', 25, 'oscilação ≤ 8°', 'Sem jogar o tronco', 'Subir sem balançar o tronco; se precisar balançar, reduzir a carga',
         (r, c) => { const v = measure(r.samples, (F) => trunkLean(F, c.side, true), RANGE); return v == null ? null : R(v, Math.round(v) <= 8, deg(v)) },
         (F, c, cur) => { const a = trunkLean(F, c.side, true), b = cur?.ref?.trunk; if (a == null || b == null) return null; return Math.abs(a - b) <= 8 ? { ok: true } : { ok: false, bones: [['shoulder', 'hip']], msg: `Tronco balançando: ${deg(Math.abs(a - b))}` } }),
-      eccCheck(1.2, 15, 'Desce em 2 segundos'),
+      eccCheck(1.2, 15, 'Desça mais devagar'),
     ],
   },
   {
@@ -646,7 +646,7 @@ export const EXERCISES = [
     checks: [
       angLE('depth', 'Profundidade', 30, 'joelho', KNEE, 100, 'Desce até 90 a 100°', 'Descer o carrinho até o joelho chegar a 100° ou menos'),
       angGE('lockout', 'Extensão no topo', 10, 'joelho', KNEE, 150, 'Estende as pernas em cima', 'Subir até o joelho chegar a 150° ou mais, sem travar com força', (r) => r.end),
-      eccCheck(1, 20, 'Desce em 2 tempos'),
+      eccCheck(1, 20, 'Desça mais devagar'),
       trunkRange('back', 'Costas no encosto', 20, 8, 'Costas coladas no encosto', 'Manter costas e quadril apoiados no encosto; se o quadril descolar, reduzir a profundidade'),
       yRange('hips', 'Quadril no banco', 20, 0.1, 'hip', 'Quadril no banco', 'Não deixar o quadril levantar nem rolar para baixo da pelve no fundo'),
     ],
@@ -661,7 +661,7 @@ export const EXERCISES = [
     checks: [
       angLE('depth', 'Profundidade', 30, 'joelho', KNEE, 100, 'Desce mais', 'Descer até o joelho chegar a 100° ou menos'),
       trunkFwdMax('trunk', 'Inclinação do tronco', 15, 60, 'Peito para cima', 'Manter o tronco mais vertical (até 60°)'),
-      eccCheck(1, 15, 'Desce em 2 tempos'),
+      eccCheck(1, 15, 'Desça mais devagar'),
       angGE('lockout', 'Extensão no topo', 10, 'joelho', KNEE, 165, 'Estende em cima', 'Terminar com o joelho estendido (165° ou mais)', (r) => r.end),
       heelChk(15),
     ],
@@ -684,7 +684,7 @@ export const EXERCISES = [
           return alem && antes ? { ok: false, forte: g >= DEITA_HACK + 1, bones: [['shoulder', 'hip']], msg: 'Suba peito e quadril juntos' } : { ok: true, quase: alem }
         }), { seguidas: true }),
       angLE('depth', 'Profundidade', 25, 'joelho', KNEE, 100, 'Desce mais', 'Descer até o joelho chegar a 100° ou menos'),
-      eccCheck(1, 15, 'Desce em 2 tempos'),
+      eccCheck(1, 15, 'Desça mais devagar'),
       angGE('lockout', 'Extensão no topo', 10, 'joelho', KNEE, 155, 'Estende em cima', 'Terminar com o joelho quase estendido (155° ou mais)', (r) => r.end),
     ],
   },
@@ -719,7 +719,7 @@ export const EXERCISES = [
           const b0 = percentile(b, 0.5), x = percentile(P.map((p) => p.v), 0.85) - b0, W = P.filter((p) => p.v - b0 > CALC)
           return { ...R(x, x <= CALC, pct(Math.max(0, x))), win: W.length ? [W[0].t, Math.max(W[W.length - 1].t, W[0].t + 0.7)] : [r.t0, r.t1] }
         }),
-      eccCheck(1, 15, 'Desce em 2 tempos'),
+      eccCheck(1, 15, 'Desça mais devagar'),
     ],
   },
   {
@@ -732,7 +732,7 @@ export const EXERCISES = [
     checks: [
       angLE('depth', 'Profundidade', 25, 'joelho da frente', KNEE, 100, 'Desce mais', 'Descer até o joelho da frente chegar a 100° ou menos'),
       trunkFwdMax('trunk', 'Inclinação do tronco', 15, 60, 'Tronco firme', 'Manter o tronco sem passar de 60° da vertical'),
-      eccCheck(1, 15, 'Desce em 2 tempos'),
+      eccCheck(1, 15, 'Desça mais devagar'),
       angGE('lockout', 'Extensão no topo', 10, 'joelho', KNEE, 160, 'Sobe até estender', 'Terminar com o joelho da frente estendido (160° ou mais)', (r) => r.end),
       heelChk(15),
       xPath('path', 'Sem balançar para frente', 20, 0.2, 'shoulder', 'Desce e sobe na vertical', 'Descer e subir na mesma vertical, sem deslocar o corpo para frente e para trás'),
@@ -753,7 +753,7 @@ export const EXERCISES = [
         (r, c) => { const b = barraR(r.samples, 0.2); if (b || r.samples[0]?.F.fx) return b; const v = measure(r.samples, (F) => { const w = pt(F, 'wrist', c.side), a = pt(F, 'ankle', c.side); return w && a ? Math.abs(w.x - a.x) : null }, MAX); return v == null || !c.torso ? null : R(v / c.torso, v / c.torso <= 0.3, pct(v / c.torso)) }),
       angGE('lockout', 'Quadril estendido no topo', 15, 'quadril', HIP, 160, 'Termina em pé', 'Terminar em pé com o quadril estendido (160° ou mais na câmera)', (r) => r.end),
       trunkBackMax('arch', 'Sem jogar o tronco para trás', 10, 10, 'Termina reto', 'No topo, parar com o tronco vertical, sem inclinar para trás', (r) => r.end),
-      eccCheck(1.5, 15, 'Desce em 3 tempos'),
+      eccCheck(1.5, 15, 'Desça mais devagar'),
     ],
   },
   {
@@ -787,7 +787,7 @@ export const EXERCISES = [
         }),
       angGE('extend', 'Braço estendido embaixo', 20, 'cotovelo', ELBOW, 160, 'Desce até esticar', 'Descer até os cotovelos quase estendidos (160° ou mais)', (r) => r.samples.slice(0, 4).concat(r.end)),
       symCheck(ELBOW, 12, 15, 'Sobe com os dois lados iguais'),
-      eccCheck(1.5, 15, 'Desce em 3 tempos'),
+      eccCheck(1.5, 15, 'Desça mais devagar'),
       trunkRange('sway', 'Sem balançar', 15, 10, 'Corpo parado', 'Subir sem balançar o corpo; se precisar de impulso, reduzir repetições ou usar elástico'),
     ],
   },
@@ -805,7 +805,7 @@ export const EXERCISES = [
       chk('hinge', 'Tronco inclinado', 20, 'tronco ≥ 25° da vertical', 'Mantém o tronco inclinado', 'Manter o tronco inclinado (25° ou mais) a repetição inteira, sem levantar para puxar',
         (r, c) => { const v = measure(r.samples, (F) => trunkLean(F, c.side, false), MIN); return v == null ? null : R(v, Math.round(v) >= 25, deg(v)) },
         (F, c) => { const v = trunkLean(F, c.side, false); return v == null || Math.round(v) >= 25 ? null : { ok: false, bones: [['shoulder', 'hip']], msg: `Tronco ${deg(v)} (mín. 25°)` } }),
-      eccCheck(1, 15, 'Desce em 2 tempos'),
+      eccCheck(1, 15, 'Desça mais devagar'),
     ],
   },
   {
@@ -818,7 +818,7 @@ export const EXERCISES = [
     checks: [
       angLE('depth', 'Amplitude (descida)', 25, 'cotovelo', ELBOW, 90, 'Leva a barra ao peito', 'Descer a barra até o cotovelo passar de 90°'),
       angGE('lockout', 'Cotovelo estendido no topo', 15, 'cotovelo', ELBOW, 160, 'Estende os braços em cima', 'Estender os cotovelos no topo (160° ou mais)', (r) => r.end.concat(r.samples.slice(0, 3))),
-      eccCheck(1, 20, 'Desce em 2 tempos'),
+      eccCheck(1, 20, 'Desça mais devagar'),
       xPath('path', 'Barra estável', 25, 0.25, 'wrist', 'Barra no mesmo trilho', 'Descer e subir a barra no mesmo trajeto, sem oscilar'),
       yRange('hips', 'Quadril no banco', 15, 0.05, 'hip', 'Quadril no banco', 'Manter o quadril apoiado no banco a repetição inteira'),
     ],
@@ -839,7 +839,7 @@ export const EXERCISES = [
       chk('sym', 'Simetria esquerda/direita', 15, 'diferença de altura dos cotovelos ≤ 25% da largura do ombro', 'Sobe os dois lados iguais', 'Subir e descer os dois halteres juntos, na mesma altura',
         (r) => { const v = measure(r.samples, (F) => { const a = elbowRise(F, 0), b = elbowRise(F, 1); return a == null || b == null ? null : Math.abs(a - b) }, MEDIAN); return v == null ? null : { ...R(v, v <= 0.25, pct(v)), win: [r.t0, r.t1] } },
         (F) => { const a = elbowRise(F, 0), b = elbowRise(F, 1); if (a == null || b == null) return null; const d = Math.abs(a - b); return d <= 0.45 ? { ok: true } : { ok: false, bones: [['shoulder', 'elbow'], ['elbow', 'wrist']], msg: 'Um halter mais baixo' } }),
-      eccCheck(1, 20, 'Desce em 2 tempos'),
+      eccCheck(1, 20, 'Desça mais devagar'),
     ],
   },
   {
@@ -854,7 +854,7 @@ export const EXERCISES = [
       angLE('depth', 'Descida completa', 20, 'cotovelo', ELBOW, 95, 'Desce até o ombro', 'Descer a barra até o cotovelo fechar a 95° ou menos', (r) => r.samples.slice(0, 4).concat(r.end)),
       trunkBackMax('arch', 'Sem arquear a lombar', 25, 10, 'Abdômen firme', 'No topo, manter o tronco vertical, sem inclinar para trás'),
       xPath('path', 'Barra em linha reta', 20, 0.15, 'wrist', 'Barra sobe reta', 'Subir a barra na vertical, tirando a cabeça do caminho'),
-      eccCheck(1, 15, 'Desce em 2 tempos'),
+      eccCheck(1, 15, 'Desça mais devagar'),
     ],
   },
   {
@@ -871,7 +871,7 @@ export const EXERCISES = [
       angGE('lockout', 'Cotovelo estendido no topo', 15, 'cotovelo', ELBOW, 160, 'Sobe até estender', 'Terminar com os cotovelos estendidos (160° ou mais)', (r) => r.end),
       chk('lean', 'Tronco inclinado (ênfase peito)', 20, 'tronco entre 15° e 45°', 'Inclina o peito à frente', 'Inclinar o tronco entre 15° e 45° à frente para enfatizar o peitoral',
         (r, c) => { const v = measure(r.samples, (F) => trunkLean(F, c.side, true), MEAN); return v == null ? null : R(v, Math.round(v) >= 15 && Math.round(v) <= 45, deg(v)) }),
-      eccCheck(1, 15, 'Desce em 2 tempos'),
+      eccCheck(1, 15, 'Desça mais devagar'),
       xPath('sway', 'Sem balançar', 15, 0.15, 'shoulder', 'Corpo parado', 'Descer e subir sem balançar o corpo para frente e para trás'),
     ],
   },
@@ -921,7 +921,7 @@ export const EXERCISES = [
       angLE('depth', 'Puxada completa', 30, 'cotovelo', ELBOW, 100, 'Puxa até o fim', 'Puxar até o cotovelo fechar a 100° ou menos'),
       angGE('extend', 'Braço estendido na volta', 20, 'cotovelo', ELBOW, 150, 'Estica na volta', 'Voltar até os braços quase estendidos', (r) => r.samples.slice(0, 4).concat(r.end)),
       trunkRange('sway', 'Tronco parado', 35, 15, 'Tronco mexendo', 'Puxar sem balançar o tronco'),
-      eccCheck(1, 15, 'Desce em 2 tempos'),
+      eccCheck(1, 15, 'Volte mais devagar'),
     ],
   },
   {
@@ -936,7 +936,7 @@ export const EXERCISES = [
       angLE('depth', 'Puxada completa', 30, 'cotovelo', ELBOW, 100, 'Puxa até o fim', 'Puxar até o cotovelo fechar a 100° ou menos'),
       angGE('extend', 'Braço estendido na volta', 20, 'cotovelo', ELBOW, 145, 'Estica na volta', 'Voltar até o braço quase estendido', (r) => r.samples.slice(0, 4).concat(r.end)),
       trunkRange('sway', 'Tronco parado', 35, 30, 'Tronco mexendo', 'Puxar com o braço e as costas, sem levantar o tronco'),
-      eccCheck(1, 15, 'Volta em 2 tempos'),
+      eccCheck(1, 15, 'Volte mais devagar'),
     ],
   },
   {
@@ -950,7 +950,7 @@ export const EXERCISES = [
       angGE('lockout', 'Extensão no topo', 35, 'joelho', KNEE, 160, 'Estica tudo', 'Estender o joelho no topo', (r) => r.top),
       angLE('depth', 'Descida completa', 25, 'joelho', KNEE, 100, 'Desce mais', 'Descer até o joelho dobrar 100° ou menos', (r) => r.samples.slice(0, 4).concat(r.end)),
       trunkRange('sway', 'Tronco parado', 25, 12, 'Tronco mexendo', 'Manter as costas no encosto'),
-      eccCheck(1, 15, 'Desce em 2 tempos'),
+      eccCheck(1, 15, 'Desça mais devagar'),
     ],
   },
   {
@@ -963,7 +963,7 @@ export const EXERCISES = [
     checks: [
       angLE('depth', 'Flexão completa', 35, 'joelho', KNEE, 80, 'Dobra mais', 'Dobrar o joelho até 80° ou menos'),
       angGE('extend', 'Volta completa', 25, 'joelho', KNEE, 150, 'Estica na volta', 'Voltar até quase estender', (r) => r.samples.slice(0, 4).concat(r.end)),
-      eccCheck(1, 15, 'Desce em 2 tempos'),
+      eccCheck(1, 15, 'Volte mais devagar'),
     ],
   },
   {
@@ -976,7 +976,7 @@ export const EXERCISES = [
     checks: [
       angGE('lockout', 'Extensão completa', 35, 'cotovelo', ELBOW, 160, 'Estica tudo', 'Estender o cotovelo embaixo', (r) => r.top),
       trunkRange('sway', 'Tronco parado', 30, 10, 'Tronco mexendo', 'Sem jogar o corpo em cima da carga'),
-      eccCheck(1, 15, 'Desce em 2 tempos'),
+      eccCheck(1, 15, 'Volte mais devagar'),
     ],
   },
 ]

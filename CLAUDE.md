@@ -73,3 +73,5 @@ O usuário escreve em português: responda em português, de forma curta.
 - Topo do vídeo: exercício e repetições feitas. O limite de 1:00 só aparece nos 10 s finais da gravação.
 - Gravação ao vivo: as fotos viram arquivo na hora (`guardaFoto`), porque o Android apaga canvas da memória; as 4 fotos das fases vêm da fila de quadros (`guardaQuadro`), copiados do canvas da tela antes do desenho (o vídeo da câmera já andou).
 - Vídeo enviado sem exercício: não perder o vídeo, só pedir o exercício (`pedeExercicio`). Vídeo corrigido é salvo sozinho no celular (download) e no histórico; sair do app durante a geração pausa e continua na volta.
+- **Página do aluno** (29/12): cada linha diz a forma correta (`certo` em `engine.js`: "Calcanhar no chão", "Descida controlada"), nunca o que é medido nem termo técnico. Ritmo: "Desça mais devagar", nunca "em 2 tempos"/"3 tempos" (decisão do Emanuel: não é didático).
+- Dica "Descida rápida desde a 1ª repetição" (`voltaRapida` em `vista.js`): só em "Dicas para você"; fora do terra, sumô e push press.
