@@ -4,7 +4,7 @@ import { Perna } from '../../public/analise-tecnica/perna.js'
 // @ts-expect-error módulo JS sem tipos
 import { anguloCamera, preparaVista, aplicaSaida, dicas } from '../../public/analise-tecnica/vista.js'
 // @ts-expect-error módulo JS sem tipos
-import { Session, getExercise } from '../../public/analise-tecnica/engine.js'
+import { Session, getExercise, EXERCISES } from '../../public/analise-tecnica/engine.js'
 // @ts-expect-error módulo JS sem tipos
 import { Corretor } from '../../public/analise-tecnica/bank.js'
 
@@ -90,6 +90,16 @@ describe('ângulo da câmera', { timeout: 60000 }, () => {
     expect(dicas([rep(1, 2), rep(2, 2), rep(3, 2)], ex)).toEqual([])
     const d = dicas([rep(1, 2.1), rep(2, 2, false), rep(3, 1.2, false)], ex)
     expect(d[0]).toContain('nas 2ª e 3ª'); expect(d[1]).toBe('Descida acelerou: 2,1 s na 1ª, 1,2 s na 3ª.')
+  })
+  it('página do aluno: a linha diz a forma correta, sem nome técnico; o relatório do treinador não muda', () => {
+    const k = (ex: string, id: string) => getExercise(ex).checks.find((c: { id: string }) => c.id === id)
+    expect(k('afundo', 'heel').certo).toBe('Calcanhar no chão'); expect(k('afundo', 'heel').label).toBe('Subida do calcanhar')
+    expect(k('afundo', 'ecc').certo).toBe('Descida controlada'); expect(k('puxada', 'ecc').certo).toBe('Volta controlada')
+    for (const e of EXERCISES) {
+      const n = e.checks.map((c: { certo: string }) => c.certo)
+      expect(new Set(n).size, e.id).toBe(n.length) // sem duas linhas com o mesmo nome
+      for (const x of n) expect(x, e.id).not.toMatch(/excêntrica|oscilação|desvio|distância|variação|deslocamento|amplitude|flexão m|inclinação|subida do calcanhar/i)
+    }
   })
   it('dicas: descida rápida desde a 1ª repetição, só para o treinador', () => {
     const rep = (n: number, ecc: number, solta = false) => ({ n, ecc, conT: 1, rom: 80, complete: true, solta, checks: [] })

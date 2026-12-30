@@ -1070,7 +1070,17 @@ const NEUTRAL = {
   'Sem afundar demais': 'Flexão mínima do cotovelo', 'Tronco inclinado (ênfase peito)': 'Inclinação do tronco', 'Abertura (alongamento)': 'Abertura dos braços', 'Fechamento (contração)': 'Fechamento dos braços',
   'Cotovelo semi-flexionado fixo': 'Variação do ângulo do cotovelo', 'Profundidade do dip': 'Flexão do joelho no dip', 'Tronco vertical no dip': 'Inclinação do tronco no dip', 'Extensão no topo': 'Extensão no topo',
 }
+/** Página do aluno: a linha diz a forma CORRETA ("Calcanhar no chão"), nunca o que é medido ("Subida do calcanhar" em "Está certo" ensina o contrário).
+ *  Vale o nome original da checagem; aqui só os que são técnicos demais para o aluno. */
+const ALUNO = {
+  'Inclinação do tronco': 'Tronco na posição certa', 'Largura da base': 'Base larga', 'Desvio lateral do quadril': 'Quadril no centro', 'Abertura dos joelhos': 'Joelhos na linha dos pés',
+  'Simetria esquerda/direita': 'Os dois lados iguais', 'Flexão do joelho na saída': 'Joelho dobrado na saída', 'Altura': 'Altura do braço', 'Altura máxima do cotovelo': 'Sem passar do ombro',
+  'Abertura do cotovelo (alavanca)': 'Cotovelo aberto', 'Amplitude (descida)': 'Descida completa', 'Amplitude da puxada': 'Puxada completa', 'Tronco inclinado (ênfase peito)': 'Tronco inclinado',
+  'Abertura (alongamento)': 'Abertura completa', 'Fechamento (contração)': 'Fechamento completo', 'Cotovelo semi-flexionado fixo': 'Cotovelo parado',
+  'Sem arquear em cima': 'Sem jogar o tronco para trás', 'Sem arquear a lombar': 'Sem jogar o tronco para trás',
+}
 const BY_ID = { 'pelvica.bottom': 'Flexão do quadril embaixo', 'desenvolvimento.depth': 'Flexão do cotovelo embaixo' }
+for (const e of EXERCISES) for (const c of e.checks) c.certo = c.id === 'ecc' ? `${e.phases[e.ecc === 'leave' ? 0 : 2] === 'Descida' ? 'Descida' : 'Volta'} controlada` : ALUNO[c.label] ?? c.label
 for (const e of EXERCISES) for (const c of e.checks) c.label = BY_ID[`${e.id}.${c.id}`] ?? NEUTRAL[c.label] ?? c.label
 
 export const getExercise = (id) => EXERCISES.find((e) => e.id === id)

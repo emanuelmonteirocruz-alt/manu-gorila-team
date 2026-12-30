@@ -2170,7 +2170,7 @@ async function paginaAluno() {
     const desc = descartado(id) // descartado na revisão: não conta como erro
     const st = cs.map((c) => (!c || !c.measured || c.ok == null ? null : desc ? true : !!c.ok))
     const msg = bank.find((e) => e.id === id)?.msg ?? c0.cue ?? c0.label
-    return { id, label: c0.label, st, falhas: st.filter((x) => x === false).length, w: c0.weight ?? 1, msg }
+    return { id, label: ex.checks.find((k) => k.id === id)?.certo ?? c0.label, st, falhas: st.filter((x) => x === false).length, w: c0.weight ?? 1, msg }
   })
   const ruins = rows.filter((r) => r.falhas).sort((p, q) => q.falhas - p.falhas || q.w - p.w)
   const ajustes = ruins.slice(0, 3), certos = rows.filter((r) => !r.falhas && r.st.some((x) => x === true))
