@@ -5,6 +5,7 @@ import { giroDoTronco, preparaBraco, bracoQueTrabalha, bracoQueSobe, firmaPernas
 import { recorte, anilhaPresa } from './anilhaVideo.js'
 import { nomesDasFases, fasesDaRep, instantes, alturaEm } from './fases.js'
 import { TRES, anguloCamera, preparaVista, aplicaSaida, ladoVisto, dicas, semSaltos } from './vista.js'
+import { sincroniza } from './nuvem.js'
 
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0'
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task'
@@ -110,15 +111,23 @@ function showTip() {
 
 function history() { try { return JSON.parse(localStorage.getItem(HKEY) || '[]') } catch { return [] } }
 function saveHistory(list) { try { localStorage.setItem(HKEY, JSON.stringify(list.slice(-200))); return true } catch { return false } }
+// "Apagar histórico" vale só para este aparelho: os apagados não voltam da nuvem
+const OKEY = 'manuLiveHidden.v1'
+function ocultos() { try { return JSON.parse(localStorage.getItem(OKEY) || '[]') } catch { return [] } }
+let naNuvem = false
+async function sincronizaHistorico() { naNuvem = await sincroniza(history, saveHistory, ocultos); if (naNuvem) renderHistory() }
+addEventListener('online', sincronizaHistorico)
+document.addEventListener('visibilitychange', () => { if (!document.hidden) sincronizaHistorico() })
 function renderHistory() {
   const h = history().slice().reverse().slice(0, 12)
   $('hist').innerHTML = h.length
     ? h.map((x) => `<div><span>${esc(new Date(x.date).toLocaleDateString('pt-BR'))} · ${esc(x.student || 'sem nome')} · ${esc(x.exerciseName)}${x.load ? ` · ${esc(n1(x.load))} kg` : ''}</span><b>${x.avgScore != null ? `${x.avgScore}% no padrão` : '—'}</b>${x.hasVideo ? `<button data-rever="${esc(x.id)}">Rever vídeo</button>` : ''}</div>`).join('') + '<button id="clearHist" style="margin-top:8px">Apagar histórico</button>'
     : '<p class="note">Nenhuma análise salva ainda.</p>'
+  if (naNuvem) $('hist').insertAdjacentHTML('beforeend', '<p class="note">Histórico sincronizado</p>')
   $('hist').querySelectorAll('[data-rever]').forEach((b) => (b.onclick = () => reviewSaved(h.find((x) => x.id === b.dataset.rever))))
   const c = $('clearHist')
   if (c) c.onclick = () => openSheet(`<p>Apagar todas as análises e vídeos salvos neste aparelho?</p><div class="actions"><button id="yes" class="danger">Apagar</button><button id="no">Cancelar</button></div>`, (el) => {
-    el.querySelector('#yes').onclick = () => { try { localStorage.removeItem(HKEY) } catch {} vClear().catch(() => {}); closeSheet(); renderHistory() }
+    el.querySelector('#yes').onclick = () => { try { localStorage.setItem(OKEY, JSON.stringify([...ocultos(), ...history().map((x) => x.id)].slice(-1000))); localStorage.removeItem(HKEY) } catch {} vClear().catch(() => {}); closeSheet(); renderHistory() }
     el.querySelector('#no').onclick = closeSheet
   })
 }
@@ -1573,7 +1582,7 @@ async function finish() {
     try { await vPut(sum.id, S.recBlob); S.vidSaved = true; sum.hasVideo = true; await vPrune() } catch { S.vidSaved = false; sum.hasVideo = false }
   }
   const h = history()
-  if (sum.reps > 0) { h.push(sum); S.saved = saveHistory(h) } else S.saved = false
+  if (sum.reps > 0) { h.push(sum); S.saved = saveHistory(h); sincronizaHistorico() } else S.saved = false
   renderReport()
   show('report')
 }
@@ -2273,6 +2282,7 @@ function back() {
 // ───────────────────────── eventos
 fillExercises()
 renderHistory()
+sincronizaHistorico()
 loadModel().catch(() => {})
 navigator.storage?.persist?.().catch(() => {}) // o navegador não apaga os vídeos salvos quando falta espaço
 $('openCam').onclick = openCamera
